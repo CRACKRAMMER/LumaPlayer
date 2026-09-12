@@ -181,3 +181,38 @@ export {
   useToast,
 } from "./components/feedback/toast";
 export type { ToastVariant, ToastViewportProps } from "./components/feedback/toast";
+
+// --- structure and navigation ---
+//
+// The layout components export their arithmetic — `buildLayout`, `anchorAt`,
+// `splitFractionFromDrag` and the rest of `virtual-list`'s seven pure functions.
+// Those are not re-exported here on purpose. They are exported *by their module*
+// so they can be tested as a table, which is a different thing from being part
+// of the design system's supported surface, and a barrel that published them
+// would freeze arithmetic that should be free to change. The components are the
+// API; the subpath is there for anyone who genuinely wants the maths.
+export { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/tabs/tabs";
+
+export {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "./components/select/select";
+export type { SelectContentProps, SelectSize } from "./components/select/select";
+
+// `CommandPalette` has no global `Cmd/Ctrl+K` binding on purpose: a design system
+// that listened on `document` would install an unremappable shortcut firing
+// inside every modal. The app owns `open` and decides what opens it.
+export { CommandPalette } from "./components/command/command-palette";
+
+export { ScrollArea } from "./components/layout/scroll-area";
+export type { ScrollAreaOrientation } from "./components/layout/scroll-area";
+export { SplitPane } from "./components/layout/split-pane";
+export type { SplitDirection } from "./components/layout/split-pane";
+export { ResizablePanel } from "./components/layout/resizable-panel";
+export { VirtualList } from "./components/layout/virtual-list";
