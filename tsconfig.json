@@ -1,20 +1,17 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "//": "Base config for workspace packages. Each package extends this file and overrides `include` with its own `src`. Packages expose TypeScript source through their `exports` map (see ARCHITECTURE.md \u00a7 Build Strategy), so `tsc` is used for type checking rather than for producing the runtime artifact. Vite and Vitest transpile the same source directly. `pnpm typecheck` runs each package's own config; the `include` below exists so a root-level `tsc -p .` also works.",
+  "//": "Config for the repository's own code: the integration and architecture tests, and the end-to-end suite. It covers only `tests` and `e2e` on purpose. Every package and app type-checks itself with its own config — `packages/ui` needs the jest-dom matchers in `types`, `apps/web` needs `vite/client` for its CSS imports — and a config that reached across all of them at once would be a second, differently-answered opinion about the same files. `pnpm typecheck` runs this and then each project's own.",
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
+    // These tests read files and build paths, so they need Node's types — and
+    // they need them *named*. Without this, a `node:path` import is reported as
+    // an unknown name rather than an unknown module, which sends you looking for
+    // a missing install instead of a missing entry in this list.
+    "types": ["node"],
     "composite": false,
     "declaration": false,
     "declarationMap": false,
     "noEmit": true
   },
-  "include": [
-    "packages/*/src/**/*.ts",
-    "packages/*/src/**/*.tsx",
-    "apps/*/src/**/*.ts",
-    "apps/*/src/**/*.tsx",
-    "tests/**/*.ts",
-    "tests/**/*.tsx",
-    "e2e/**/*.ts"
-  ]
+  "include": ["tests/**/*.ts", "tests/**/*.tsx", "e2e/**/*.ts"]
 }

@@ -322,6 +322,12 @@ importers:
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.10.0(jiti@2.7.0))
+      '@luma/tokens':
+        specifier: workspace:*
+        version: link:packages/tokens
+      '@luma/ui':
+        specifier: workspace:*
+        version: link:packages/ui
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.63.0

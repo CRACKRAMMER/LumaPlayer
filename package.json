@@ -18,7 +18,7 @@
     "dev:showcase": "pnpm --filter @luma/showcase dev",
     "desktop:dev": "pnpm --filter @luma/desktop dev",
     "desktop:build": "pnpm --filter @luma/desktop build",
-    "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
+    "typecheck": "tsc -p . --noEmit && pnpm -r --workspace-concurrency=1 typecheck",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
@@ -34,6 +34,8 @@
   },
   "devDependencies": {
     "@babel/core": "catalog:",
+    "@luma/tokens": "workspace:*",
+    "@luma/ui": "workspace:*",
     "@babel/eslint-parser": "catalog:",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "catalog:",
