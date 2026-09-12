@@ -202,18 +202,21 @@ signed builds, and there is no updater.**
 The production build is a plain Vite build with no special configuration. It is fast because the
 packages ship TypeScript source: there is no per-package compile step feeding it.
 
-### The desktop build's chunk warning
+### The chunk warning, in both builds
 
-`pnpm desktop:build` reports two chunks over Vite's 500 kB warning threshold:
+`pnpm build:web` and `pnpm desktop:build` each report two chunks over Vite's 500 kB warning
+threshold:
 
 ```
-dist/assets/hls-*.js    575.74 kB
-dist/assets/dash-*.js   822.59 kB
+dist/assets/index-*.js          517.96 kB │ gzip: 161.41 kB
+dist/assets/hls-*.js            575.74 kB │ gzip: 179.38 kB
+dist/assets/dash.all.min-*.js   822.59 kB │ gzip: 238.57 kB
 ```
 
 **This is expected and deliberate.** `hls.js` and `dash.js` are injected into their engines rather
 than imported by `player-core`, and the app imports them **dynamically** — so each is its own chunk,
-fetched only when a source actually needs it. A user playing an MP4 downloads neither.
+fetched only when a source actually needs it. A user playing an MP4 downloads the 161 kB index chunk
+and neither library.
 
 The warning is left in place rather than silenced. A `chunkSizeWarningLimit` bump would hide the
 number, and the number is the useful part: if a *third* chunk appears, or if one of these grows
@@ -233,7 +236,7 @@ cd src-tauri && cargo build --release
 | ------------------------- | --------------------------------------------------------------------------- |
 | The web build works        | `pnpm test:e2e` serves `apps/web/dist` and drives it in Chromium. 17 tests.  |
 | The showcase build works   | The same suite serves it on 4174 and drives it.                             |
-| The desktop frontend works | It builds; 2 163 modules, with hls and dash split into their own chunks.     |
+| The desktop frontend works | It builds; 2 164 modules, with hls and dash split into their own chunks.     |
 | The Rust workspace compiles | `cargo build` — exit 0.                                                    |
 | **The bundle works**       | **NOT VERIFIED.** No installer has been produced or run.                    |
 

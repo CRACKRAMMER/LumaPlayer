@@ -172,6 +172,7 @@ union per file set. They are a **build-time** guarantee: `pnpm lint` fails, not 
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)       | The toolchain, and the decisions forced by TypeScript 7 being a Go binary.|
 | [`docs/PACKAGING.md`](docs/PACKAGING.md)           | Building and shipping the web and desktop artifacts.                      |
 | [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) | What is missing, what is unverified, and what was cut on purpose.  |
+| [`docs/FINAL_REPORT.md`](docs/FINAL_REPORT.md)     | All of the above, condensed — architecture, media support, performance, tests, limitations and what comes next. |
 | [`PROJECT_STATUS.md`](PROJECT_STATUS.md)           | What is done, in flight, and deliberately not done.                       |
 
 ---
