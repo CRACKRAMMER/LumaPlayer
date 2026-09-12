@@ -28,6 +28,23 @@ export default defineConfig({
         },
       },
       {
+        /**
+         * The lint config is itself testable, and it needs testing: the
+         * dependency-direction rules are the only automated defence against the
+         * package layering rotting, and they have silently stopped applying
+         * twice — once from a parser that could not read TypeScript, once from
+         * a later config block replacing an earlier one. Neither failure
+         * produced an error anywhere. `tests/architecture` asserts each
+         * boundary actually fires, and that it does not fire on the imports the
+         * package is supposed to be allowed.
+         */
+        test: {
+          name: "architecture",
+          environment: "node",
+          include: ["tests/architecture/**/*.test.ts"],
+        },
+      },
+      {
         test: {
           name: "ui",
           environment: "jsdom",

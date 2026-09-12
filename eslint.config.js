@@ -69,6 +69,85 @@ const typescriptRules = {
   "no-unused-vars": "off",
   "no-useless-constructor": "off",
 };
+
+// ---- Dependency-direction patterns ----------------------------------------
+//
+// Each is a `no-restricted-imports` pattern object. They are composed per file
+// set in the boundary blocks at the bottom of this file; see the note there for
+// why composition means "restate", not "merge".
+
+/** No package may reach into an application. */
+const NO_APP_IMPORTS = {
+  group: ["@luma/web", "@luma/desktop", "@luma/showcase", "../../../apps/*"],
+  message:
+    "Packages must never import an application. (docs/ARCHITECTURE.md § Dependency Rules)",
+};
+
+/**
+ * The headless core set: `player-core`, `media-core`, `subtitles`,
+ * `library-core`.
+ *
+ * These run in Node, in a worker and in tests, so React, the DOM-oriented UI
+ * packages and every platform SDK are out. `@luma/platform` is included because
+ * platform capability arrives through an adapter the *app* injects — a core
+ * package that reached for it directly would make the adapter pointless.
+ */
+const NO_HEADLESS_IMPORTS = {
+  group: [
+    "react",
+    "react-dom",
+    "react/*",
+    "@luma/media-ui",
+    "@luma/ui",
+    "@luma/platform",
+    "@tauri-apps/*",
+    "zustand",
+    "hls.js",
+    "dashjs",
+  ],
+  message: "Core packages are headless: no React, no UI, no platform SDKs, no app code.",
+};
+
+/**
+ * `@luma/media-ui` may understand media — it renders players, timelines and
+ * track menus — but it must not know which platform it is running on, where
+ * storage lives, or how the app routes between screens.
+ */
+const NO_PLATFORM_IMPORTS = {
+  group: [
+    "@tauri-apps/*",
+    "@luma/platform",
+    "@luma/library-core",
+    "react-router*",
+    "@tanstack/react-router",
+  ],
+  message:
+    "@luma/media-ui may understand media, but not platforms, storage, routing or the Luma app shell.",
+};
+
+/**
+ * `@luma/ui` is the constraint the brief is strictest about: it has to be
+ * usable by a React project that has never heard of Luma. So it may not import
+ * anything media-shaped, player-shaped or platform-shaped, and no state library
+ * either — its components take props and own nothing global.
+ */
+const NO_MEDIA_IMPORTS = {
+  group: [
+    "@luma/media-ui",
+    "@luma/player-core",
+    "@luma/media-core",
+    "@luma/platform",
+    "@luma/library-core",
+    "@luma/subtitles",
+    "@tauri-apps/*",
+    "zustand",
+    "hls.js",
+    "dashjs",
+  ],
+  message:
+    "@luma/ui must stay free of media, player, platform and app concerns — it has to be reusable by unrelated React projects.",
+};
+
 export default [
   {
     ignores: [
@@ -139,110 +218,52 @@ export default [
   },
 
   // ---- Architectural boundaries -------------------------------------------
+  //
+  // ## Why each block repeats the patterns it needs
+  //
+  // In flat config, two matching objects that both set `no-restricted-imports`
+  // do not merge: the later definition *replaces* the earlier one outright.
+  // Blocks below are therefore written as self-contained unions — the rule that
+  // applies to a file is the last matching block's whole pattern list, not the
+  // sum of every block that mentioned it.
+  //
+  // This cost a real regression. A generic `packages/*/src/**` block that
+  // restricted only app imports sat *after* the `@luma/ui` and headless-core
+  // blocks, so it silently replaced them: `@luma/ui` importing
+  // `@tauri-apps/api/core` and `@luma/media-core` importing `react` both linted
+  // clean. Ordering is load-bearing — specific blocks must come last, and any
+  // block that supersedes another must restate the earlier block's patterns.
+  // `tests/architecture-boundaries.test.ts` asserts every one of these fires.
   {
-    files: ["packages/ui/**/*.{ts,tsx}"],
+    files: ["packages/*/src/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [NO_APP_IMPORTS] }],
+    },
+  },
+  {
+    files: ["packages/{player-core,media-core,subtitles,library-core}/src/**/*.{ts,tsx}"],
     rules: {
       "no-restricted-imports": [
         "error",
-        {
-          patterns: [
-            {
-              group: [
-                "@luma/media-ui",
-                "@luma/player-core",
-                "@luma/media-core",
-                "@luma/platform",
-                "@luma/library-core",
-                "@luma/subtitles",
-                "@luma/web",
-                "@luma/desktop",
-                "@luma/showcase",
-                "@tauri-apps/*",
-                "zustand",
-                "hls.js",
-                "dashjs",
-              ],
-              message:
-                "@luma/ui must stay free of media, player, platform and app concerns — it has to be reusable by unrelated React projects.",
-            },
-          ],
-        },
+        { patterns: [NO_HEADLESS_IMPORTS, NO_APP_IMPORTS] },
       ],
     },
   },
   {
-    files: ["packages/media-ui/**/*.{ts,tsx}"],
+    files: ["packages/media-ui/src/**/*.{ts,tsx}"],
     rules: {
       "no-restricted-imports": [
         "error",
-        {
-          patterns: [
-            {
-              group: [
-                "@tauri-apps/*",
-                "@luma/platform",
-                "@luma/library-core",
-                "@luma/web",
-                "@luma/desktop",
-                "@luma/showcase",
-                "react-router*",
-                "@tanstack/react-router",
-              ],
-              message:
-                "@luma/media-ui may understand media, but not platforms, storage, routing or the Luma app shell.",
-            },
-          ],
-        },
+        { patterns: [NO_PLATFORM_IMPORTS, NO_APP_IMPORTS] },
       ],
     },
   },
   {
-    files: [
-      "packages/player-core/**/*.ts",
-      "packages/media-core/**/*.ts",
-      "packages/subtitles/**/*.ts",
-      "packages/library-core/**/*.ts",
-    ],
+    files: ["packages/ui/src/**/*.{ts,tsx}"],
     rules: {
       "no-restricted-imports": [
         "error",
-        {
-          patterns: [
-            {
-              group: [
-                "react",
-                "react-dom",
-                "react/*",
-                "@luma/media-ui",
-                "@luma/ui",
-                "@luma/platform",
-                "@tauri-apps/*",
-                "@luma/web",
-                "@luma/desktop",
-                "zustand",
-              ],
-              message:
-                "Core packages are headless: no React, no UI, no platform SDKs, no app code.",
-            },
-          ],
-        },
-      ],
-    },
-  },
-  {
-    files: ["packages/*/src/**"],
-    rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          patterns: [
-            {
-              group: ["@luma/web", "@luma/desktop", "@luma/showcase", "../../../apps/*"],
-              message:
-                "Packages must never import an application. (docs/ARCHITECTURE.md § Dependency Rules)",
-            },
-          ],
-        },
+        { patterns: [NO_MEDIA_IMPORTS, NO_APP_IMPORTS] },
       ],
     },
   },
