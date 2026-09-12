@@ -33,7 +33,13 @@ async function flush(rounds = 5): Promise<void> {
   }
 }
 
-function harness(options: { concurrency?: number; random?: () => number; onJobSettled?: (job: JobRecord) => void } = {}) {
+function harness(
+  options: {
+    concurrency?: number;
+    random?: () => number;
+    onJobSettled?: (job: JobRecord) => void;
+  } = {},
+) {
   const clock = createManualClock(1_000);
   const scheduler = createManualScheduler(clock);
   const queue = new JobQueue({
@@ -55,7 +61,11 @@ const fast: RetryPolicy = {
   retryableUnknownErrors: false,
 };
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+} {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
   const promise = new Promise<T>((res, rej) => {
@@ -270,7 +280,11 @@ describe("failure (§ 五十二)", () => {
     // network: offline".
     const waiting = handle.record();
     expect(waiting.state).toBe("queued");
-    expect(waiting.failure).toMatchObject({ errorType: "network", retryable: true, message: "offline" });
+    expect(waiting.failure).toMatchObject({
+      errorType: "network",
+      retryable: true,
+      message: "offline",
+    });
 
     scheduler.advance(1_000);
     await flush();
@@ -563,7 +577,11 @@ describe("cancellation is not failure", () => {
     gate.resolve();
     await flush();
 
-    expect([a.record().state, b.record().state, c.record().state]).toEqual(["cancelled", "cancelled", "cancelled"]);
+    expect([a.record().state, b.record().state, c.record().state]).toEqual([
+      "cancelled",
+      "cancelled",
+      "cancelled",
+    ]);
     await expect(b.done).resolves.toEqual({ state: "cancelled" });
   });
 
@@ -671,7 +689,11 @@ describe("events", () => {
         throw new MediaError("decode", "bad frame");
       },
     });
-    const cancelled = queue.enqueue({ kind: "probe", label: "Cancelled", run: () => deferred().promise });
+    const cancelled = queue.enqueue({
+      kind: "probe",
+      label: "Cancelled",
+      run: () => deferred().promise,
+    });
     cancelled.cancel();
 
     await flush();
@@ -707,7 +729,11 @@ describe("events", () => {
         throw new MediaError("permission", "refused");
       },
     });
-    const cancelled = queue.enqueue({ kind: "probe", label: "Stopped", run: () => deferred().promise });
+    const cancelled = queue.enqueue({
+      kind: "probe",
+      label: "Stopped",
+      run: () => deferred().promise,
+    });
     cancelled.cancel();
 
     await flush();

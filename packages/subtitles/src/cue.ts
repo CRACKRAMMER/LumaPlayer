@@ -24,12 +24,7 @@ import type {
 } from "./sanitize";
 import { sanitizeSubtitleText } from "./sanitize";
 
-export type {
-  KaraokeSyllable,
-  SanitizeWarning,
-  SubtitleLimits,
-  SubtitleSegment,
-} from "./sanitize";
+export type { KaraokeSyllable, SanitizeWarning, SubtitleLimits, SubtitleSegment } from "./sanitize";
 export { DEFAULT_SUBTITLE_LIMITS } from "./sanitize";
 
 /** Where a cue came from, within its file. */

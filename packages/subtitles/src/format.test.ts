@@ -70,12 +70,18 @@ describe("detectSubtitleFormat", () => {
   it("tells ASS from SSA by ScriptType, and by the section when it is absent", () => {
     expect(detectSubtitleFormat("[Script Info]\nScriptType: v4.00+\n")).toBe("ass");
     expect(detectSubtitleFormat("[Script Info]\nScriptType: v4.00\n")).toBe("ssa");
-    expect(detectSubtitleFormat("[Script Info]\nTitle: no script type\n\n[V4+ Styles]\n")).toBe("ass");
-    expect(detectSubtitleFormat("[Script Info]\nTitle: no script type\n\n[V4 Styles]\n")).toBe("ssa");
+    expect(detectSubtitleFormat("[Script Info]\nTitle: no script type\n\n[V4+ Styles]\n")).toBe(
+      "ass",
+    );
+    expect(detectSubtitleFormat("[Script Info]\nTitle: no script type\n\n[V4 Styles]\n")).toBe(
+      "ssa",
+    );
   });
 
   it("recognises an ASS event list even with no section header", () => {
-    expect(detectSubtitleFormat("Style: Default,Arial\nDialogue: 0,0:00:01.00,0:00:02.00,D,hi")).toBe("ass");
+    expect(
+      detectSubtitleFormat("Style: Default,Arial\nDialogue: 0,0:00:01.00,0:00:02.00,D,hi"),
+    ).toBe("ass");
     // A lone `Style:` line with no dialogue is not enough to call it ASS.
     expect(detectSubtitleFormat("Style: some prose about style")).toBe("unknown");
   });

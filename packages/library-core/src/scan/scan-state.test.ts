@@ -82,9 +82,11 @@ describe("scanBannerText", () => {
     );
     // The suffix is about what is *happening*; once it is done, the counts say
     // everything there is to say.
-    expect(scanBannerText(progress({ mode: "manual", state: "completed", counts: counts({ unchanged: 4 }) }))).toBe(
-      "Scanned Videos — nothing changed",
-    );
+    expect(
+      scanBannerText(
+        progress({ mode: "manual", state: "completed", counts: counts({ unchanged: 4 }) }),
+      ),
+    ).toBe("Scanned Videos — nothing changed");
   });
 
   it("tells the truth while a cancellation is still in flight", () => {
@@ -97,9 +99,9 @@ describe("scanBannerText", () => {
   });
 
   it("reports what it did when it finished or was cancelled", () => {
-    expect(scanBannerText(progress({ state: "completed", counts: counts({ added: 3, unchanged: 7 }) }))).toBe(
-      "Scanned Videos — 3 added",
-    );
+    expect(
+      scanBannerText(progress({ state: "completed", counts: counts({ added: 3, unchanged: 7 }) })),
+    ).toBe("Scanned Videos — 3 added");
     expect(scanBannerText(progress({ state: "cancelled", total: 20, completed: 12 }))).toBe(
       "Scan cancelled: Videos 12 / 20",
     );
@@ -149,9 +151,11 @@ describe("scanOutcomeText", () => {
     // A cancelled incremental scan has usually still added something. A user who
     // cancels and then sees nothing new would reasonably think the cancel undid
     // their work.
-    expect(scanOutcomeText(progress({ state: "cancelled", counts: counts({ added: 12, unchanged: 3 }) }))).toBe(
-      "Scan cancelled. 12 added before stopping.",
-    );
+    expect(
+      scanOutcomeText(
+        progress({ state: "cancelled", counts: counts({ added: 12, unchanged: 3 }) }),
+      ),
+    ).toBe("Scan cancelled. 12 added before stopping.");
   });
 
   it("reports the failure when the scan itself broke", () => {
@@ -159,7 +163,13 @@ describe("scanOutcomeText", () => {
       scanOutcomeText(
         progress({
           state: "failed",
-          failure: { errorType: "permission", message: "Permission was refused", retryCount: 0, retryable: false, at: 1 },
+          failure: {
+            errorType: "permission",
+            message: "Permission was refused",
+            retryCount: 0,
+            retryable: false,
+            at: 1,
+          },
         }),
       ),
     ).toBe("The scan failed: Permission was refused");
@@ -184,7 +194,9 @@ describe("scanOutcomeText", () => {
 describe("describeCounts", () => {
   it("lists only what happened, in a fixed order", () => {
     expect(
-      describeCounts(counts({ added: 1, changed: 2, moved: 3, restored: 4, missing: 5, unchanged: 6 })),
+      describeCounts(
+        counts({ added: 1, changed: 2, moved: 3, restored: 4, missing: 5, unchanged: 6 }),
+      ),
     ).toBe("1 added, 2 updated, 3 moved, 4 found again, 5 missing");
   });
 

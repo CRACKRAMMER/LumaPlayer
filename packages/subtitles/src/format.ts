@@ -128,7 +128,8 @@ export function decodeSubtitleBytes(
 }
 
 function decodeAs(bytes: Uint8Array, encoding: SubtitleEncoding, skip: number): string {
-  const label = encoding === "utf-8-bom" ? "utf-8" : encoding === "latin1" ? "windows-1252" : encoding;
+  const label =
+    encoding === "utf-8-bom" ? "utf-8" : encoding === "latin1" ? "windows-1252" : encoding;
   return new TextDecoder(label).decode(skip === 0 ? bytes : bytes.subarray(skip));
 }
 

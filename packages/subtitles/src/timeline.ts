@@ -358,7 +358,9 @@ export class DualSubtitleTimeline {
 
   constructor(options: DualSubtitleOptions) {
     const shared: CueTimelineOptions = {
-      ...(options.includeComments === undefined ? {} : { includeComments: options.includeComments }),
+      ...(options.includeComments === undefined
+        ? {}
+        : { includeComments: options.includeComments }),
     };
     this.primary = toTimeline(options.primary, options.primaryDelay, shared);
     this.secondary = toTimeline(options.secondary ?? [], options.secondaryDelay, shared);
@@ -415,7 +417,10 @@ export class DualSubtitleTimeline {
     };
   }
 
-  on(event: keyof DualSubtitleEvents, listener: (state: DualSubtitleStateWithChange) => void): () => void {
+  on(
+    event: keyof DualSubtitleEvents,
+    listener: (state: DualSubtitleStateWithChange) => void,
+  ): () => void {
     return this.emitter.on(event, listener);
   }
 

@@ -166,7 +166,12 @@ export function coerceLibrarySettings(record: SettingsRecord = {}): CoercedSetti
     if (typeof rawRetention === "number" && Number.isFinite(rawRetention)) {
       const normalised = normaliseRetention(rawRetention);
       if (normalised !== rawRetention) report("historyRetention");
-      historyRetention = clampReported("historyRetention", normalised, SETTINGS_LIMITS.historyRetention, report);
+      historyRetention = clampReported(
+        "historyRetention",
+        normalised,
+        SETTINGS_LIMITS.historyRetention,
+        report,
+      );
     } else {
       report("historyRetention");
     }
@@ -181,17 +186,37 @@ export function coerceLibrarySettings(record: SettingsRecord = {}): CoercedSetti
         defaults.completionThreshold,
         SETTINGS_LIMITS.completionThreshold,
       ),
-      nearStartSeconds: number("nearStartSeconds", defaults.nearStartSeconds, SETTINGS_LIMITS.nearStartSeconds),
-      nearStartRatio: number("nearStartRatio", defaults.nearStartRatio, SETTINGS_LIMITS.nearStartRatio),
+      nearStartSeconds: number(
+        "nearStartSeconds",
+        defaults.nearStartSeconds,
+        SETTINGS_LIMITS.nearStartSeconds,
+      ),
+      nearStartRatio: number(
+        "nearStartRatio",
+        defaults.nearStartRatio,
+        SETTINGS_LIMITS.nearStartRatio,
+      ),
       cacheMaxTotalBytes: number(
         "cacheMaxTotalBytes",
         defaults.cacheMaxTotalBytes,
         SETTINGS_LIMITS.cacheMaxTotalBytes,
       ),
       cacheCategoryBudgets: coerceCategoryBudgets(record["cacheCategoryBudgets"], report),
-      scanConcurrency: number("scanConcurrency", defaults.scanConcurrency, SETTINGS_LIMITS.scanConcurrency),
-      jobConcurrency: number("jobConcurrency", defaults.jobConcurrency, SETTINGS_LIMITS.jobConcurrency),
-      maxJobAttempts: number("maxJobAttempts", defaults.maxJobAttempts, SETTINGS_LIMITS.maxJobAttempts),
+      scanConcurrency: number(
+        "scanConcurrency",
+        defaults.scanConcurrency,
+        SETTINGS_LIMITS.scanConcurrency,
+      ),
+      jobConcurrency: number(
+        "jobConcurrency",
+        defaults.jobConcurrency,
+        SETTINGS_LIMITS.jobConcurrency,
+      ),
+      maxJobAttempts: number(
+        "maxJobAttempts",
+        defaults.maxJobAttempts,
+        SETTINGS_LIMITS.maxJobAttempts,
+      ),
     },
     repaired,
   };
@@ -246,7 +271,10 @@ function clampReported(
  * including keys this version does not know — is carried through, so writing one
  * setting cannot erase another that a newer build wrote.
  */
-export function applySettingsPatch(record: SettingsRecord, patch: LibrarySettingsPatch): SettingsRecord {
+export function applySettingsPatch(
+  record: SettingsRecord,
+  patch: LibrarySettingsPatch,
+): SettingsRecord {
   const next: Record<string, unknown> = { ...record };
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;

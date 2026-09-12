@@ -78,7 +78,11 @@ import {
   type PlaylistItemInit,
   type PlaylistSummary,
 } from "./playlist";
-import type { ContinueWatchingEntry, ContinueWatchingOptions, LibraryRepository } from "./repository";
+import type {
+  ContinueWatchingEntry,
+  ContinueWatchingOptions,
+  LibraryRepository,
+} from "./repository";
 import { isContinueWatchingRow } from "./repository";
 import type { HistoryQuery, LibraryItemQuery, PlaylistQuery } from "./repository";
 import { coerceLibrarySettings } from "./settings";
@@ -127,7 +131,8 @@ export class LibraryService {
 
   /** Settings plus the fields that had to be repaired, for a one-time notice. */
   async settingsWithReport(): Promise<{ settings: LibrarySettings; repaired: readonly string[] }> {
-    if (this.cached === undefined) this.cached = coerceLibrarySettings(await this.repository.readSettings());
+    if (this.cached === undefined)
+      this.cached = coerceLibrarySettings(await this.repository.readSettings());
     return this.cached;
   }
 
@@ -236,7 +241,9 @@ export class LibraryService {
         ...(play.duration === undefined && item?.facts.duration !== undefined
           ? { duration: item.facts.duration }
           : {}),
-        ...(play.position === undefined && progress !== undefined ? { position: progress.position } : {}),
+        ...(play.position === undefined && progress !== undefined
+          ? { position: progress.position }
+          : {}),
         ...(play.completed === undefined && progress !== undefined
           ? { completed: progress.finished }
           : {}),
@@ -304,7 +311,10 @@ export class LibraryService {
 
   /** What to offer when opening an item, or `undefined` when there is nothing worth offering. */
   async resumeOffer(mediaId: string): Promise<ResumeOffer | undefined> {
-    const [progress, rules] = await Promise.all([this.repository.getProgress(mediaId), this.progressRules()]);
+    const [progress, rules] = await Promise.all([
+      this.repository.getProgress(mediaId),
+      this.progressRules(),
+    ]);
     return resumeOffer(progress, rules);
   }
 
@@ -319,7 +329,9 @@ export class LibraryService {
    * that disagrees with the predicate and a row that shows up on one platform
    * and not the other.
    */
-  async continueWatching(options: ContinueWatchingOptions = {}): Promise<readonly ContinueWatchingEntry[]> {
+  async continueWatching(
+    options: ContinueWatchingOptions = {},
+  ): Promise<readonly ContinueWatchingEntry[]> {
     const rules = await this.progressRules();
     const page = await this.repository.listContinueWatching({
       ...options,
@@ -561,7 +573,10 @@ export class LibraryService {
     return this.editPlaylist(id, (playlist) => removePlaylistItem(playlist, itemId, this.clock));
   }
 
-  async removePlaylistItems(id: string, itemIds: readonly string[]): Promise<PlaylistDocument | undefined> {
+  async removePlaylistItems(
+    id: string,
+    itemIds: readonly string[],
+  ): Promise<PlaylistDocument | undefined> {
     return this.editPlaylist(id, (playlist) => removePlaylistItems(playlist, itemIds, this.clock));
   }
 
@@ -569,15 +584,30 @@ export class LibraryService {
    * Drag-reorder. `toIndex` is the index in the resulting array — see
    * `movePlaylistItem` for why that is the meaning a drop indicator wants.
    */
-  async movePlaylistItem(id: string, fromIndex: number, toIndex: number): Promise<PlaylistDocument | undefined> {
-    return this.editPlaylist(id, (playlist) => movePlaylistItem(playlist, fromIndex, toIndex, this.clock));
+  async movePlaylistItem(
+    id: string,
+    fromIndex: number,
+    toIndex: number,
+  ): Promise<PlaylistDocument | undefined> {
+    return this.editPlaylist(id, (playlist) =>
+      movePlaylistItem(playlist, fromIndex, toIndex, this.clock),
+    );
   }
 
-  async movePlaylistItemTo(id: string, itemId: string, toIndex: number): Promise<PlaylistDocument | undefined> {
-    return this.editPlaylist(id, (playlist) => movePlaylistItemTo(playlist, itemId, toIndex, this.clock));
+  async movePlaylistItemTo(
+    id: string,
+    itemId: string,
+    toIndex: number,
+  ): Promise<PlaylistDocument | undefined> {
+    return this.editPlaylist(id, (playlist) =>
+      movePlaylistItemTo(playlist, itemId, toIndex, this.clock),
+    );
   }
 
-  async reorderPlaylist(id: string, orderedIds: readonly string[]): Promise<PlaylistDocument | undefined> {
+  async reorderPlaylist(
+    id: string,
+    orderedIds: readonly string[],
+  ): Promise<PlaylistDocument | undefined> {
     return this.editPlaylist(id, (playlist) => reorderPlaylist(playlist, orderedIds, this.clock));
   }
 
@@ -586,14 +616,20 @@ export class LibraryService {
   }
 
   /** Import an `.m3u`/`.m3u8` document and store it as a playlist. */
-  async importPlaylist(text: string, options: ImportPlaylistOptions = {}): Promise<ImportedPlaylist> {
+  async importPlaylist(
+    text: string,
+    options: ImportPlaylistOptions = {},
+  ): Promise<ImportedPlaylist> {
     const imported = importPlaylistDocument(text, options, this.clock);
     await this.repository.putPlaylist(imported.document);
     return imported;
   }
 
   /** Serialise a playlist to M3U text. Writes nothing. */
-  async exportPlaylist(id: string, options: ExportPlaylistOptions = {}): Promise<string | undefined> {
+  async exportPlaylist(
+    id: string,
+    options: ExportPlaylistOptions = {},
+  ): Promise<string | undefined> {
     const playlist = await this.repository.getPlaylist(id);
     if (playlist === undefined) return undefined;
     return exportPlaylistDocument(playlist, options);

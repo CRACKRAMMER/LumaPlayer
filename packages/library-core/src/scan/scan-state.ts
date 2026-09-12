@@ -171,12 +171,9 @@ export function scanBannerText(progress: ScanProgress | undefined): string {
   if (verb === "") return "";
 
   const counted =
-    progress.total > 0
-      ? `${formatCount(progress.completed)} / ${formatCount(progress.total)}`
-      : "";
+    progress.total > 0 ? `${formatCount(progress.completed)} / ${formatCount(progress.total)}` : "";
   const current = progress.currentItem === undefined ? "" : ` · Current: ${progress.currentItem}`;
-  const mode =
-    progress.mode === "manual" && progress.state === "scanning" ? " (full rescan)" : "";
+  const mode = progress.mode === "manual" && progress.state === "scanning" ? " (full rescan)" : "";
 
   const head =
     progress.state === "completed"

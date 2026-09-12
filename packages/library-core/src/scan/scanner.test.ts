@@ -29,7 +29,12 @@ interface FakeFile extends ScannedFile {
   readonly modifiedAt: number;
 }
 
-function fileAt(location: string, size: number, modifiedAt: number, kind?: ScannedFile["kind"]): FakeFile {
+function fileAt(
+  location: string,
+  size: number,
+  modifiedAt: number,
+  kind?: ScannedFile["kind"],
+): FakeFile {
   return { location, size, modifiedAt, kind };
 }
 
@@ -40,7 +45,10 @@ function fileAt(location: string, size: number, modifiedAt: number, kind?: Scann
  * real prober does — ffprobe reports the file it was given — and because the scan
  * fingerprint has to round-trip through a probe for an incremental scan to settle.
  */
-function probeFor(source: LibrarySource, options: { duration?: number; title?: string } = {}): ProbeResult {
+function probeFor(
+  source: LibrarySource,
+  options: { duration?: number; title?: string } = {},
+): ProbeResult {
   const video: VideoTrack[] = [
     {
       id: "video-0",
@@ -67,7 +75,9 @@ function probeFor(source: LibrarySource, options: { duration?: number; title?: s
     },
     tracks: {
       video,
-      audio: [{ id: "audio-0", type: "audio", index: 0, isDefault: true, isForced: false, channels: 2 }],
+      audio: [
+        { id: "audio-0", type: "audio", index: 0, isDefault: true, isForced: false, channels: 2 },
+      ],
       subtitle: [],
       chapters: [],
     },
@@ -109,7 +119,8 @@ async function harnessFor(options: HarnessOptions): Promise<ScannerHarness> {
       // success and test the opposite of what the fixtures say.
       const result =
         options.probe === undefined ? probeFor(source) : options.probe(source, probes.length - 1);
-      if (result === undefined) throw new MediaError("decode", "Invalid data found when processing input");
+      if (result === undefined)
+        throw new MediaError("decode", "Invalid data found when processing input");
       return result;
     },
   };
@@ -213,7 +224,11 @@ describe("a first scan", () => {
   it("publishes progress the banner can render", async () => {
     clock.set(1_000);
     const harness = await harnessFor({
-      files: [fileAt("/videos/a.mkv", 1, 1), fileAt("/videos/b.mkv", 1, 1), fileAt("/videos/c.mkv", 1, 1)],
+      files: [
+        fileAt("/videos/a.mkv", 1, 1),
+        fileAt("/videos/b.mkv", 1, 1),
+        fileAt("/videos/c.mkv", 1, 1),
+      ],
     });
     const seen: ScanProgress[] = [];
     harness.status.subscribe((progress) => {
@@ -313,7 +328,8 @@ describe("a file that will not probe (§ 五十)", () => {
     // for itself — and the failure is reported.
     const harness = await harnessFor({
       files: [fileAt("/videos/bad.mkv", 100, 500), fileAt("/videos/good.mkv", 100, 500)],
-      probe: (source) => (source.displayName === "bad.mkv" ? undefined : probeFor(source, { duration: 60 })),
+      probe: (source) =>
+        source.displayName === "bad.mkv" ? undefined : probeFor(source, { duration: 60 }),
     });
 
     const result = await harness.scanner.scan({ folderId: harness.folder.id });
@@ -350,7 +366,10 @@ describe("a file that will not probe (§ 五十)", () => {
     const before = only(await itemsOf(first.repository), "the a.mkv item");
 
     clock.set(2_000);
-    const second = await harnessFor({ files: [fileAt("/videos/a.mkv", 999, 500)], probe: () => undefined });
+    const second = await harnessFor({
+      files: [fileAt("/videos/a.mkv", 999, 500)],
+      probe: () => undefined,
+    });
     await carryOver(second, [before], first.folder);
 
     const result = await second.scanner.scan({ folderId: second.folder.id });
@@ -374,7 +393,10 @@ describe("a file that will not probe (§ 五十)", () => {
     expect(fallback.facts.probedAt).toBe(0);
 
     clock.set(2_000);
-    const second = await harnessFor({ files, probe: (source) => probeFor(source, { duration: 120 }) });
+    const second = await harnessFor({
+      files,
+      probe: (source) => probeFor(source, { duration: 120 }),
+    });
     await carryOver(second, [fallback], first.folder);
 
     const result = await second.scanner.scan({ folderId: second.folder.id });
@@ -391,7 +413,10 @@ describe("an incremental scan (§ 五十)", () => {
   it("does not probe, or write, a folder that has not changed", async () => {
     clock.set(1_000);
     const files = [fileAt("/videos/a.mkv", 100, 500), fileAt("/videos/b.mkv", 200, 600)];
-    const harness = await harnessFor({ files, probe: (source) => probeFor(source, { duration: 120 }) });
+    const harness = await harnessFor({
+      files,
+      probe: (source) => probeFor(source, { duration: 120 }),
+    });
     await harness.scanner.scan({ folderId: harness.folder.id });
     const before = await itemsOf(harness.repository);
     expect(harness.probes).toHaveLength(2);
@@ -408,7 +433,14 @@ describe("an incremental scan (§ 五十)", () => {
     const result = await second.scanner.scan({ folderId: second.folder.id });
 
     expect(second.probes).toEqual([]);
-    expect(result.counts).toEqual({ added: 0, changed: 0, unchanged: 2, missing: 0, restored: 0, moved: 0 });
+    expect(result.counts).toEqual({
+      added: 0,
+      changed: 0,
+      unchanged: 2,
+      missing: 0,
+      restored: 0,
+      moved: 0,
+    });
 
     const after = await itemsOf(second.repository);
     // Referential equality: nothing was rewritten, so `updatedAt` cannot drift on
@@ -452,11 +484,17 @@ describe("an incremental scan (§ 五十)", () => {
   it("re-reads everything on a manual rescan", async () => {
     clock.set(1_000);
     const files = [fileAt("/videos/a.mkv", 100, 500)];
-    const harness = await harnessFor({ files, probe: (source) => probeFor(source, { duration: 120 }) });
+    const harness = await harnessFor({
+      files,
+      probe: (source) => probeFor(source, { duration: 120 }),
+    });
     await harness.scanner.scan({ folderId: harness.folder.id });
 
     clock.set(2_000);
-    const second = await harnessFor({ files, probe: (source) => probeFor(source, { duration: 121 }) });
+    const second = await harnessFor({
+      files,
+      probe: (source) => probeFor(source, { duration: 121 }),
+    });
     await carryOver(second, await itemsOf(harness.repository), harness.folder);
 
     const result = await second.scanner.scan({ folderId: second.folder.id, mode: "manual" });
@@ -494,7 +532,10 @@ describe("an incremental scan (§ 五十)", () => {
   it("clears the mark when the file is back", async () => {
     clock.set(1_000);
     const files = [fileAt("/videos/a.mkv", 100, 500)];
-    const harness = await harnessFor({ files, probe: (source) => probeFor(source, { duration: 120 }) });
+    const harness = await harnessFor({
+      files,
+      probe: (source) => probeFor(source, { duration: 120 }),
+    });
     await harness.scanner.scan({ folderId: harness.folder.id });
     const item = only(await itemsOf(harness.repository), "the a.mkv item");
 
@@ -506,7 +547,10 @@ describe("an incremental scan (§ 五十)", () => {
     if (marked === undefined) throw new Error("fixture: the item was deleted");
 
     clock.set(3_000);
-    const back = await harnessFor({ files, probe: (source) => probeFor(source, { duration: 120 }) });
+    const back = await harnessFor({
+      files,
+      probe: (source) => probeFor(source, { duration: 120 }),
+    });
     await carryOver(back, [marked], harness.folder);
 
     const restored = await back.scanner.scan({ folderId: back.folder.id });
@@ -524,7 +568,10 @@ describe("an incremental scan (§ 五十)", () => {
     // a failed probe is no evidence at all.
     clock.set(1_000);
     const files = [fileAt("/videos/a.mkv", 100, 500)];
-    const harness = await harnessFor({ files, probe: (source) => probeFor(source, { duration: 120 }) });
+    const harness = await harnessFor({
+      files,
+      probe: (source) => probeFor(source, { duration: 120 }),
+    });
     await harness.scanner.scan({ folderId: harness.folder.id });
     const item = only(await itemsOf(harness.repository), "the a.mkv item");
 
@@ -598,7 +645,10 @@ describe("a move (§ 五十)", () => {
     // no resume position pointing at a path that no longer exists.
     expect(await moved.repository.getItem(original.id)).toBeUndefined();
     expect(await moved.repository.getProgress(original.id)).toBeUndefined();
-    expect(await moved.repository.getProgress(newId)).toMatchObject({ position: 300, mediaId: newId });
+    expect(await moved.repository.getProgress(newId)).toMatchObject({
+      position: 300,
+      mediaId: newId,
+    });
   });
 });
 
@@ -608,7 +658,11 @@ describe("cancellation (§ 五十一)", () => {
     // not reach as missing would empty the user's library.
     const cancellation = createCancellation();
     const harness = await harnessFor({
-      files: [fileAt("/videos/a.mkv", 1, 1), fileAt("/videos/b.mkv", 1, 1), fileAt("/videos/c.mkv", 1, 1)],
+      files: [
+        fileAt("/videos/a.mkv", 1, 1),
+        fileAt("/videos/b.mkv", 1, 1),
+        fileAt("/videos/c.mkv", 1, 1),
+      ],
       onWalkFile: (index) => {
         if (index === 2) cancellation.cancel("the user asked to stop");
       },
@@ -619,7 +673,9 @@ describe("cancellation (§ 五十一)", () => {
     expect(result.state).toBe("cancelled");
     expect(result.failure).toBeUndefined();
     expect(await itemsOf(harness.repository)).toHaveLength(0);
-    expect(only(await harness.repository.listFolders(), "the Videos folder").lastScanAt).toBeUndefined();
+    expect(
+      only(await harness.repository.listFolders(), "the Videos folder").lastScanAt,
+    ).toBeUndefined();
     expect(harness.status.current?.state).toBe("cancelled");
   });
 
@@ -629,7 +685,11 @@ describe("cancellation (§ 五十一)", () => {
     // a cancelled scan that stamped it would make the next one believe the folder
     // was checked.
     const cancellation = createCancellation();
-    const files = [fileAt("/videos/a.mkv", 1, 1), fileAt("/videos/b.mkv", 1, 1), fileAt("/videos/c.mkv", 1, 1)];
+    const files = [
+      fileAt("/videos/a.mkv", 1, 1),
+      fileAt("/videos/b.mkv", 1, 1),
+      fileAt("/videos/c.mkv", 1, 1),
+    ];
 
     const repository = new MemoryLibraryRepository();
     const folder = libraryFolderFromPath(ROOT, clock.now, { name: "Videos" });

@@ -154,12 +154,7 @@ export interface PlaylistEntrySource extends SourceBase {
 }
 
 export type MediaSource =
-  | FilePathSource
-  | UrlSource
-  | BlobSource
-  | FileHandleSource
-  | MemorySource
-  | PlaylistEntrySource;
+  FilePathSource | UrlSource | BlobSource | FileHandleSource | MemorySource | PlaylistEntrySource;
 
 /**
  * A source that actually holds the bytes, i.e. anything but a playlist wrapper.
@@ -382,7 +377,12 @@ export function directPlaybackUrl(source: MediaSource): string | undefined {
 /** True when the source refers to bytes on the local machine. */
 export function isLocalSource(source: MediaSource): boolean {
   const resolved = resolveTarget(source);
-  return resolved.kind === "file" || resolved.kind === "handle" || resolved.kind === "blob" || resolved.kind === "memory";
+  return (
+    resolved.kind === "file" ||
+    resolved.kind === "handle" ||
+    resolved.kind === "blob" ||
+    resolved.kind === "memory"
+  );
 }
 
 /** True when the source is fetched over the network. */

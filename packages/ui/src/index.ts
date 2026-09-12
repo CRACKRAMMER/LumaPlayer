@@ -60,9 +60,23 @@ export type { IconButtonProps, IconButtonSize } from "./components/button/icon-b
 // its panel is `drawer-content` because the panel is the part that actually
 // differs. Exported under both prefixes so a caller writes the name matching what
 // they rendered and never has to know they are the same thing.
-export { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./components/overlays/dialog";
+export {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "./components/overlays/dialog";
 export type { DialogContentProps } from "./components/overlays/dialog";
-export { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerTitle, DrawerTrigger } from "./components/overlays/drawer";
+export {
+  Drawer,
+  DrawerClose,
+  DrawerContent,
+  DrawerDescription,
+  DrawerTitle,
+  DrawerTrigger,
+} from "./components/overlays/drawer";
 export type { DrawerSide } from "./components/overlays/drawer";
 export {
   BottomSheet,
@@ -74,9 +88,20 @@ export {
 } from "./components/overlays/bottom-sheet";
 export type { BottomSheetContentProps } from "./components/overlays/bottom-sheet";
 
-export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/overlays/tooltip";
+export {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "./components/overlays/tooltip";
 export type { TooltipProps, TooltipProviderProps } from "./components/overlays/tooltip";
-export { Popover, PopoverAnchor, PopoverClose, PopoverContent, PopoverTrigger } from "./components/overlays/popover";
+export {
+  Popover,
+  PopoverAnchor,
+  PopoverClose,
+  PopoverContent,
+  PopoverTrigger,
+} from "./components/overlays/popover";
 
 export {
   DropdownMenu,

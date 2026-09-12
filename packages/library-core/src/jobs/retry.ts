@@ -222,7 +222,12 @@ export function decideRetry(input: RetryInput): RetryDecision {
       );
     }
   } else if (!forced && !isRetryable(mediaError)) {
-    return no("permanent", job, policy, `${describeKind(mediaError.kind)} cannot be resolved by retrying.`);
+    return no(
+      "permanent",
+      job,
+      policy,
+      `${describeKind(mediaError.kind)} cannot be resolved by retrying.`,
+    );
   }
 
   if (job.attempts >= policy.maxAttempts) {
@@ -280,10 +285,17 @@ export function isManuallyRetryable(job: JobRecord): boolean {
   if (failure === undefined) return false;
   // A permanent failure is not worth a button: offering "Try again" for an
   // unsupported codec teaches the user that the button does nothing.
-  return failure.retryable || failure.errorType === "network" || failure.errorType === "stream-server";
+  return (
+    failure.retryable || failure.errorType === "network" || failure.errorType === "stream-server"
+  );
 }
 
-function no(reason: RetryReason, job: JobRecord, policy: RetryPolicy, explanation: string): RetryDecision {
+function no(
+  reason: RetryReason,
+  job: JobRecord,
+  policy: RetryPolicy,
+  explanation: string,
+): RetryDecision {
   return {
     retry: false,
     reason,

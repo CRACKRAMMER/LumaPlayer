@@ -34,9 +34,8 @@ export function App() {
             No library folders yet
           </h2>
           <p className="text-sm text-text-muted">
-            Luma plays media from your own disk. Adding a folder is how the library
-            learns what is there — that arrives with the storage layer, and nothing
-            is listed until it does.
+            Luma plays media from your own disk. Adding a folder is how the library learns what is
+            there — that arrives with the storage layer, and nothing is listed until it does.
           </p>
         </section>
       </main>

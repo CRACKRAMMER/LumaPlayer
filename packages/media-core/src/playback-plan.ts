@@ -127,8 +127,12 @@ export function planPlayback(input: PlanInput): PlaybackPlan {
   const audioCodec = pickPrimaryAudioCodec(input.tracks);
 
   const containerLevel = supportForContainerStrategy(input.container, input.capabilities);
-  const videoLevel = videoCodec ? supportForCodecStrategy(videoCodec, input.capabilities) : "supported";
-  const audioLevel = audioCodec ? supportForCodecStrategy(audioCodec, input.capabilities) : "supported";
+  const videoLevel = videoCodec
+    ? supportForCodecStrategy(videoCodec, input.capabilities)
+    : "supported";
+  const audioLevel = audioCodec
+    ? supportForCodecStrategy(audioCodec, input.capabilities)
+    : "supported";
 
   // No tracks at all means an unprobed source: unknown, not unplayable.
   if (!videoCodec && !audioCodec) {
@@ -149,7 +153,8 @@ export function planPlayback(input: PlanInput): PlaybackPlan {
   // A measured `"supported"` outranks the static list: the list is what is
   // generally true of browsers, the record is what is true of this one.
   const containerUnplayable =
-    containerLevel === "unsupported" || (containerLevel !== "supported" && !isBrowserFriendlyContainer(input.container));
+    containerLevel === "unsupported" ||
+    (containerLevel !== "supported" && !isBrowserFriendlyContainer(input.container));
   const codecUnplayable = videoLevel === "unsupported" || audioLevel === "unsupported";
 
   if (!containerUnplayable && !codecUnplayable) {
@@ -162,7 +167,12 @@ export function planPlayback(input: PlanInput): PlaybackPlan {
   }
 
   // A definitively-unsupported codec can never be fixed by changing container.
-  const blockedCodec = videoLevel === "unsupported" ? videoCodec : audioLevel === "unsupported" ? audioCodec : undefined;
+  const blockedCodec =
+    videoLevel === "unsupported"
+      ? videoCodec
+      : audioLevel === "unsupported"
+        ? audioCodec
+        : undefined;
 
   const target = remuxTarget(input.container, videoCodec, audioCodec);
   // Only a repackaging step is warranted when the *container* is the obstacle.
@@ -218,9 +228,15 @@ export function planPlayback(input: PlanInput): PlaybackPlan {
     requiresDesktop: false,
     reason: input.hasDesktopFallback ? "no-direct-path" : "fallback-unavailable-on-web",
     blocker: {
-      ...(blockedCodec === undefined ? {} : { codecId: blockedCodec, codec: codecLabel(blockedCodec, undefined) }),
+      ...(blockedCodec === undefined
+        ? {}
+        : { codecId: blockedCodec, codec: codecLabel(blockedCodec, undefined) }),
       container: input.container,
-      support: blockedCodec ? (videoLevel === "unsupported" ? videoLevel : audioLevel) : containerLevel,
+      support: blockedCodec
+        ? videoLevel === "unsupported"
+          ? videoLevel
+          : audioLevel
+        : containerLevel,
     },
     alternatives: input.hasDesktopFallback ? ["transcode"] : [],
   };
@@ -293,7 +309,10 @@ function supportForCodecStrategy(codec: CodecId, capabilities: CapabilityRecord)
   return "unknown";
 }
 
-function supportForContainerStrategy(container: ContainerFormat, capabilities: CapabilityRecord): SupportLevel {
+function supportForContainerStrategy(
+  container: ContainerFormat,
+  capabilities: CapabilityRecord,
+): SupportLevel {
   const key = container === "mpeg-ps" ? "mpeg-ts" : container;
   return capabilities.containers[key] ?? "unknown";
 }
@@ -380,7 +399,10 @@ export interface UnsupportedAction {
   readonly label: string;
 }
 
-export function explainUnsupported(plan: PlaybackPlan, engineName = "WebView"): UnsupportedExplanation {
+export function explainUnsupported(
+  plan: PlaybackPlan,
+  engineName = "WebView",
+): UnsupportedExplanation {
   const actions: UnsupportedAction[] = [];
 
   if (plan.alternatives.includes("remux")) {

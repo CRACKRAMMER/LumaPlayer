@@ -28,7 +28,10 @@ import {
 const clock = createManualClock(1_000);
 
 function record(overrides: Partial<JobRecord> = {}): JobRecord {
-  return { ...createJobRecord({ id: "job-1", kind: "probe", label: "Probing", maxAttempts: 3 }, clock.now), ...overrides };
+  return {
+    ...createJobRecord({ id: "job-1", kind: "probe", label: "Probing", maxAttempts: 3 }, clock.now),
+    ...overrides,
+  };
 }
 
 const failureInput = { retryCount: 0, at: 5_000, retryable: false };
@@ -79,7 +82,10 @@ describe("jobFailureFrom", () => {
 
   it("keeps the exit code, the tool and a stderr excerpt", () => {
     // The three fields a user can act on, and the ones a bug report needs.
-    const error = new MediaError("transcode", "ffmpeg exited 1", { exitCode: 1, stderr: "Invalid data found" });
+    const error = new MediaError("transcode", "ffmpeg exited 1", {
+      exitCode: 1,
+      stderr: "Invalid data found",
+    });
     const failure = jobFailureFrom(error, {
       ...failureInput,
       command: { tool: "ffmpeg", exitCode: 1, stderr: "Invalid data found" },
@@ -93,7 +99,10 @@ describe("jobFailureFrom", () => {
     // The tool is what actually ran; media-core's `exitCode` is often the same
     // value copied in, but when they disagree the tool is the authority.
     const error = new MediaError("transcode", "failed", { exitCode: 2 });
-    const failure = jobFailureFrom(error, { ...failureInput, command: { tool: "ffmpeg", exitCode: 1 } });
+    const failure = jobFailureFrom(error, {
+      ...failureInput,
+      command: { tool: "ffmpeg", exitCode: 1 },
+    });
 
     expect(failure.exitCode).toBe(1);
   });
@@ -152,13 +161,18 @@ describe("commandFromError", () => {
   });
 
   it("omits an exit code or stderr that is not of the right type", () => {
-    expect(commandFromError({ details: { tool: "ffmpeg" }, exitCode: "1", stderr: 42 })).toEqual({ tool: "ffmpeg" });
+    expect(commandFromError({ details: { tool: "ffmpeg" }, exitCode: "1", stderr: 42 })).toEqual({
+      tool: "ffmpeg",
+    });
   });
 });
 
 describe("redaction (§ 五十三)", () => {
   it("removes a user path from a message, keeping enough to correlate reports", () => {
-    const failure = jobFailureFrom(new Error("ENOENT: no such file or directory, open '/home/ana/Videos/film.mkv'"), failureInput);
+    const failure = jobFailureFrom(
+      new Error("ENOENT: no such file or directory, open '/home/ana/Videos/film.mkv'"),
+      failureInput,
+    );
 
     expect(failure.message).not.toContain("/home/ana");
     expect(failure.message).not.toContain("ana");
@@ -244,9 +258,19 @@ describe("summariseStderr", () => {
 
 describe("record helpers", () => {
   it("starts a job queued, with no attempts and no timestamps", () => {
-    const job = createJobRecord({ id: "job-9", kind: "library-scan", label: "Scanning Videos", maxAttempts: 1 }, clock.now);
+    const job = createJobRecord(
+      { id: "job-9", kind: "library-scan", label: "Scanning Videos", maxAttempts: 1 },
+      clock.now,
+    );
 
-    expect(job).toMatchObject({ id: "job-9", kind: "library-scan", state: "queued", attempts: 0, maxAttempts: 1, createdAt: 1_000 });
+    expect(job).toMatchObject({
+      id: "job-9",
+      kind: "library-scan",
+      state: "queued",
+      attempts: 0,
+      maxAttempts: 1,
+      createdAt: 1_000,
+    });
     expect(job.startedAt).toBeUndefined();
     expect(job.finishedAt).toBeUndefined();
     expect(job.failure).toBeUndefined();
@@ -254,7 +278,9 @@ describe("record helpers", () => {
 
   it("reports a fraction only when the job can count its work", () => {
     expect(jobFraction(record({ state: "running" }))).toBeUndefined();
-    expect(jobFraction(record({ state: "running", completedUnits: 5, totalUnits: 0 }))).toBeUndefined();
+    expect(
+      jobFraction(record({ state: "running", completedUnits: 5, totalUnits: 0 })),
+    ).toBeUndefined();
     expect(jobFraction(record({ state: "running", completedUnits: 5, totalUnits: 10 }))).toBe(0.5);
     // A job that overshoots its estimate must not render a bar past its end.
     expect(jobFraction(record({ state: "running", completedUnits: 12, totalUnits: 10 }))).toBe(1);
@@ -266,7 +292,9 @@ describe("record helpers", () => {
     // reporting 0 would show a three-minute transcode as "0s elapsed".
     expect(jobDurationMs(record({ state: "queued" }), 1_000)).toBeUndefined();
     expect(jobDurationMs(record({ state: "running", startedAt: 100 }), 1_000)).toBe(900);
-    expect(jobDurationMs(record({ state: "completed", startedAt: 100, finishedAt: 400 }), 1_000)).toBe(300);
+    expect(
+      jobDurationMs(record({ state: "completed", startedAt: 100, finishedAt: 400 }), 1_000),
+    ).toBe(300);
   });
 });
 
@@ -294,7 +322,9 @@ describe("describeJob", () => {
     expect(describeJob(record({ state: "queued", label: "Probing" }))).toBe("Probing: waiting");
     expect(describeJob(record({ state: "completed", label: "Probing" }))).toBe("Probing: done");
     // A user who cancelled a 10 000-file scan must not be shown "failed".
-    expect(describeJob(record({ state: "cancelled", label: "Scanning" }))).toBe("Scanning: cancelled");
+    expect(describeJob(record({ state: "cancelled", label: "Scanning" }))).toBe(
+      "Scanning: cancelled",
+    );
   });
 
   it("never renders a failure without saying why", () => {

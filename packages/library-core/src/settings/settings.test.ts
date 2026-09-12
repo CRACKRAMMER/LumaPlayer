@@ -100,7 +100,9 @@ describe("coerceLibrarySettings", () => {
     for (const key of SETTINGS_KEYS) {
       expect(settings[key]).toBeDefined();
     }
-    expect(settings.completionThreshold).toBeGreaterThanOrEqual(SETTINGS_LIMITS.completionThreshold.min);
+    expect(settings.completionThreshold).toBeGreaterThanOrEqual(
+      SETTINGS_LIMITS.completionThreshold.min,
+    );
     expect(settings.scanConcurrency).toBeGreaterThanOrEqual(1);
     expect(Number.isFinite(settings.cacheMaxTotalBytes)).toBe(true);
   });
@@ -150,16 +152,21 @@ describe("coerceLibrarySettings", () => {
   });
 
   it("falls back to the default budgets when the whole object is unusable", () => {
-    expect(coerceLibrarySettings({ cacheCategoryBudgets: [] }).settings.cacheCategoryBudgets).toEqual(
-      DEFAULT_LIBRARY_SETTINGS.cacheCategoryBudgets,
+    expect(
+      coerceLibrarySettings({ cacheCategoryBudgets: [] }).settings.cacheCategoryBudgets,
+    ).toEqual(DEFAULT_LIBRARY_SETTINGS.cacheCategoryBudgets);
+    expect(coerceLibrarySettings({ cacheCategoryBudgets: null }).repaired).toContain(
+      "cacheCategoryBudgets",
     );
-    expect(coerceLibrarySettings({ cacheCategoryBudgets: null }).repaired).toContain("cacheCategoryBudgets");
   });
 
   it("ignores keys this version does not know", () => {
     // Downgrade tolerance is the repository's job on write; here it just must
     // not blow up or leak an unknown key into the typed settings.
-    const { settings, repaired } = coerceLibrarySettings({ futureThing: 1, completionThreshold: 0.9 });
+    const { settings, repaired } = coerceLibrarySettings({
+      futureThing: 1,
+      completionThreshold: 0.9,
+    });
     expect("futureThing" in settings).toBe(false);
     expect(repaired).toEqual([]);
   });
@@ -170,13 +177,20 @@ describe("applySettingsPatch", () => {
     const stored = { playbackHistoryEnabled: true, completionThreshold: 0.9, futureThing: 1 };
     const next = applySettingsPatch(stored, { completionThreshold: 0.8 });
 
-    expect(next).toEqual({ playbackHistoryEnabled: true, completionThreshold: 0.8, futureThing: 1 });
+    expect(next).toEqual({
+      playbackHistoryEnabled: true,
+      completionThreshold: 0.8,
+      futureThing: 1,
+    });
   });
 
   it("carries an unknown key through, so a downgrade cannot erase it", () => {
     // The bug: a newer build writes a key this one does not know; the user
     // changes one setting; the key is gone, and the newer build reads a default.
-    const next = applySettingsPatch({ futureThing: { nested: true }, completionThreshold: 0.9 }, { completionThreshold: 0.8 });
+    const next = applySettingsPatch(
+      { futureThing: { nested: true }, completionThreshold: 0.9 },
+      { completionThreshold: 0.8 },
+    );
     expect(next["futureThing"]).toEqual({ nested: true });
   });
 
@@ -190,7 +204,10 @@ describe("applySettingsPatch", () => {
     // A patch object built from a form has `undefined` for every absent field;
     // treating that as "delete" would wipe settings on an unrelated save.
     const stored = { playbackHistoryEnabled: false, completionThreshold: 0.9 };
-    const next = applySettingsPatch(stored, { playbackHistoryEnabled: undefined, completionThreshold: 0.8 });
+    const next = applySettingsPatch(stored, {
+      playbackHistoryEnabled: undefined,
+      completionThreshold: 0.8,
+    });
 
     expect(next).toEqual({ playbackHistoryEnabled: false, completionThreshold: 0.8 });
   });

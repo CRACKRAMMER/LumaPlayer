@@ -87,7 +87,10 @@ describe("detectCapabilities", () => {
   });
 
   it("keeps HEVC supported on Chromium", () => {
-    const record = detectCapabilities(probeAnswering("probably"), environment({ isChromium: true }));
+    const record = detectCapabilities(
+      probeAnswering("probably"),
+      environment({ isChromium: true }),
+    );
 
     expect(record.video["hevc"]).toBe("supported");
   });
@@ -112,7 +115,10 @@ describe("detectCapabilities", () => {
   });
 
   it("derives API support from features, not from the user agent", () => {
-    const record = detectCapabilities(undefined, environment({ hasMediaSource: false, hasWebAudio: false }));
+    const record = detectCapabilities(
+      undefined,
+      environment({ hasMediaSource: false, hasWebAudio: false }),
+    );
 
     expect(record.mediaSource).toBe("unsupported");
     expect(record.webAudio).toBe("unsupported");
@@ -123,7 +129,10 @@ describe("detectCapabilities", () => {
     // Several non-Safari engines answer "maybe" to the HLS MIME type while
     // being unable to play a playlist at all.
     const withProbe = detectCapabilities(probeAnswering("maybe"), environment({ isWebKit: true }));
-    const withoutProbe = detectCapabilities(probeAnswering("maybe"), environment({ isChromium: true }));
+    const withoutProbe = detectCapabilities(
+      probeAnswering("maybe"),
+      environment({ isChromium: true }),
+    );
 
     expect(withProbe.nativeHls).toBe("supported");
     expect(withoutProbe.nativeHls).toBe("unsupported");

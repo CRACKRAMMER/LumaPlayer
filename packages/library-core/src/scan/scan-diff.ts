@@ -190,10 +190,12 @@ export function diffScan(input: ScanDiffInput): ScanDiff {
     }
 
     unmatched.delete(id);
-    changes.push(classify(existing, { ...file, location: canonical }, canonical, {
-      force: input.force ?? false,
-      tolerance,
-    }));
+    changes.push(
+      classify(existing, { ...file, location: canonical }, canonical, {
+        force: input.force ?? false,
+        tolerance,
+      }),
+    );
   }
 
   const { moves, added } = matchMoves(candidates, unmatched);

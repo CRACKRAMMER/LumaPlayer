@@ -716,9 +716,7 @@ function chainFromState(state: InlineState): ChainItem[] {
 
 function chainItemsEqual(a: ChainItem | undefined, b: ChainItem | undefined): boolean {
   if (!a || !b) return false;
-  return (
-    a.kind === b.kind && a.color === b.color && a.family === b.family && a.size === b.size
-  );
+  return a.kind === b.kind && a.color === b.color && a.family === b.family && a.size === b.size;
 }
 
 /**
@@ -1178,7 +1176,10 @@ const ASS_TAG_PATTERN = /\\([1-4]?[A-Za-z]+)(?:\(([^)]*)\)|([^\\]*))/g;
  * that `fscx` is not read as `fs`. A name nothing matches is left whole and
  * reported as an unknown tag, which is the behaviour a typo deserves.
  */
-function splitTagName(rawName: string, rest: string): { readonly name: string; readonly argument: string } {
+function splitTagName(
+  rawName: string,
+  rest: string,
+): { readonly name: string; readonly argument: string } {
   const lowered = rawName.toLowerCase();
   if (ASS_TAG_NAMES.has(lowered)) return { name: lowered, argument: rest };
 
@@ -1286,7 +1287,11 @@ function parseVttInternalTimestamp(value: string): number | undefined {
 }
 
 /** Tag names we accept, mapped to the segment they open. */
-function tagForElement(name: string, annotation: string, attributes: ReadonlyMap<string, string>): OpenTag | undefined {
+function tagForElement(
+  name: string,
+  annotation: string,
+  attributes: ReadonlyMap<string, string>,
+): OpenTag | undefined {
   switch (name) {
     case "b":
     case "strong":

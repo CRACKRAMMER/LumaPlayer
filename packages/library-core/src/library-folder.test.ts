@@ -8,7 +8,10 @@ import {
   type LibraryFolder,
 } from "./library-folder";
 
-function folder(path: string, init: Parameters<typeof libraryFolderFromPath>[2] = {}): LibraryFolder {
+function folder(
+  path: string,
+  init: Parameters<typeof libraryFolderFromPath>[2] = {},
+): LibraryFolder {
   const built = libraryFolderFromPath(path, createManualClock(1_000).now, init);
   if (built === undefined) throw new Error(`The test expected ${path} to be a usable root`);
   return built;

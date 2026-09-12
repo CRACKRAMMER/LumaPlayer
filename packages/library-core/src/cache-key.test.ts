@@ -40,7 +40,12 @@ describe("key shape", () => {
     // platform, so the shape is asserted directly.
     const keys = [
       thumbnailKey(MEDIA, { atSeconds: 12.5, width: 320 }),
-      timelinePreviewKey(MEDIA, { intervalSeconds: 10, tileWidth: 160, tileHeight: 90, columns: 10 }),
+      timelinePreviewKey(MEDIA, {
+        intervalSeconds: 10,
+        tileWidth: 160,
+        tileHeight: 90,
+        columns: 10,
+      }),
       waveformKey(MEDIA, { buckets: 1_000 }),
       metadataKey(MEDIA, { probeVersion: 2 }),
       remuxKey(MEDIA, { container: "mp4", videoCodecId: "h264" }),
@@ -125,7 +130,9 @@ describe("thumbnailKey", () => {
     const base = thumbnailKey(MEDIA, { atSeconds: 5, width: 320 });
     expect(thumbnailKey(MEDIA, { atSeconds: 5, width: 640 })).not.toBe(base);
     expect(thumbnailKey(MEDIA, { atSeconds: 5, width: 320, height: 180 })).not.toBe(base);
-    expect(thumbnailKey(MEDIA, { atSeconds: 5, width: 320, variant: "hdr-tone-map" })).not.toBe(base);
+    expect(thumbnailKey(MEDIA, { atSeconds: 5, width: 320, variant: "hdr-tone-map" })).not.toBe(
+      base,
+    );
     expect(thumbnailKey(OTHER, { atSeconds: 5, width: 320 })).not.toBe(base);
   });
 });
@@ -134,15 +141,31 @@ describe("fingerprints", () => {
   it("changes the key when the bytes change, which the media id cannot express", () => {
     // The bug this prevents: a user replaces `lecture.mp4` with a corrected
     // render, keeps the same path, and the old thumbnail is shown forever.
-    const before = thumbnailKey(MEDIA, { atSeconds: 5, width: 320, fingerprint: { size: 1_000, modifiedAt: 500 } });
-    const resized = thumbnailKey(MEDIA, { atSeconds: 5, width: 320, fingerprint: { size: 1_004, modifiedAt: 500 } });
-    const rewritten = thumbnailKey(MEDIA, { atSeconds: 5, width: 320, fingerprint: { size: 1_000, modifiedAt: 501 } });
+    const before = thumbnailKey(MEDIA, {
+      atSeconds: 5,
+      width: 320,
+      fingerprint: { size: 1_000, modifiedAt: 500 },
+    });
+    const resized = thumbnailKey(MEDIA, {
+      atSeconds: 5,
+      width: 320,
+      fingerprint: { size: 1_004, modifiedAt: 500 },
+    });
+    const rewritten = thumbnailKey(MEDIA, {
+      atSeconds: 5,
+      width: 320,
+      fingerprint: { size: 1_000, modifiedAt: 501 },
+    });
 
     expect(resized).not.toBe(before);
     expect(rewritten).not.toBe(before);
-    expect(thumbnailKey(MEDIA, { atSeconds: 5, width: 320, fingerprint: { size: 1_000, modifiedAt: 500 } })).toBe(
-      before,
-    );
+    expect(
+      thumbnailKey(MEDIA, {
+        atSeconds: 5,
+        width: 320,
+        fingerprint: { size: 1_000, modifiedAt: 500 },
+      }),
+    ).toBe(before);
   });
 
   it("degrade to the identity alone when there is nothing to fingerprint", () => {
@@ -158,25 +181,63 @@ describe("fingerprints", () => {
   });
 
   it("reads the fingerprint off a source, so a caller does not re-derive it", () => {
-    expect(sourceFingerprint(source("/media/a.mkv", 2_048, 900))).toEqual({ size: 2_048, modifiedAt: 900 });
+    expect(sourceFingerprint(source("/media/a.mkv", 2_048, 900))).toEqual({
+      size: 2_048,
+      modifiedAt: 900,
+    });
     expect(sourceFingerprint(source("/media/a.mkv"))).toEqual({});
   });
 
   it("unwraps a playlist entry, whose own size is not the file's", () => {
     const inner = source("/media/a.mkv", 2_048, 900);
-    const wrapped = { kind: "playlist-entry" as const, origin: "playlist" as const, id: "pli:x", displayName: "a.mkv", extension: "mkv", target: inner, index: 0, title: "A" };
+    const wrapped = {
+      kind: "playlist-entry" as const,
+      origin: "playlist" as const,
+      id: "pli:x",
+      displayName: "a.mkv",
+      extension: "mkv",
+      target: inner,
+      index: 0,
+      title: "A",
+    };
     expect(sourceFingerprint(wrapped)).toEqual({ size: 2_048, modifiedAt: 900 });
   });
 });
 
 describe("the other categories", () => {
   it("keys a preview sheet by the layout, since the layout is the file", () => {
-    const base = timelinePreviewKey(MEDIA, { intervalSeconds: 10, tileWidth: 160, tileHeight: 90, columns: 10 });
-    expect(timelinePreviewKey(MEDIA, { intervalSeconds: 10, tileWidth: 160, tileHeight: 90, columns: 8 })).not.toBe(base);
-    expect(timelinePreviewKey(MEDIA, { intervalSeconds: 5, tileWidth: 160, tileHeight: 90, columns: 10 })).not.toBe(base);
+    const base = timelinePreviewKey(MEDIA, {
+      intervalSeconds: 10,
+      tileWidth: 160,
+      tileHeight: 90,
+      columns: 10,
+    });
+    expect(
+      timelinePreviewKey(MEDIA, {
+        intervalSeconds: 10,
+        tileWidth: 160,
+        tileHeight: 90,
+        columns: 8,
+      }),
+    ).not.toBe(base);
+    expect(
+      timelinePreviewKey(MEDIA, {
+        intervalSeconds: 5,
+        tileWidth: 160,
+        tileHeight: 90,
+        columns: 10,
+      }),
+    ).not.toBe(base);
     // A broken interval falls back to ten seconds rather than to a zero-second
     // sheet, which would be an infinite loop at generation time.
-    expect(timelinePreviewKey(MEDIA, { intervalSeconds: 0, tileWidth: 160, tileHeight: 90, columns: 10 })).toBe(base);
+    expect(
+      timelinePreviewKey(MEDIA, {
+        intervalSeconds: 0,
+        tileWidth: 160,
+        tileHeight: 90,
+        columns: 10,
+      }),
+    ).toBe(base);
   });
 
   it("keys a waveform by the bucket count and the channel count", () => {
@@ -189,12 +250,20 @@ describe("the other categories", () => {
   it("keys a remux by everything that changes the output file", () => {
     const base = remuxKey(MEDIA, { container: "mp4", videoCodecId: "h264", audioCodecId: "aac" });
 
-    expect(remuxKey(MEDIA, { container: "webm", videoCodecId: "h264", audioCodecId: "aac" })).not.toBe(base);
-    expect(remuxKey(MEDIA, { container: "mp4", videoCodecId: "hevc", audioCodecId: "aac" })).not.toBe(base);
-    expect(remuxKey(MEDIA, { container: "mp4", videoCodecId: "h264", audioCodecId: "opus" })).not.toBe(base);
+    expect(
+      remuxKey(MEDIA, { container: "webm", videoCodecId: "h264", audioCodecId: "aac" }),
+    ).not.toBe(base);
+    expect(
+      remuxKey(MEDIA, { container: "mp4", videoCodecId: "hevc", audioCodecId: "aac" }),
+    ).not.toBe(base);
+    expect(
+      remuxKey(MEDIA, { container: "mp4", videoCodecId: "h264", audioCodecId: "opus" }),
+    ).not.toBe(base);
     // A capability change (a browser that learns HEVC) must not be served the
     // file produced for the old answer — that is what the codec ids are for.
-    expect(remuxKey(MEDIA, { container: "mp4", videoCodecId: "h264", audioCodecId: "aac" })).toBe(base);
+    expect(remuxKey(MEDIA, { container: "mp4", videoCodecId: "h264", audioCodecId: "aac" })).toBe(
+      base,
+    );
 
     // A partial remux is a different artefact from a whole-file one.
     expect(remuxKey(MEDIA, { container: "mp4", startSeconds: 60, durationSeconds: 30 })).not.toBe(
@@ -208,7 +277,9 @@ describe("the other categories", () => {
   it("keys a probe result by the probe version, so a normaliser change invalidates it", () => {
     // Bumping the version is how a normaliser change throws away what the old
     // one wrote; a version-less caller gets its own slot rather than v1's.
-    expect(metadataKey(MEDIA, { probeVersion: 2 })).not.toBe(metadataKey(MEDIA, { probeVersion: 1 }));
+    expect(metadataKey(MEDIA, { probeVersion: 2 })).not.toBe(
+      metadataKey(MEDIA, { probeVersion: 1 }),
+    );
     expect(metadataKey(MEDIA, { probeVersion: 2 })).toBe(metadataKey(MEDIA, { probeVersion: 2 }));
     expect(metadataKey(MEDIA, { probeVersion: 2 })).not.toBe(metadataKey(MEDIA));
   });

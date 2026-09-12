@@ -37,26 +37,27 @@ describe("cueFromTextTrackCue", () => {
   });
 
   it("maps the alignments engines actually report", () => {
-    expect(cueFromTextTrackCue({ startTime: 0, endTime: 1, text: "x", align: "middle" }, 0).alignment).toBe(
-      "bottom-center",
-    );
-    expect(cueFromTextTrackCue({ startTime: 0, endTime: 1, text: "x", align: "start" }, 0).alignment).toBe(
-      "bottom-left",
-    );
     expect(
-      cueFromTextTrackCue({ startTime: 0, endTime: 1, text: "x", align: "end", line: "20%" }, 0).alignment,
+      cueFromTextTrackCue({ startTime: 0, endTime: 1, text: "x", align: "middle" }, 0).alignment,
+    ).toBe("bottom-center");
+    expect(
+      cueFromTextTrackCue({ startTime: 0, endTime: 1, text: "x", align: "start" }, 0).alignment,
+    ).toBe("bottom-left");
+    expect(
+      cueFromTextTrackCue({ startTime: 0, endTime: 1, text: "x", align: "end", line: "20%" }, 0)
+        .alignment,
     ).toBe("top-right");
   });
 
   it("ignores a line that is an index rather than a percentage", () => {
     // A negative line index counts up from the bottom, which is where subtitles
     // land anyway, so it says nothing about vertical placement.
-    expect(cueFromTextTrackCue({ startTime: 0, endTime: 1, text: "x", line: -2 }, 0).alignment).toBe(
-      "bottom-center",
-    );
-    expect(cueFromTextTrackCue({ startTime: 0, endTime: 1, text: "x", line: "auto" }, 0).alignment).toBe(
-      "bottom-center",
-    );
+    expect(
+      cueFromTextTrackCue({ startTime: 0, endTime: 1, text: "x", line: -2 }, 0).alignment,
+    ).toBe("bottom-center");
+    expect(
+      cueFromTextTrackCue({ startTime: 0, endTime: 1, text: "x", line: "auto" }, 0).alignment,
+    ).toBe("bottom-center");
   });
 
   it("sanitises the payload, which is untrusted however it was delivered", () => {
@@ -121,12 +122,14 @@ describe("documentFromTextTrackCues", () => {
   });
 
   it("reports a track that reported no cues at all", () => {
-    expect(documentFromTextTrackCues([]).warnings.map((warning) => warning.code)).toEqual(["no-cues"]);
+    expect(documentFromTextTrackCues([]).warnings.map((warning) => warning.code)).toEqual([
+      "no-cues",
+    ]);
     // A list made only of empty cues is a live stream clearing the display, not
     // a broken track, so it is not reported the same way.
-    expect(
-      documentFromTextTrackCues([{ startTime: 0, endTime: 1, text: "" }]).warnings,
-    ).toEqual([]);
+    expect(documentFromTextTrackCues([{ startTime: 0, endTime: 1, text: "" }]).warnings).toEqual(
+      [],
+    );
   });
 });
 

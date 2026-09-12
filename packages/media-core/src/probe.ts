@@ -166,7 +166,9 @@ export function probeFromFfprobe(
   // slice bounds how many are read; the filter is what makes reading one safe.
   const streams = declared.filter(isRecord).slice(0, MAX_STREAMS);
   if (declared.length > MAX_STREAMS) {
-    warnings.push(`This file declares ${declared.length} streams; only the first ${MAX_STREAMS} were read.`);
+    warnings.push(
+      `This file declares ${declared.length} streams; only the first ${MAX_STREAMS} were read.`,
+    );
   }
   if (streams.length === 0) warnings.push("No streams were found in this file.");
 
@@ -208,7 +210,9 @@ export function probeFromFfprobe(
 
   const format = output.format;
   const container =
-    options.containerHint ?? isoMediaContainer(format?.format_name, filename) ?? containerFromPath(filename);
+    options.containerHint ??
+    isoMediaContainer(format?.format_name, filename) ??
+    containerFromPath(filename);
 
   const duration =
     toNumberOr(format?.duration, Number.NaN) ||
@@ -279,7 +283,11 @@ function videoTrackFromFfprobe(stream: FfprobeStream, index: number): VideoTrack
   const rotation = readRotation(stream);
 
   return {
-    id: makeTrackId("video", index, `${codecId ?? "unknown"}:${stream.width ?? 0}x${stream.height ?? 0}`),
+    id: makeTrackId(
+      "video",
+      index,
+      `${codecId ?? "unknown"}:${stream.width ?? 0}x${stream.height ?? 0}`,
+    ),
     type: "video",
     index,
     isDefault: readDisposition(stream, "default", true),
@@ -340,7 +348,9 @@ function subtitleTrackFromFfprobe(stream: FfprobeStream, index: number): Subtitl
     // that live inside an MKV. The desktop extracts them and feeds them to the
     // subtitle engine instead.
     isNative: false,
-    ...(stream.codec_name === undefined ? {} : { codecId: stream.codec_name, codec: stream.codec_name.toUpperCase() }),
+    ...(stream.codec_name === undefined
+      ? {}
+      : { codecId: stream.codec_name, codec: stream.codec_name.toUpperCase() }),
     ...languageAndLabel(stream),
   };
 }
@@ -348,7 +358,8 @@ function subtitleTrackFromFfprobe(stream: FfprobeStream, index: number): Subtitl
 function languageAndLabel(stream: FfprobeStream): { language?: string; label?: string } {
   const tags = stream.tags;
   if (!isRecord(tags)) return {};
-  const language = typeof tags["language"] === "string" ? tags["language"].toLowerCase() : undefined;
+  const language =
+    typeof tags["language"] === "string" ? tags["language"].toLowerCase() : undefined;
   const title = typeof tags["title"] === "string" ? tags["title"] : undefined;
   return {
     ...(language === undefined || language === "und" ? {} : { language }),
@@ -387,7 +398,8 @@ function readRotation(stream: FfprobeStream): number | undefined {
   }
 
   const tag = stream.tags?.["rotate"];
-  const parsed = typeof tag === "string" ? Number.parseFloat(tag) : typeof tag === "number" ? tag : undefined;
+  const parsed =
+    typeof tag === "string" ? Number.parseFloat(tag) : typeof tag === "number" ? tag : undefined;
   return parsed === undefined || !Number.isFinite(parsed) ? undefined : normaliseRotation(parsed);
 }
 
@@ -402,7 +414,9 @@ function normaliseRotation(degrees: number): number {
 function hasDolbyVision(stream: FfprobeStream): boolean {
   const sideData = stream.side_data_list;
   if (!Array.isArray(sideData)) return false;
-  return sideData.some((entry) => isRecord(entry) && entry["side_data_type"] === "DOVI configuration record");
+  return sideData.some(
+    (entry) => isRecord(entry) && entry["side_data_type"] === "DOVI configuration record",
+  );
 }
 
 /** `"30000/1001"` → `29.97`. Returns `undefined` for `"0/0"`, which ffprobe emits for stills. */
@@ -412,7 +426,8 @@ export function parseFrameRate(value: string | undefined): number | undefined {
   const numerator = Number.parseFloat(parts[0] ?? "");
   const denominator = parts.length > 1 ? Number.parseFloat(parts[1] ?? "") : 1;
 
-  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) return undefined;
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0)
+    return undefined;
   const rate = numerator / denominator;
   // Above 240 fps the container is reporting nonsense, not a frame rate.
   return rate > 0 && rate <= 240 ? rate : undefined;
@@ -424,7 +439,10 @@ export function parseFrameRate(value: string | undefined): number | undefined {
  * The pixel format is the reliable source: `yuv420p10le` is 10-bit, and
  * `bits_per_raw_sample` is absent for most files.
  */
-function parseBitDepth(pixelFormat: string | undefined, bitsPerRawSample: string | undefined): number | undefined {
+function parseBitDepth(
+  pixelFormat: string | undefined,
+  bitsPerRawSample: string | undefined,
+): number | undefined {
   if (pixelFormat) {
     const match = pixelFormat.match(/(\d{2})(?:le|be)?$/);
     if (match?.[1]) {
@@ -473,7 +491,9 @@ const CODEC_DISPLAY: Record<string, string> = {
  * `webm` must win over `matroska` because that distinction decides whether
  * direct play is attempted.
  */
-export function containerFromFfprobeFormat(formatName: string | undefined): ContainerFormat | undefined {
+export function containerFromFfprobeFormat(
+  formatName: string | undefined,
+): ContainerFormat | undefined {
   if (!formatName) return undefined;
   const names = formatName.split(",").map((name) => name.trim().toLowerCase());
 
@@ -541,7 +561,11 @@ function longestStreamDuration(streams: readonly FfprobeStream[]): number | unde
   let longest: number | undefined;
   for (const stream of streams) {
     const duration = toNumberOr(stream.duration, Number.NaN);
-    if (Number.isFinite(duration) && duration > 0 && (longest === undefined || duration > longest)) {
+    if (
+      Number.isFinite(duration) &&
+      duration > 0 &&
+      (longest === undefined || duration > longest)
+    ) {
       longest = duration;
     }
   }
@@ -682,9 +706,12 @@ export function probeFromBrowser(
   const duration = input.isLive === true ? undefined : positiveOrUndefined(input.duration);
   const container = options.containerHint ?? containerFromPath(filename);
 
-  const metadata = normaliseMetadata({}, {
-    fallbackTitle: options.fallbackTitle ?? titleFromFilename(filename),
-  });
+  const metadata = normaliseMetadata(
+    {},
+    {
+      fallbackTitle: options.fallbackTitle ?? titleFromFilename(filename),
+    },
+  );
 
   return {
     info: {
@@ -752,7 +779,9 @@ export function probeFromStream(
       isDefault: true,
       isForced: false,
       dynamicRange: "unknown",
-      ...(videoCodecId === undefined ? {} : { codecId: videoCodecId, codec: videoCodecId.toUpperCase() }),
+      ...(videoCodecId === undefined
+        ? {}
+        : { codecId: videoCodecId, codec: videoCodecId.toUpperCase() }),
       ...optionalNumber("width", best.width),
       ...optionalNumber("height", best.height),
       ...optionalNumber("frameRate", best.frameRate),
@@ -768,7 +797,9 @@ export function probeFromStream(
         id: makeTrackId("audio", index, rendition.id),
         type: "audio",
         index,
-        isDefault: rendition.isDefault || (index === 0 && !renditions.some((r) => r.type === "audio" && r.isDefault)),
+        isDefault:
+          rendition.isDefault ||
+          (index === 0 && !renditions.some((r) => r.type === "audio" && r.isDefault)),
         isForced: rendition.isForced,
         ...(rendition.language === undefined ? {} : { language: rendition.language }),
         ...(rendition.name === undefined ? {} : { label: rendition.name }),
@@ -806,9 +837,12 @@ export function probeFromStream(
   const duration = input.isLive ? undefined : positiveOrUndefined(input.duration);
   const container = input.container ?? options.containerHint ?? containerFromPath(filename);
 
-  const metadata = normaliseMetadata({}, {
-    fallbackTitle: options.fallbackTitle ?? titleFromFilename(filename),
-  });
+  const metadata = normaliseMetadata(
+    {},
+    {
+      fallbackTitle: options.fallbackTitle ?? titleFromFilename(filename),
+    },
+  );
 
   return {
     info: {
@@ -846,7 +880,10 @@ export function pickHighestVariant(variants: readonly StreamVariant[]): StreamVa
  * families are distinguished by their prefix (`avc1`, `hvc1`, `av01`, `vp09` for
  * video; `mp4a`, `ac-3`, `ec-3`, `opus` for audio).
  */
-export function parseVariantCodecs(codecs: string | undefined): { video?: CodecId; audio?: CodecId } {
+export function parseVariantCodecs(codecs: string | undefined): {
+  video?: CodecId;
+  audio?: CodecId;
+} {
   if (!codecs) return {};
 
   let video: CodecId | undefined;
@@ -925,7 +962,9 @@ export function mergeProbeResults(preliminary: ProbeResult, detailed: ProbeResul
       audio: detailed.tracks.audio.length > 0 ? detailed.tracks.audio : preliminary.tracks.audio,
       subtitle: mergeSubtitleTracks(preliminary.tracks.subtitle, detailed.tracks.subtitle),
       chapters:
-        detailed.tracks.chapters.length > 0 ? detailed.tracks.chapters : preliminary.tracks.chapters,
+        detailed.tracks.chapters.length > 0
+          ? detailed.tracks.chapters
+          : preliminary.tracks.chapters,
     },
   };
 }
@@ -979,9 +1018,12 @@ export function partialResult(
 
   return {
     info: {
-      metadata: normaliseMetadata({}, {
-        fallbackTitle: options.fallbackTitle ?? titleFromFilename(filename),
-      }),
+      metadata: normaliseMetadata(
+        {},
+        {
+          fallbackTitle: options.fallbackTitle ?? titleFromFilename(filename),
+        },
+      ),
       file: {
         filename,
         container,

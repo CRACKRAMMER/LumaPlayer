@@ -272,7 +272,8 @@ export function markWatched(
   clock: Clock,
   rules: ProgressRules = DEFAULT_PROGRESS_RULES,
 ): PlaybackProgress {
-  if (isUnknownDuration(progress.duration)) return { ...progress, finished: false, lastPlayedAt: clock() };
+  if (isUnknownDuration(progress.duration))
+    return { ...progress, finished: false, lastPlayedAt: clock() };
   const duration = progress.duration as number;
   return {
     ...progress,

@@ -73,7 +73,13 @@ export const ALLOWED_URL_SCHEMES: readonly string[] = ["http:", "https:"];
  * local read. They are listed explicitly so the warning message can say which
  * one was refused.
  */
-export const BLOCKED_URL_SCHEMES: readonly string[] = ["javascript:", "data:", "vbscript:", "file:", "blob:"];
+export const BLOCKED_URL_SCHEMES: readonly string[] = [
+  "javascript:",
+  "data:",
+  "vbscript:",
+  "file:",
+  "blob:",
+];
 
 export type PlaylistKind = "hls" | "m3u";
 
@@ -202,7 +208,9 @@ export function parsePlaylist(
         entries: [],
         truncated: false,
         rejected: "too-large",
-        warnings: [`This playlist is larger than ${formatBytesForMessage(maxBytes)} and was not opened.`],
+        warnings: [
+          `This playlist is larger than ${formatBytesForMessage(maxBytes)} and was not opened.`,
+        ],
       },
       variants: [],
       renditions: [],
@@ -230,7 +238,9 @@ export function parsePlaylist(
 
   for (const rawLine of lines) {
     if (rawLine.length > MAX_LINE_LENGTH) {
-      warnings.push(`Skipped a ${rawLine.length}-character line; playlists should not contain lines this long.`);
+      warnings.push(
+        `Skipped a ${rawLine.length}-character line; playlists should not contain lines this long.`,
+      );
       continue;
     }
 
@@ -430,12 +440,18 @@ function handleTag(line: string, handlers: TagHandlers): "ok" | "malformed" | "i
     if (!renditionType) return "malformed";
 
     handlers.onRendition({
-      id: contentId(`rendition:${attributes["GROUP-ID"] ?? ""}:${attributes["NAME"] ?? ""}:${attributes["LANGUAGE"] ?? ""}`),
+      id: contentId(
+        `rendition:${attributes["GROUP-ID"] ?? ""}:${attributes["NAME"] ?? ""}:${attributes["LANGUAGE"] ?? ""}`,
+      ),
       type: renditionType,
       ...(attributes["GROUP-ID"] === undefined ? {} : { groupId: attributes["GROUP-ID"] }),
       ...(attributes["NAME"] === undefined ? {} : { name: cleanTitle(attributes["NAME"]) }),
-      ...(attributes["LANGUAGE"] === undefined ? {} : { language: attributes["LANGUAGE"].toLowerCase() }),
-      ...(attributes["URI"] === undefined ? {} : { uri: attributes["URI"].slice(0, MAX_URI_LENGTH) }),
+      ...(attributes["LANGUAGE"] === undefined
+        ? {}
+        : { language: attributes["LANGUAGE"].toLowerCase() }),
+      ...(attributes["URI"] === undefined
+        ? {}
+        : { uri: attributes["URI"].slice(0, MAX_URI_LENGTH) }),
       isDefault: attributes["DEFAULT"]?.toUpperCase() === "YES",
       isForced: attributes["FORCED"]?.toUpperCase() === "YES",
       isAutoselect: attributes["AUTOSELECT"]?.toUpperCase() === "YES",
@@ -454,7 +470,11 @@ function handleTag(line: string, handlers: TagHandlers): "ok" | "malformed" | "i
   return "ignored";
 }
 
-function buildEntry(location: string, isUrl: boolean, pending: PendingEntry | undefined): PlaylistEntry {
+function buildEntry(
+  location: string,
+  isUrl: boolean,
+  pending: PendingEntry | undefined,
+): PlaylistEntry {
   const title = pending?.title ?? titleFromLocation(location);
 
   // `#EXTINF:-1` is the universal marker for "this is a stream with no
@@ -527,7 +547,9 @@ export function resolveLocation(
   }
 
   if (!allowLocalPaths) {
-    warnings.push("Skipped a local file entry; this playlist can only be used where local files are available.");
+    warnings.push(
+      "Skipped a local file entry; this playlist can only be used where local files are available.",
+    );
     return undefined;
   }
 
@@ -681,7 +703,9 @@ export function streamEntries(playlist: Playlist): readonly PlaylistEntry[] {
 }
 
 /** Entries grouped by their `group-title`, preserving first-seen order. */
-export function groupEntries(playlist: Playlist): readonly { group: string; entries: readonly PlaylistEntry[] }[] {
+export function groupEntries(
+  playlist: Playlist,
+): readonly { group: string; entries: readonly PlaylistEntry[] }[] {
   const groups = new Map<string, PlaylistEntry[]>();
   for (const entry of playlist.entries) {
     const key = entry.group ?? "";

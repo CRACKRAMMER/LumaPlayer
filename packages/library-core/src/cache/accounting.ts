@@ -186,7 +186,8 @@ export function planEviction(
     consider(entry);
   }
 
-  const blocked = projected > target ? [...entries].filter(isProtected).sort(compareForEviction) : [];
+  const blocked =
+    projected > target ? [...entries].filter(isProtected).sort(compareForEviction) : [];
 
   return {
     evict,

@@ -177,7 +177,8 @@ export function parseLrc(content: string, options: LrcParseOptions = {}): Subtit
   if (cues.length === 0 && !truncated) {
     warnings.push({
       code: "no-cues",
-      message: content.trim() === "" ? "The file is empty" : "No lyrics could be read from this file",
+      message:
+        content.trim() === "" ? "The file is empty" : "No lyrics could be read from this file",
     });
   }
 

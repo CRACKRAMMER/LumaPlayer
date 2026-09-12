@@ -32,7 +32,14 @@ function job(overrides: Partial<JobRecord> = {}): JobRecord {
 }
 
 function policy(overrides: Partial<RetryPolicy> = {}): RetryPolicy {
-  return { maxAttempts: 3, baseDelayMs: 1_000, maxDelayMs: 30_000, jitter: 0, retryableUnknownErrors: false, ...overrides };
+  return {
+    maxAttempts: 3,
+    baseDelayMs: 1_000,
+    maxDelayMs: 30_000,
+    jitter: 0,
+    retryableUnknownErrors: false,
+    ...overrides,
+  };
 }
 
 describe("retryPolicyFor", () => {
@@ -58,14 +65,19 @@ describe("retryPolicyFor", () => {
 
   it("clamps a policy that a settings file could have written", () => {
     // `maxAttempts: 1e9` would otherwise be a job that retries for a week.
-    expect(retryPolicyFor("probe", policy({ maxAttempts: 1e9 })).maxAttempts).toBe(MAX_JOB_ATTEMPTS_CEILING);
+    expect(retryPolicyFor("probe", policy({ maxAttempts: 1e9 })).maxAttempts).toBe(
+      MAX_JOB_ATTEMPTS_CEILING,
+    );
     expect(retryPolicyFor("probe", policy({ maxAttempts: 0 })).maxAttempts).toBe(1);
     expect(retryPolicyFor("probe", policy({ maxAttempts: Number.NaN })).maxAttempts).toBe(1);
     expect(retryPolicyFor("probe", policy({ maxAttempts: 2.7 })).maxAttempts).toBe(2);
   });
 
   it("clamps the delays and the jitter independently", () => {
-    const resolved = retryPolicyFor("probe", policy({ baseDelayMs: -1, maxDelayMs: -1, jitter: 5 }));
+    const resolved = retryPolicyFor(
+      "probe",
+      policy({ baseDelayMs: -1, maxDelayMs: -1, jitter: 5 }),
+    );
     expect(resolved.baseDelayMs).toBe(500);
     expect(resolved.maxDelayMs).toBe(30_000);
     expect(resolved.jitter).toBe(1);
@@ -115,7 +127,11 @@ describe("decideRetry — the permanent cases", () => {
   it("does not retry a file that is gone or a permission refusal", () => {
     // Retrying these wastes time and floods the log, which the brief forbids.
     for (const kind of ["file-not-found", "permission", "decode", "metadata"] as MediaErrorKind[]) {
-      const decision = decideRetry({ job: job(), error: new MediaError(kind, "nope"), policy: policy({ maxAttempts: 5 }) });
+      const decision = decideRetry({
+        job: job(),
+        error: new MediaError(kind, "nope"),
+        policy: policy({ maxAttempts: 5 }),
+      });
       expect(decision.retry).toBe(false);
       expect(decision.reason).toBe("permanent");
     }
@@ -132,7 +148,11 @@ describe("decideRetry — the permanent cases", () => {
     // ...and the opt-in has to actually change the answer. media-core marks
     // `unknown` as not retryable, so a policy read *after* that verdict would
     // leave this option inert while still documenting it.
-    const lenient = decideRetry({ job: job(), error, policy: policy({ maxAttempts: 5, retryableUnknownErrors: true }) });
+    const lenient = decideRetry({
+      job: job(),
+      error,
+      policy: policy({ maxAttempts: 5, retryableUnknownErrors: true }),
+    });
     expect(lenient.retry).toBe(true);
     expect(lenient.reason).toBe("transient");
   });
@@ -151,7 +171,11 @@ describe("decideRetry — the permanent cases", () => {
   it("refuses a job that has already settled", () => {
     // Otherwise a retry resurrects a job the UI has already drawn as finished.
     for (const state of ["completed", "cancelled"] as const) {
-      const decision = decideRetry({ job: job({ state }), error: new MediaError("network", "offline"), policy: policy() });
+      const decision = decideRetry({
+        job: job({ state }),
+        error: new MediaError("network", "offline"),
+        policy: policy(),
+      });
       expect(decision.retry).toBe(false);
       expect(decision.reason).toBe("settled");
     }
@@ -194,7 +218,11 @@ describe("decideRetry — the transient cases", () => {
 
   it("retries a localhost stream server failure", () => {
     expect(
-      decideRetry({ job: job(), error: new MediaError("stream-server", "refused the token"), policy: policy() }).retry,
+      decideRetry({
+        job: job(),
+        error: new MediaError("stream-server", "refused the token"),
+        policy: policy(),
+      }).retry,
     ).toBe(true);
   });
 
@@ -211,7 +239,13 @@ describe("decideRetry — the transient cases", () => {
   });
 
   it("counts the attempt the retry would be", () => {
-    expect(decideRetry({ job: job({ attempts: 2 }), error: new MediaError("network", "x"), policy: policy({ maxAttempts: 3 }) }).nextAttempt).toBe(3);
+    expect(
+      decideRetry({
+        job: job({ attempts: 2 }),
+        error: new MediaError("network", "x"),
+        policy: policy({ maxAttempts: 3 }),
+      }).nextAttempt,
+    ).toBe(3);
   });
 
   it("says how long the wait is, so the Jobs panel can show it", () => {
@@ -277,14 +311,26 @@ describe("backoffDelayMs", () => {
 
 describe("isManuallyRetryable", () => {
   it("offers a button for a failure that could plausibly succeed next time", () => {
-    const failure = { errorType: "network" as const, message: "offline", retryCount: 2, retryable: false, at: 0 };
+    const failure = {
+      errorType: "network" as const,
+      message: "offline",
+      retryCount: 2,
+      retryable: false,
+      at: 0,
+    };
     expect(isManuallyRetryable(job({ state: "failed", failure }))).toBe(true);
   });
 
   it("does not offer one for an unsupported codec", () => {
     // Offering "Try again" for a codec the machine does not have teaches the
     // user that the button does nothing.
-    const failure = { errorType: "unsupported-format" as const, message: "no HEVC", retryCount: 0, retryable: false, at: 0 };
+    const failure = {
+      errorType: "unsupported-format" as const,
+      message: "no HEVC",
+      retryCount: 0,
+      retryable: false,
+      at: 0,
+    };
     expect(isManuallyRetryable(job({ state: "failed", failure }))).toBe(false);
   });
 

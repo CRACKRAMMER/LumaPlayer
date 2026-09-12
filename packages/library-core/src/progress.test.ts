@@ -27,13 +27,23 @@ import {
 } from "./progress";
 
 function row(overrides: Partial<PlaybackProgress> = {}): PlaybackProgress {
-  return { mediaId: "file:1", position: 0, progress: 0, lastPlayedAt: 0, finished: false, ...overrides };
+  return {
+    mediaId: "file:1",
+    position: 0,
+    progress: 0,
+    lastPlayedAt: 0,
+    finished: false,
+    ...overrides,
+  };
 }
 
 describe("isUnknownDuration", () => {
-  it.each([[undefined], [0], [-5], [Number.NaN], [Number.POSITIVE_INFINITY]])("treats %s as unknown", (value) => {
-    expect(isUnknownDuration(value)).toBe(true);
-  });
+  it.each([[undefined], [0], [-5], [Number.NaN], [Number.POSITIVE_INFINITY]])(
+    "treats %s as unknown",
+    (value) => {
+      expect(isUnknownDuration(value)).toBe(true);
+    },
+  );
 
   it("accepts a positive finite duration", () => {
     expect(isUnknownDuration(1)).toBe(false);
@@ -133,7 +143,9 @@ describe("isFinishedAt", () => {
 
 describe("isResumable", () => {
   it("excludes a finished item, which is the brief's 'resumed then finished' rule", () => {
-    expect(isResumable(row({ position: 50, duration: 100, progress: 0.5, finished: true }))).toBe(false);
+    expect(isResumable(row({ position: 50, duration: 100, progress: 0.5, finished: true }))).toBe(
+      false,
+    );
   });
 
   it("excludes a row whose engine reported the exact end", () => {
@@ -164,7 +176,12 @@ describe("applyProgressUpdate", () => {
   const clock = createManualClock(1_000);
 
   it("stores no position for a live stream, because the timeline has moved on", () => {
-    const next = applyProgressUpdate(undefined, { mediaId: "file:1", position: 724 }, DEFAULT_PROGRESS_RULES, clock.now);
+    const next = applyProgressUpdate(
+      undefined,
+      { mediaId: "file:1", position: 724 },
+      DEFAULT_PROGRESS_RULES,
+      clock.now,
+    );
 
     expect(next.position).toBe(0);
     expect(next.progress).toBe(0);
@@ -175,7 +192,12 @@ describe("applyProgressUpdate", () => {
   });
 
   it("never divides by zero for a live stream", () => {
-    const next = applyProgressUpdate(undefined, { mediaId: "file:1", position: 12, duration: 0 }, DEFAULT_PROGRESS_RULES, clock.now);
+    const next = applyProgressUpdate(
+      undefined,
+      { mediaId: "file:1", position: 12, duration: 0 },
+      DEFAULT_PROGRESS_RULES,
+      clock.now,
+    );
     expect(next.progress).toBe(0);
     expect(next.duration).toBeUndefined();
   });
@@ -183,7 +205,12 @@ describe("applyProgressUpdate", () => {
   it("clamps a position past the end", () => {
     // Decoders and manifest refreshes both report slightly past the duration on
     // the final frame; an unclamped value renders as an overflowing bar.
-    const next = applyProgressUpdate(undefined, { mediaId: "file:1", position: 100.4, duration: 100 }, DEFAULT_PROGRESS_RULES, clock.now);
+    const next = applyProgressUpdate(
+      undefined,
+      { mediaId: "file:1", position: 100.4, duration: 100 },
+      DEFAULT_PROGRESS_RULES,
+      clock.now,
+    );
     expect(next.position).toBe(100);
     expect(next.progress).toBe(1);
     expect(next.finished).toBe(true);
@@ -191,7 +218,12 @@ describe("applyProgressUpdate", () => {
 
   it("clears finished when the item is played again from the start", () => {
     const previous = row({ position: 100, duration: 100, progress: 1, finished: true });
-    const next = applyProgressUpdate(previous, { mediaId: "file:1", position: 10, duration: 100 }, DEFAULT_PROGRESS_RULES, clock.now);
+    const next = applyProgressUpdate(
+      previous,
+      { mediaId: "file:1", position: 10, duration: 100 },
+      DEFAULT_PROGRESS_RULES,
+      clock.now,
+    );
 
     expect(next.finished).toBe(false);
     expect(next.position).toBe(10);
@@ -201,14 +233,24 @@ describe("applyProgressUpdate", () => {
     // A `<video>` element reports NaN for the duration until metadata loads;
     // treating that as "live" drops the item out of Continue Watching.
     const previous = row({ position: 600, duration: 1_200, progress: 0.5 });
-    const next = applyProgressUpdate(previous, { mediaId: "file:1", position: 620 }, DEFAULT_PROGRESS_RULES, clock.now);
+    const next = applyProgressUpdate(
+      previous,
+      { mediaId: "file:1", position: 620 },
+      DEFAULT_PROGRESS_RULES,
+      clock.now,
+    );
 
     expect(next.duration).toBe(1_200);
     expect(next.position).toBe(620);
   });
 
   it("takes the timestamp the caller passed, for a player that batches", () => {
-    const next = applyProgressUpdate(undefined, { mediaId: "file:1", position: 5, duration: 100, at: 99 }, DEFAULT_PROGRESS_RULES, clock.now);
+    const next = applyProgressUpdate(
+      undefined,
+      { mediaId: "file:1", position: 5, duration: 100, at: 99 },
+      DEFAULT_PROGRESS_RULES,
+      clock.now,
+    );
     expect(next.lastPlayedAt).toBe(99);
   });
 });
@@ -221,7 +263,10 @@ describe("markWatched / markUnwatched", () => {
   });
 
   it("moves the position to the end so the row reads consistently", () => {
-    const watched = markWatched(row({ position: 10, duration: 100, progress: 0.1 }), createManualClock(5).now);
+    const watched = markWatched(
+      row({ position: 10, duration: 100, progress: 0.1 }),
+      createManualClock(5).now,
+    );
     expect(watched.position).toBe(100);
     expect(watched.progress).toBe(1);
     expect(watched.finished).toBe(true);
@@ -263,8 +308,12 @@ describe("resumeOffer", () => {
 
 describe("normaliseProgressRules", () => {
   it("clamps a threshold that would finish everything or nothing", () => {
-    expect(normaliseProgressRules({ completionThreshold: 0 }).completionThreshold).toBe(COMPLETION_THRESHOLD_MIN);
-    expect(normaliseProgressRules({ completionThreshold: 2 }).completionThreshold).toBe(COMPLETION_THRESHOLD_MAX);
+    expect(normaliseProgressRules({ completionThreshold: 0 }).completionThreshold).toBe(
+      COMPLETION_THRESHOLD_MIN,
+    );
+    expect(normaliseProgressRules({ completionThreshold: 2 }).completionThreshold).toBe(
+      COMPLETION_THRESHOLD_MAX,
+    );
     expect(normaliseProgressRules({}).completionThreshold).toBe(DEFAULT_COMPLETION_THRESHOLD);
   });
 
@@ -280,7 +329,9 @@ describe("normaliseProgressRules", () => {
   });
 
   it("accepts a zero near-start window, which asks for no not-started rule", () => {
-    expect(normaliseProgressRules({ nearStartSeconds: 0, nearStartRatio: 0 }).nearStartSeconds).toBe(0);
+    expect(
+      normaliseProgressRules({ nearStartSeconds: 0, nearStartRatio: 0 }).nearStartSeconds,
+    ).toBe(0);
   });
 });
 

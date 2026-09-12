@@ -83,7 +83,11 @@ describe("primary track selection", () => {
   });
 
   it("finds a track by id across all three kinds", () => {
-    const tracks = tracksOf({ video: [video({ id: "v1" })], audio: [audio({ id: "a1" })], subtitle: [subtitle({ id: "s1" })] });
+    const tracks = tracksOf({
+      video: [video({ id: "v1" })],
+      audio: [audio({ id: "a1" })],
+      subtitle: [subtitle({ id: "s1" })],
+    });
 
     expect(findTrack(tracks, "v1")?.type).toBe("video");
     expect(findTrack(tracks, "a1")?.type).toBe("audio");
@@ -143,14 +147,18 @@ describe("preferredSubtitleTrack", () => {
     const english = subtitle({ id: "en", language: "en" });
     const japanese = subtitle({ id: "ja", language: "ja" });
 
-    expect(preferredSubtitleTrack(tracksOf({ subtitle: [english, japanese] }), ["ja"])).toBe(japanese);
+    expect(preferredSubtitleTrack(tracksOf({ subtitle: [english, japanese] }), ["ja"])).toBe(
+      japanese,
+    );
   });
 
   it("respects the order of the language preferences", () => {
     const french = subtitle({ id: "fr", language: "fr" });
     const japanese = subtitle({ id: "ja", language: "ja" });
 
-    expect(preferredSubtitleTrack(tracksOf({ subtitle: [japanese, french] }), ["fr", "ja"])).toBe(french);
+    expect(preferredSubtitleTrack(tracksOf({ subtitle: [japanese, french] }), ["fr", "ja"])).toBe(
+      french,
+    );
   });
 
   it("turns nothing on when no language is preferred", () => {
@@ -182,7 +190,9 @@ describe("preferredAudioTrack", () => {
     const englishDefault = audio({ id: "en", language: "en", isDefault: true });
     const japanese = audio({ id: "ja", language: "ja", isDefault: false, index: 1 });
 
-    expect(preferredAudioTrack(tracksOf({ audio: [englishDefault, japanese] }), ["ja"])).toBe(japanese);
+    expect(preferredAudioTrack(tracksOf({ audio: [englishDefault, japanese] }), ["ja"])).toBe(
+      japanese,
+    );
   });
 
   it("falls back to the default track when no preference matches", () => {
@@ -228,7 +238,10 @@ describe("totalBitrate", () => {
   it("sums the reported track bitrates", () => {
     const tracks = tracksOf({
       video: [video({ bitrate: 4_000_000 })],
-      audio: [audio({ bitrate: 128_000, index: 0 }), audio({ id: "a2", index: 1, bitrate: 128_000 })],
+      audio: [
+        audio({ bitrate: 128_000, index: 0 }),
+        audio({ id: "a2", index: 1, bitrate: 128_000 }),
+      ],
     });
 
     expect(totalBitrate(tracks)).toBe(4_256_000);

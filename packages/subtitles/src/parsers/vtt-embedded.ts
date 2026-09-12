@@ -153,7 +153,10 @@ export function documentFromTextTrack(
 }
 
 /** True when a cue's payload has no renderable content. */
-export function isEmptyTextTrackCue(cue: TextTrackCueLike, options: VttEmbeddedOptions = {}): boolean {
+export function isEmptyTextTrackCue(
+  cue: TextTrackCueLike,
+  options: VttEmbeddedOptions = {},
+): boolean {
   const sanitized = sanitizeSubtitleText(cue.text ?? "", {
     dialect: "vtt",
     limits: options.limits,

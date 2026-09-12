@@ -331,9 +331,7 @@ function stderrField(stderr: string | undefined): { stderrSummary?: string } {
  *     least informative part.
  */
 export function summariseStderr(stderr: string, limit = MAX_STDERR_SUMMARY_LENGTH): string {
-  const collapsed = redactFreeText(stderr, Number.POSITIVE_INFINITY)
-    .replace(/\s+/g, " ")
-    .trim();
+  const collapsed = redactFreeText(stderr, Number.POSITIVE_INFINITY).replace(/\s+/g, " ").trim();
   if (collapsed.length <= limit) return collapsed;
 
   const tail = collapsed.slice(collapsed.length - limit);

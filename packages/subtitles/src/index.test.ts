@@ -113,7 +113,8 @@ function stringsIn(segments: readonly SubtitleSegment[]): string[] {
   const found: string[] = [];
   for (const segment of segments) {
     if (segment.type === "text") found.push(segment.value);
-    else if (segment.type === "ruby") found.push(...stringsIn(segment.children), ...stringsIn(segment.annotation));
+    else if (segment.type === "ruby")
+      found.push(...stringsIn(segment.children), ...stringsIn(segment.annotation));
     else if ("children" in segment) found.push(...stringsIn(segment.children));
   }
   return found;
@@ -134,7 +135,9 @@ describe("@luma/subtitles barrel", () => {
     expect(index.SUBTITLE_CSS_VARIABLE_PREFIX).toBe("--luma-subtitle-");
     expect([...index.SUBTITLE_ALIGNMENTS]).toHaveLength(9);
     expect(index.SEGMENT_TYPE_NAMES).toContain("voice");
-    expect(index.DEFAULT_PRIMARY_STYLE.fontSize).toBeGreaterThan(index.DEFAULT_SECONDARY_STYLE.fontSize);
+    expect(index.DEFAULT_PRIMARY_STYLE.fontSize).toBeGreaterThan(
+      index.DEFAULT_SECONDARY_STYLE.fontSize,
+    );
   });
 
   it("re-exports the very same objects the subpath modules define", async () => {
@@ -184,11 +187,14 @@ describe("@luma/subtitles barrel", () => {
     const segments: readonly SubtitleSegment[] = cue?.segments ?? [];
     const patch: SubtitleStylePatch = { fontSize: 5 };
     const style: SubtitleStyle = index.resolveSubtitleStyle({ cue: patch });
-    const line: SubtitleLine = new index.DualSubtitleTimeline({ primary: document.cues }).at(1).primary;
+    const line: SubtitleLine = new index.DualSubtitleTimeline({ primary: document.cues }).at(
+      1,
+    ).primary;
     const change: DualSubtitleStateWithChange | undefined = undefined;
     const cueChange: CueTimelineChange | undefined = undefined;
     const warning: SubtitleWarning | undefined = document.warnings[0];
-    const parseWarning: SubtitleParseWarning | undefined = warning as SubtitleParseWarning | undefined;
+    const parseWarning: SubtitleParseWarning | undefined = warning as
+      SubtitleParseWarning | undefined;
     const sanitizeWarning: SanitizeWarning | undefined = warning as SanitizeWarning | undefined;
     const bom: BomInfo | undefined = index.detectByteOrderMark(bytes(0xef, 0xbb, 0xbf));
 
@@ -205,9 +211,12 @@ describe("@luma/subtitles barrel", () => {
 
 describe("@luma/subtitles end to end", () => {
   it("takes a tagged SRT from bytes to styled dual-subtitle lines", () => {
-    const parsed = index.parseSubtitleBytes(bytes(0xef, 0xbb, 0xbf, ...new TextEncoder().encode(SRT_WITH_MARKUP)), {
-      filename: "episode.txt",
-    });
+    const parsed = index.parseSubtitleBytes(
+      bytes(0xef, 0xbb, 0xbf, ...new TextEncoder().encode(SRT_WITH_MARKUP)),
+      {
+        filename: "episode.txt",
+      },
+    );
 
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -220,7 +229,9 @@ describe("@luma/subtitles end to end", () => {
 
     const dual = new index.DualSubtitleTimeline({
       primary: parsed.value.document.cues,
-      secondary: [index.createCue({ start: 1, end: 3, rawText: "Bonjour", index: 0, idPrefix: "t" })],
+      secondary: [
+        index.createCue({ start: 1, end: 3, rawText: "Bonjour", index: 0, idPrefix: "t" }),
+      ],
       primaryStyle: { preset: "large" },
     });
     const state = dual.update(2);
@@ -241,7 +252,7 @@ describe("@luma/subtitles end to end", () => {
       "00:00:01,000 --> 00:00:05,000",
       "<img src=x onerror=alert(1)><script>alert(2)</script>",
       "{\\an8}{\\c&H0000FF&}styled{\\r} text",
-      "<a href=\"javascript:alert(3)\">click</a>",
+      '<a href="javascript:alert(3)">click</a>',
       "",
     ].join("\n");
 

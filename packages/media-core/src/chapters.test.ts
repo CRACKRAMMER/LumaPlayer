@@ -72,11 +72,7 @@ describe("normaliseChapters", () => {
     // Indices are assigned after the invalid chapter is dropped, so the first
     // survivor is "Chapter 1" rather than "Chapter 2" with nothing above it.
     const chapters = normaliseChapters(
-      [
-        { startTime: -1 },
-        { startTime: 0 },
-        { startTime: 60 },
-      ],
+      [{ startTime: -1 }, { startTime: 0 }, { startTime: 60 }],
       120,
     );
 
@@ -200,8 +196,8 @@ describe("parseChapterString", () => {
       "": "x",
       CHAPTER: "10",
       CHAPTERXX: "10",
-      "CHAPTER01NAME": 42,
-      "__proto__": "polluted",
+      CHAPTER01NAME: 42,
+      __proto__: "polluted",
     };
 
     expect(() => parseChapterString(tags)).not.toThrow();
@@ -242,11 +238,14 @@ describe("generateChapters", () => {
 });
 
 describe("chapter navigation", () => {
-  const chapters = normaliseChapters([
-    { title: "One", startTime: 0 },
-    { title: "Two", startTime: 100 },
-    { title: "Three", startTime: 200 },
-  ], 300);
+  const chapters = normaliseChapters(
+    [
+      { title: "One", startTime: 0 },
+      { title: "Two", startTime: 100 },
+      { title: "Three", startTime: 200 },
+    ],
+    300,
+  );
 
   it("finds the chapter containing a time", () => {
     expect(chapterAt(chapters, 0)?.title).toBe("One");

@@ -85,7 +85,12 @@ function itemAt(location: string, options: ItemOptions = {}): LibraryItem {
   };
 }
 
-function fileAt(location: string, size: number, modifiedAt: number, kind?: LibraryItemKind): ScannedFile {
+function fileAt(
+  location: string,
+  size: number,
+  modifiedAt: number,
+  kind?: LibraryItemKind,
+): ScannedFile {
   return { location, size, modifiedAt, kind };
 }
 
@@ -108,7 +113,14 @@ describe("the fingerprint", () => {
     expect(change.kind).toBe("added");
     expect(change.item).toBeUndefined();
     expect(change.file?.size).toBe(100);
-    expect(diff.counts).toEqual({ added: 1, changed: 0, unchanged: 0, missing: 0, restored: 0, moved: 0 });
+    expect(diff.counts).toEqual({
+      added: 1,
+      changed: 0,
+      unchanged: 0,
+      missing: 0,
+      restored: 0,
+      moved: 0,
+    });
   });
 
   it("reports a matching size and timestamp as unchanged, so nothing is written", () => {
@@ -139,8 +151,14 @@ describe("the fingerprint", () => {
     // `probedAt` is at the item's own timestamp so the separate "written after
     // the last probe" rule cannot fire and mask the one under test.
     const item = itemAt("/videos/a.mkv", { size: 100, modifiedAt: 10_000, probedAt: 10_000 });
-    const inside = diffScan({ files: [fileAt("/videos/a.mkv", 100, 10_000 + DEFAULT_MTIME_TOLERANCE_MS)], items: [item] });
-    const outside = diffScan({ files: [fileAt("/videos/a.mkv", 100, 10_001 + DEFAULT_MTIME_TOLERANCE_MS)], items: [item] });
+    const inside = diffScan({
+      files: [fileAt("/videos/a.mkv", 100, 10_000 + DEFAULT_MTIME_TOLERANCE_MS)],
+      items: [item],
+    });
+    const outside = diffScan({
+      files: [fileAt("/videos/a.mkv", 100, 10_001 + DEFAULT_MTIME_TOLERANCE_MS)],
+      items: [item],
+    });
 
     expect(inside.changes[0]?.kind).toBe("unchanged");
     expect(outside.changes[0]?.kind).toBe("changed");
@@ -149,7 +167,11 @@ describe("the fingerprint", () => {
 
   it("honours a tolerance the caller configures, including zero", () => {
     const item = itemAt("/videos/a.mkv", { size: 100, modifiedAt: 10_000, probedAt: 10_000 });
-    const oneMs = diffScan({ files: [fileAt("/videos/a.mkv", 100, 10_001)], items: [item], mtimeToleranceMs: 0 });
+    const oneMs = diffScan({
+      files: [fileAt("/videos/a.mkv", 100, 10_001)],
+      items: [item],
+      mtimeToleranceMs: 0,
+    });
 
     expect(oneMs.changes[0]?.kind).toBe("changed");
   });
@@ -209,7 +231,11 @@ describe("the fingerprint", () => {
 
   it("re-reads everything on a manual rescan, whatever the fingerprint says", () => {
     const item = itemAt("/videos/a.mkv", { size: 100, modifiedAt: 500 });
-    const diff = diffScan({ files: [fileAt("/videos/a.mkv", 100, 500)], items: [item], force: true });
+    const diff = diffScan({
+      files: [fileAt("/videos/a.mkv", 100, 500)],
+      items: [item],
+      force: true,
+    });
 
     expect(diff.changes[0]?.kind).toBe("changed");
     expect(diff.changes[0]?.reason).toContain("full rescan");
@@ -276,7 +302,10 @@ describe("missing and restored", () => {
   });
 
   it("scans every item when no folder is given", () => {
-    const diff = diffScan({ files: [], items: [itemAt("/anywhere/a.mkv", { size: 100, modifiedAt: 500 })] });
+    const diff = diffScan({
+      files: [],
+      items: [itemAt("/anywhere/a.mkv", { size: 100, modifiedAt: 500 })],
+    });
     expect(diff.counts.missing).toBe(1);
   });
 });
@@ -285,7 +314,12 @@ describe("moves", () => {
   it("pairs a disappeared item with a new file at the same size and timestamp", () => {
     // A rename changes the path and therefore the identity, which would cost the
     // item its added date, its favourite flag and its resume position.
-    const old = itemAt("/videos/old/a.mkv", { size: 100, modifiedAt: 500, favourite: true, probedAt: 900 });
+    const old = itemAt("/videos/old/a.mkv", {
+      size: 100,
+      modifiedAt: 500,
+      favourite: true,
+      probedAt: 900,
+    });
     const diff = diffScan({ files: [fileAt("/videos/new/b.mkv", 100, 500)], items: [old] });
 
     const change = changeFor(diff.changes, "/videos/new/b.mkv");
@@ -293,7 +327,14 @@ describe("moves", () => {
     expect(change.item).toBe(old);
     expect(change.previousId).toBe(old.id);
     expect(change.reason).toContain("a.mkv");
-    expect(diff.counts).toEqual({ added: 0, changed: 0, unchanged: 0, missing: 0, restored: 0, moved: 1 });
+    expect(diff.counts).toEqual({
+      added: 0,
+      changed: 0,
+      unchanged: 0,
+      missing: 0,
+      restored: 0,
+      moved: 1,
+    });
   });
 
   it("refuses to pair when two files could be the one that moved", () => {
@@ -365,7 +406,10 @@ describe("the walk's own problems", () => {
     // A symlinked directory, or a share mounted twice, makes the same file
     // appear twice — and two rows for one file is what identity exists to stop.
     const diff = diffScan({
-      files: [fileAt("/videos/a.mkv", 100, 500, "video"), fileAt("/videos/./a.mkv", 100, 500, "video")],
+      files: [
+        fileAt("/videos/a.mkv", 100, 500, "video"),
+        fileAt("/videos/./a.mkv", 100, 500, "video"),
+      ],
       items: [],
     });
 
@@ -392,7 +436,11 @@ describe("the walk's own problems", () => {
     const root = libraryFolderFromPath("/videos", clock.now, { caseInsensitive: true });
     if (root === undefined) throw new Error("fixture");
     const item = itemAt("/videos/A.MKV", { size: 100, modifiedAt: 500, caseInsensitive: true });
-    const diff = diffScan({ files: [fileAt("/videos/a.mkv", 100, 500)], items: [item], folder: root });
+    const diff = diffScan({
+      files: [fileAt("/videos/a.mkv", 100, 500)],
+      items: [item],
+      folder: root,
+    });
 
     expect(diff.counts.unchanged).toBe(1);
   });
@@ -404,7 +452,11 @@ describe("the walk's own problems", () => {
     const root = libraryFolderFromPath("/videos", clock.now, { caseInsensitive: false });
     if (root === undefined) throw new Error("fixture");
     const item = itemAt("/videos/A.MKV", { size: 100, modifiedAt: 500 });
-    const diff = diffScan({ files: [fileAt("/videos/a.mkv", 200, 500)], items: [item], folder: root });
+    const diff = diffScan({
+      files: [fileAt("/videos/a.mkv", 200, 500)],
+      items: [item],
+      folder: root,
+    });
 
     expect(diff.counts.added).toBe(1);
     expect(diff.counts.missing).toBe(1);
@@ -429,6 +481,13 @@ describe("the walk's own problems", () => {
 
     const summed = Object.values(diff.counts).reduce((total, count) => total + count, 0);
     expect(summed).toBe(diff.changes.length);
-    expect(diff.counts).toEqual({ added: 1, changed: 1, unchanged: 1, missing: 1, restored: 0, moved: 1 });
+    expect(diff.counts).toEqual({
+      added: 1,
+      changed: 1,
+      unchanged: 1,
+      missing: 1,
+      restored: 0,
+      moved: 1,
+    });
   });
 });

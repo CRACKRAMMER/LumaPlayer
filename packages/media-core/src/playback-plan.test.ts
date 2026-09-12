@@ -8,7 +8,12 @@ import {
   UNKNOWN_CAPABILITIES,
 } from "./capabilities";
 import type { ContainerFormat } from "./container";
-import { containerDisplayName, explainUnsupported, planPlayback, type PlanInput } from "./playback-plan";
+import {
+  containerDisplayName,
+  explainUnsupported,
+  planPlayback,
+  type PlanInput,
+} from "./playback-plan";
 import { EMPTY_TRACKS, type MediaTracks, makeTrackId, type VideoTrack } from "./tracks";
 
 function videoTrack(codecId: string, codec = codecId.toUpperCase()): VideoTrack {
@@ -24,7 +29,10 @@ function videoTrack(codecId: string, codec = codecId.toUpperCase()): VideoTrack 
   };
 }
 
-function tracksOf(videoCodecs: readonly string[], audioCodecs: readonly string[] = []): MediaTracks {
+function tracksOf(
+  videoCodecs: readonly string[],
+  audioCodecs: readonly string[] = [],
+): MediaTracks {
   return {
     video: videoCodecs.map((codec, index) => ({ ...videoTrack(codec), index })),
     audio: audioCodecs.map((codec, index) => ({
@@ -48,13 +56,22 @@ function tracksOf(videoCodecs: readonly string[], audioCodecs: readonly string[]
  * That distinction is the whole point of these tests — "the engine said no"
  * and "nobody asked the engine" lead the planner to different strategies.
  */
-function supporting(video: readonly string[], audio: readonly string[], containers: readonly string[]): CapabilityRecord {
+function supporting(
+  video: readonly string[],
+  audio: readonly string[],
+  containers: readonly string[],
+): CapabilityRecord {
   // The union matters for containers: `detectCapabilities` only probes the
   // five it lists, but a record may legitimately carry an answer for others
   // ("flac"), and a codec named by a test must not silently come back absent.
-  const answered = <T extends string>(probed: readonly T[], yes: readonly string[]): Record<string, SupportLevel> => {
+  const answered = <T extends string>(
+    probed: readonly T[],
+    yes: readonly string[],
+  ): Record<string, SupportLevel> => {
     const keys = [...new Set<string>([...probed, ...yes])];
-    return Object.fromEntries(keys.map((key) => [key, yes.includes(key) ? "supported" : "unsupported"]));
+    return Object.fromEntries(
+      keys.map((key) => [key, yes.includes(key) ? "supported" : "unsupported"]),
+    );
   };
 
   return {
@@ -95,7 +112,11 @@ describe("planPlayback — direct play", () => {
 
   it("direct plays an unmeasured codec rather than reading 'unknown' as a refusal", () => {
     const plan = planPlayback(
-      input({ capabilities: UNKNOWN_CAPABILITIES, container: "mp4", tracks: tracksOf(["hevc"], ["opus"]) }),
+      input({
+        capabilities: UNKNOWN_CAPABILITIES,
+        container: "mp4",
+        tracks: tracksOf(["hevc"], ["opus"]),
+      }),
     );
 
     // Nothing was ever measured, so nothing is provably impossible. Refusing
@@ -106,7 +127,11 @@ describe("planPlayback — direct play", () => {
 
   it("still refuses a container browsers cannot demux, even unmeasured", () => {
     const plan = planPlayback(
-      input({ capabilities: UNKNOWN_CAPABILITIES, container: "matroska", tracks: tracksOf(["hevc"]) }),
+      input({
+        capabilities: UNKNOWN_CAPABILITIES,
+        container: "matroska",
+        tracks: tracksOf(["hevc"]),
+      }),
     );
 
     // Unlike a codec, "browsers do not demux Matroska" is a structural fact
@@ -128,7 +153,9 @@ describe("planPlayback — direct play", () => {
     const tracks: MediaTracks = {
       ...EMPTY_TRACKS,
       video: [{ ...videoTrack("mjpeg"), isAttachedPicture: true }],
-      audio: [{ id: "a", type: "audio", index: 0, isDefault: true, isForced: false, codecId: "flac" }],
+      audio: [
+        { id: "a", type: "audio", index: 0, isDefault: true, isForced: false, codecId: "flac" },
+      ],
     };
     const plan = planPlayback(
       input({

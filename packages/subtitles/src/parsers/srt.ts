@@ -54,11 +54,10 @@ export function parseSrtTimestamp(value: string): number | undefined {
 
   // With no hour component the first group is minutes, which is why the value
   // cannot simply be handed to `parseClock`.
-  const normalised = hours === undefined ? `${minutes}:${seconds}` : `${hours}:${minutes}:${seconds}`;
+  const normalised =
+    hours === undefined ? `${minutes}:${seconds}` : `${hours}:${minutes}:${seconds}`;
   const withFraction =
-    milliseconds === undefined
-      ? normalised
-      : `${normalised}.${milliseconds.padEnd(3, "0")}`;
+    milliseconds === undefined ? normalised : `${normalised}.${milliseconds.padEnd(3, "0")}`;
 
   return parseClock(withFraction) ?? undefined;
 }

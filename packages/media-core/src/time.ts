@@ -88,7 +88,10 @@ export function mergeTimeRanges(ranges: readonly TimeRange[]): readonly TimeRang
   if (ranges.length <= 1) return ranges;
 
   const sorted = [...ranges]
-    .filter((range) => Number.isFinite(range.start) && Number.isFinite(range.end) && range.end > range.start)
+    .filter(
+      (range) =>
+        Number.isFinite(range.start) && Number.isFinite(range.end) && range.end > range.start,
+    )
     .sort((a, b) => a.start - b.start);
 
   const merged: TimeRange[] = [];
@@ -260,7 +263,8 @@ export function resumePosition(
   storedPosition: number | undefined,
   ended = false,
 ): number {
-  if (storedPosition === undefined || !Number.isFinite(storedPosition) || storedPosition <= 0) return 0;
+  if (storedPosition === undefined || !Number.isFinite(storedPosition) || storedPosition <= 0)
+    return 0;
   if (ended || !Number.isFinite(duration) || duration <= 0) return 0;
   if (storedPosition >= duration) return 0;
   if (isComplete(duration, storedPosition)) return 0;

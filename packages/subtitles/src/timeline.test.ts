@@ -59,10 +59,18 @@ describe("CueTimeline", () => {
   });
 
   it("returns every cue that is open at once, in document order", () => {
-    const cues = [cue(0, 10, 0, "sign"), cue(5, 6, 1, "translation"), cue(5.5, 9, 2, "speaker two")];
+    const cues = [
+      cue(0, 10, 0, "sign"),
+      cue(5, 6, 1, "translation"),
+      cue(5.5, 9, 2, "speaker two"),
+    ];
     const timeline = new CueTimeline(cues);
 
-    expect(timeline.at(5.5).map((entry) => entry.text)).toEqual(["sign", "translation", "speaker two"]);
+    expect(timeline.at(5.5).map((entry) => entry.text)).toEqual([
+      "sign",
+      "translation",
+      "speaker two",
+    ]);
     expect(timeline.at(9.5).map((entry) => entry.text)).toEqual(["sign"]);
   });
 
@@ -70,7 +78,8 @@ describe("CueTimeline", () => {
     // `maxEnd` is what makes this cheap: the search must not walk back through
     // 400 cues that all ended long ago.
     const cues = [cue(0, 1000, 0, "long")];
-    for (let index = 1; index <= 400; index++) cues.push(cue(index * 0.5, index * 0.5 + 0.25, index));
+    for (let index = 1; index <= 400; index++)
+      cues.push(cue(index * 0.5, index * 0.5 + 0.25, index));
 
     const timeline = new CueTimeline(cues);
 

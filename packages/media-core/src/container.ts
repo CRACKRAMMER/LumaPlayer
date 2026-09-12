@@ -138,7 +138,17 @@ const AUDIO_EXTENSIONS = new Set([
 
 const IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp"]);
 
-const SUBTITLE_EXTENSIONS = new Set(["srt", "vtt", "ass", "ssa", "sub", "lrc", "sbv", "ttml", "dfxp"]);
+const SUBTITLE_EXTENSIONS = new Set([
+  "srt",
+  "vtt",
+  "ass",
+  "ssa",
+  "sub",
+  "lrc",
+  "sbv",
+  "ttml",
+  "dfxp",
+]);
 
 const PLAYLIST_EXTENSIONS = new Set(["m3u", "m3u8", "pls", "xspf"]);
 
@@ -312,7 +322,12 @@ export function classifyBytes(
     if (form === "AVI ") {
       return { kind: "video", container: "avi", sniffed: true, isHlsManifest: false };
     }
-    return { kind: extensionKind, container: extensionContainer, sniffed: false, isHlsManifest: false };
+    return {
+      kind: extensionKind,
+      container: extensionContainer,
+      sniffed: false,
+      isHlsManifest: false,
+    };
   }
   if (matchesSignature(prefix, FLAC_SIGNATURE)) {
     return { kind: "audio", container: "flac", sniffed: true, isHlsManifest: false };
@@ -400,7 +415,10 @@ function looksLikeWebm(prefix: Uint8Array): boolean {
  * Used only for the DocType header, so the value is capped rather than
  * accumulated into a float.
  */
-function readVint(bytes: Uint8Array, offset: number): { value: number; length: number } | undefined {
+function readVint(
+  bytes: Uint8Array,
+  offset: number,
+): { value: number; length: number } | undefined {
   const first = bytes[offset];
   if (first === undefined || first === 0) return undefined;
 
@@ -517,7 +535,16 @@ export function normaliseCodecId(raw: string | undefined): CodecId {
 }
 
 /** Video codecs, in the order the brief lists them. */
-export const VIDEO_CODECS: readonly CodecId[] = ["h264", "vp9", "av1", "hevc", "vp8", "mpeg4", "mpeg2video", "theora"];
+export const VIDEO_CODECS: readonly CodecId[] = [
+  "h264",
+  "vp9",
+  "av1",
+  "hevc",
+  "vp8",
+  "mpeg4",
+  "mpeg2video",
+  "theora",
+];
 
 /** Audio codecs, in the order the brief lists them. */
 export const AUDIO_CODECS: readonly CodecId[] = [
@@ -599,13 +626,7 @@ export function isRemuxableContainer(container: ContainerFormat): boolean {
 }
 
 /** Containers that hold audio with no video stream possibility. */
-const AUDIO_ONLY_CONTAINERS = new Set<ContainerFormat>([
-  "mp3",
-  "flac",
-  "wav",
-  "aac",
-  "ogg-audio",
-]);
+const AUDIO_ONLY_CONTAINERS = new Set<ContainerFormat>(["mp3", "flac", "wav", "aac", "ogg-audio"]);
 
 export function isAudioOnlyContainer(container: ContainerFormat): boolean {
   return AUDIO_ONLY_CONTAINERS.has(container);
@@ -628,7 +649,12 @@ export function remuxTarget(
   // No video: remux to whichever audio container matches the codec family.
   if (!videoCodec) {
     if (audioCodec === "opus" || audioCodec === "vorbis") return "webm";
-    if (audioCodec === "mp3" || audioCodec === "aac" || audioCodec === "flac" || audioCodec === "alac") {
+    if (
+      audioCodec === "mp3" ||
+      audioCodec === "aac" ||
+      audioCodec === "flac" ||
+      audioCodec === "alac"
+    ) {
       return "mp4";
     }
     return undefined;

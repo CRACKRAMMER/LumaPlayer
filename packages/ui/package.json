@@ -4,46 +4,183 @@
   "description": "Luma's design system: accessible, themeable, app-agnostic React components. Knows nothing about media, players, storage or platforms.",
   "license": "MIT",
   "type": "module",
-  "sideEffects": ["*.css"],
+  "sideEffects": [
+    "*.css"
+  ],
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": { "types": "./src/index.ts", "import": "./src/index.ts", "default": "./src/index.ts" },
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
     "./styles.css": "./src/styles.css",
-    "./button": { "types": "./src/components/button/button.tsx", "import": "./src/components/button/button.tsx", "default": "./src/components/button/button.tsx" },
-    "./icon-button": { "types": "./src/components/button/icon-button.tsx", "import": "./src/components/button/icon-button.tsx", "default": "./src/components/button/icon-button.tsx" },
-    "./slider": { "types": "./src/components/slider/slider.tsx", "import": "./src/components/slider/slider.tsx", "default": "./src/components/slider/slider.tsx" },
-    "./range-slider": { "types": "./src/components/slider/range-slider.tsx", "import": "./src/components/slider/range-slider.tsx", "default": "./src/components/slider/range-slider.tsx" },
-    "./switch": { "types": "./src/components/toggle/switch.tsx", "import": "./src/components/toggle/switch.tsx", "default": "./src/components/toggle/switch.tsx" },
-    "./toggle": { "types": "./src/components/toggle/toggle.tsx", "import": "./src/components/toggle/toggle.tsx", "default": "./src/components/toggle/toggle.tsx" },
-    "./checkbox": { "types": "./src/components/toggle/checkbox.tsx", "import": "./src/components/toggle/checkbox.tsx", "default": "./src/components/toggle/checkbox.tsx" },
-    "./radio": { "types": "./src/components/toggle/radio.tsx", "import": "./src/components/toggle/radio.tsx", "default": "./src/components/toggle/radio.tsx" },
-    "./tabs": { "types": "./src/components/tabs/tabs.tsx", "import": "./src/components/tabs/tabs.tsx", "default": "./src/components/tabs/tabs.tsx" },
-    "./tooltip": { "types": "./src/components/overlays/tooltip.tsx", "import": "./src/components/overlays/tooltip.tsx", "default": "./src/components/overlays/tooltip.tsx" },
-    "./popover": { "types": "./src/components/overlays/popover.tsx", "import": "./src/components/overlays/popover.tsx", "default": "./src/components/overlays/popover.tsx" },
-    "./dialog": { "types": "./src/components/overlays/dialog.tsx", "import": "./src/components/overlays/dialog.tsx", "default": "./src/components/overlays/dialog.tsx" },
-    "./drawer": { "types": "./src/components/overlays/drawer.tsx", "import": "./src/components/overlays/drawer.tsx", "default": "./src/components/overlays/drawer.tsx" },
-    "./bottom-sheet": { "types": "./src/components/overlays/bottom-sheet.tsx", "import": "./src/components/overlays/bottom-sheet.tsx", "default": "./src/components/overlays/bottom-sheet.tsx" },
-    "./dropdown-menu": { "types": "./src/components/overlays/dropdown-menu.tsx", "import": "./src/components/overlays/dropdown-menu.tsx", "default": "./src/components/overlays/dropdown-menu.tsx" },
-    "./context-menu": { "types": "./src/components/overlays/context-menu.tsx", "import": "./src/components/overlays/context-menu.tsx", "default": "./src/components/overlays/context-menu.tsx" },
-    "./select": { "types": "./src/components/select/select.tsx", "import": "./src/components/select/select.tsx", "default": "./src/components/select/select.tsx" },
-    "./command-palette": { "types": "./src/components/command/command-palette.tsx", "import": "./src/components/command/command-palette.tsx", "default": "./src/components/command/command-palette.tsx" },
-    "./scroll-area": { "types": "./src/components/layout/scroll-area.tsx", "import": "./src/components/layout/scroll-area.tsx", "default": "./src/components/layout/scroll-area.tsx" },
-    "./split-pane": { "types": "./src/components/layout/split-pane.tsx", "import": "./src/components/layout/split-pane.tsx", "default": "./src/components/layout/split-pane.tsx" },
-    "./resizable-panel": { "types": "./src/components/layout/resizable-panel.tsx", "import": "./src/components/layout/resizable-panel.tsx", "default": "./src/components/layout/resizable-panel.tsx" },
-    "./virtual-list": { "types": "./src/components/layout/virtual-list.tsx", "import": "./src/components/layout/virtual-list.tsx", "default": "./src/components/layout/virtual-list.tsx" },
-    "./progress": { "types": "./src/components/feedback/progress.tsx", "import": "./src/components/feedback/progress.tsx", "default": "./src/components/feedback/progress.tsx" },
-    "./skeleton": { "types": "./src/components/feedback/skeleton.tsx", "import": "./src/components/feedback/skeleton.tsx", "default": "./src/components/feedback/skeleton.tsx" },
-    "./empty-state": { "types": "./src/components/feedback/empty-state.tsx", "import": "./src/components/feedback/empty-state.tsx", "default": "./src/components/feedback/empty-state.tsx" },
-    "./status-indicator": { "types": "./src/components/feedback/status-indicator.tsx", "import": "./src/components/feedback/status-indicator.tsx", "default": "./src/components/feedback/status-indicator.tsx" },
-    "./toast": { "types": "./src/components/feedback/toast.tsx", "import": "./src/components/feedback/toast.tsx", "default": "./src/components/feedback/toast.tsx" },
-    "./text-field": { "types": "./src/components/input/text-field.tsx", "import": "./src/components/input/text-field.tsx", "default": "./src/components/input/text-field.tsx" },
-    "./search-field": { "types": "./src/components/input/search-field.tsx", "import": "./src/components/input/search-field.tsx", "default": "./src/components/input/search-field.tsx" },
-    "./lib/cn": { "types": "./src/lib/cn.ts", "import": "./src/lib/cn.ts", "default": "./src/lib/cn.ts" },
-    "./theme": { "types": "./src/hooks/use-theme.ts", "import": "./src/hooks/use-theme.ts", "default": "./src/hooks/use-theme.ts" },
-    "./hooks/*": { "types": "./src/hooks/*.ts", "import": "./src/hooks/*.ts", "default": "./src/hooks/*.ts" }
+    "./button": {
+      "types": "./src/components/button/button.tsx",
+      "import": "./src/components/button/button.tsx",
+      "default": "./src/components/button/button.tsx"
+    },
+    "./icon-button": {
+      "types": "./src/components/button/icon-button.tsx",
+      "import": "./src/components/button/icon-button.tsx",
+      "default": "./src/components/button/icon-button.tsx"
+    },
+    "./slider": {
+      "types": "./src/components/slider/slider.tsx",
+      "import": "./src/components/slider/slider.tsx",
+      "default": "./src/components/slider/slider.tsx"
+    },
+    "./range-slider": {
+      "types": "./src/components/slider/range-slider.tsx",
+      "import": "./src/components/slider/range-slider.tsx",
+      "default": "./src/components/slider/range-slider.tsx"
+    },
+    "./switch": {
+      "types": "./src/components/toggle/switch.tsx",
+      "import": "./src/components/toggle/switch.tsx",
+      "default": "./src/components/toggle/switch.tsx"
+    },
+    "./toggle": {
+      "types": "./src/components/toggle/toggle.tsx",
+      "import": "./src/components/toggle/toggle.tsx",
+      "default": "./src/components/toggle/toggle.tsx"
+    },
+    "./checkbox": {
+      "types": "./src/components/toggle/checkbox.tsx",
+      "import": "./src/components/toggle/checkbox.tsx",
+      "default": "./src/components/toggle/checkbox.tsx"
+    },
+    "./radio": {
+      "types": "./src/components/toggle/radio.tsx",
+      "import": "./src/components/toggle/radio.tsx",
+      "default": "./src/components/toggle/radio.tsx"
+    },
+    "./tabs": {
+      "types": "./src/components/tabs/tabs.tsx",
+      "import": "./src/components/tabs/tabs.tsx",
+      "default": "./src/components/tabs/tabs.tsx"
+    },
+    "./tooltip": {
+      "types": "./src/components/overlays/tooltip.tsx",
+      "import": "./src/components/overlays/tooltip.tsx",
+      "default": "./src/components/overlays/tooltip.tsx"
+    },
+    "./popover": {
+      "types": "./src/components/overlays/popover.tsx",
+      "import": "./src/components/overlays/popover.tsx",
+      "default": "./src/components/overlays/popover.tsx"
+    },
+    "./dialog": {
+      "types": "./src/components/overlays/dialog.tsx",
+      "import": "./src/components/overlays/dialog.tsx",
+      "default": "./src/components/overlays/dialog.tsx"
+    },
+    "./drawer": {
+      "types": "./src/components/overlays/drawer.tsx",
+      "import": "./src/components/overlays/drawer.tsx",
+      "default": "./src/components/overlays/drawer.tsx"
+    },
+    "./bottom-sheet": {
+      "types": "./src/components/overlays/bottom-sheet.tsx",
+      "import": "./src/components/overlays/bottom-sheet.tsx",
+      "default": "./src/components/overlays/bottom-sheet.tsx"
+    },
+    "./dropdown-menu": {
+      "types": "./src/components/overlays/dropdown-menu.tsx",
+      "import": "./src/components/overlays/dropdown-menu.tsx",
+      "default": "./src/components/overlays/dropdown-menu.tsx"
+    },
+    "./context-menu": {
+      "types": "./src/components/overlays/context-menu.tsx",
+      "import": "./src/components/overlays/context-menu.tsx",
+      "default": "./src/components/overlays/context-menu.tsx"
+    },
+    "./select": {
+      "types": "./src/components/select/select.tsx",
+      "import": "./src/components/select/select.tsx",
+      "default": "./src/components/select/select.tsx"
+    },
+    "./command-palette": {
+      "types": "./src/components/command/command-palette.tsx",
+      "import": "./src/components/command/command-palette.tsx",
+      "default": "./src/components/command/command-palette.tsx"
+    },
+    "./scroll-area": {
+      "types": "./src/components/layout/scroll-area.tsx",
+      "import": "./src/components/layout/scroll-area.tsx",
+      "default": "./src/components/layout/scroll-area.tsx"
+    },
+    "./split-pane": {
+      "types": "./src/components/layout/split-pane.tsx",
+      "import": "./src/components/layout/split-pane.tsx",
+      "default": "./src/components/layout/split-pane.tsx"
+    },
+    "./resizable-panel": {
+      "types": "./src/components/layout/resizable-panel.tsx",
+      "import": "./src/components/layout/resizable-panel.tsx",
+      "default": "./src/components/layout/resizable-panel.tsx"
+    },
+    "./virtual-list": {
+      "types": "./src/components/layout/virtual-list.tsx",
+      "import": "./src/components/layout/virtual-list.tsx",
+      "default": "./src/components/layout/virtual-list.tsx"
+    },
+    "./progress": {
+      "types": "./src/components/feedback/progress.tsx",
+      "import": "./src/components/feedback/progress.tsx",
+      "default": "./src/components/feedback/progress.tsx"
+    },
+    "./skeleton": {
+      "types": "./src/components/feedback/skeleton.tsx",
+      "import": "./src/components/feedback/skeleton.tsx",
+      "default": "./src/components/feedback/skeleton.tsx"
+    },
+    "./empty-state": {
+      "types": "./src/components/feedback/empty-state.tsx",
+      "import": "./src/components/feedback/empty-state.tsx",
+      "default": "./src/components/feedback/empty-state.tsx"
+    },
+    "./status-indicator": {
+      "types": "./src/components/feedback/status-indicator.tsx",
+      "import": "./src/components/feedback/status-indicator.tsx",
+      "default": "./src/components/feedback/status-indicator.tsx"
+    },
+    "./toast": {
+      "types": "./src/components/feedback/toast.tsx",
+      "import": "./src/components/feedback/toast.tsx",
+      "default": "./src/components/feedback/toast.tsx"
+    },
+    "./text-field": {
+      "types": "./src/components/input/text-field.tsx",
+      "import": "./src/components/input/text-field.tsx",
+      "default": "./src/components/input/text-field.tsx"
+    },
+    "./search-field": {
+      "types": "./src/components/input/search-field.tsx",
+      "import": "./src/components/input/search-field.tsx",
+      "default": "./src/components/input/search-field.tsx"
+    },
+    "./lib/cn": {
+      "types": "./src/lib/cn.ts",
+      "import": "./src/lib/cn.ts",
+      "default": "./src/lib/cn.ts"
+    },
+    "./theme": {
+      "types": "./src/hooks/use-theme.ts",
+      "import": "./src/hooks/use-theme.ts",
+      "default": "./src/hooks/use-theme.ts"
+    },
+    "./hooks/*": {
+      "types": "./src/hooks/*.ts",
+      "import": "./src/hooks/*.ts",
+      "default": "./src/hooks/*.ts"
+    }
   },
-  "files": ["src", "dist"],
+  "files": [
+    "src",
+    "dist"
+  ],
   "publishConfig": {
     "main": "./dist/index.js",
     "types": "./dist/index.d.ts"

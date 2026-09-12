@@ -104,7 +104,8 @@ export type SubtitleDelivery = "embedded" | "external" | "native";
  * because they are rendered: a user seeing "PGS (unsupported)" in the subtitle
  * menu is a far better outcome than an empty menu.
  */
-export type SubtitleFormat = "srt" | "vtt" | "ass" | "ssa" | "subrip" | "lrc" | "pgs" | "vobsub" | "unknown";
+export type SubtitleFormat =
+  "srt" | "vtt" | "ass" | "ssa" | "subrip" | "lrc" | "pgs" | "vobsub" | "unknown";
 
 export type MediaTrack = VideoTrack | AudioTrack | SubtitleTrack;
 
@@ -293,11 +294,7 @@ export function totalBitrate(tracks: MediaTracks): number | undefined {
 
 // --- Construction helpers --------------------------------------------------
 
-export function makeTrackId(
-  type: TrackType,
-  index: number,
-  discriminator: string,
-): string {
+export function makeTrackId(type: TrackType, index: number, discriminator: string): string {
   return `${type}:${index}:${contentId(discriminator)}`;
 }
 

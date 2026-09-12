@@ -153,7 +153,8 @@ export function recentlyPlayed(
 
 /** Clamp a retention setting into `[1, MAX_HISTORY_RETENTION]`. */
 export function normaliseRetention(value: number | undefined): number {
-  if (value === undefined || !Number.isFinite(value) || value < 1) return DEFAULT_HISTORY_POLICY.maxEntries;
+  if (value === undefined || !Number.isFinite(value) || value < 1)
+    return DEFAULT_HISTORY_POLICY.maxEntries;
   return Math.min(MAX_HISTORY_RETENTION, Math.floor(value));
 }
 

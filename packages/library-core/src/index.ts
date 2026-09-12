@@ -101,12 +101,7 @@ export {
   progressFraction,
   resumeOffer,
 } from "./progress";
-export type {
-  PlaybackProgress,
-  ProgressRules,
-  ProgressUpdate,
-  ResumeOffer,
-} from "./progress";
+export type { PlaybackProgress, ProgressRules, ProgressUpdate, ResumeOffer } from "./progress";
 
 export {
   DEFAULT_HISTORY_POLICY,
@@ -116,12 +111,7 @@ export {
   recentlyPlayed,
   recordPlay,
 } from "./history";
-export type {
-  HistoryEntry,
-  HistoryPlay,
-  HistoryPolicy,
-  HistoryPrivacy,
-} from "./history";
+export type { HistoryEntry, HistoryPlay, HistoryPolicy, HistoryPrivacy } from "./history";
 
 export {
   MAX_PLAYLIST_ITEMS,
@@ -154,7 +144,12 @@ export type {
   PlaylistSummary,
 } from "./playlist";
 
-export { folderNameFromPath, isInsideFolder, libraryFolderFromPath, markFolderScanned } from "./library-folder";
+export {
+  folderNameFromPath,
+  isInsideFolder,
+  libraryFolderFromPath,
+  markFolderScanned,
+} from "./library-folder";
 export type { LibraryFolder, LibraryFolderInit } from "./library-folder";
 
 // --- Storage ---------------------------------------------------------------

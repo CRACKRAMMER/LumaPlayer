@@ -136,9 +136,7 @@ describe("Button", () => {
     const danger = screen.getByRole("button", { name: "delete" });
     expect(danger).toHaveAttribute("data-variant", "danger");
     expect(danger).toHaveAttribute("data-size", "lg");
-    expect(danger.className).not.toBe(
-      screen.getByRole("button", { name: "default" }).className,
-    );
+    expect(danger.className).not.toBe(screen.getByRole("button", { name: "default" }).className);
   });
 
   it("marks the icon-only sizes, so a caller need not know their names", () => {

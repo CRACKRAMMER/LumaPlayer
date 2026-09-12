@@ -117,7 +117,10 @@ describe("normaliseMetadata", () => {
       trackNumber: 3,
       trackTotal: 12,
     });
-    expect(normaliseMetadata({ disc: "1", DISCTOTAL: "2" })).toMatchObject({ discNumber: 1, discTotal: 2 });
+    expect(normaliseMetadata({ disc: "1", DISCTOTAL: "2" })).toMatchObject({
+      discNumber: 1,
+      discTotal: 2,
+    });
   });
 
   it("always produces a title, falling back to the supplied one", () => {
@@ -127,7 +130,9 @@ describe("normaliseMetadata", () => {
 
   it("treats an empty or whitespace title as absent", () => {
     // An empty string would render as a blank row in every list.
-    expect(normaliseMetadata({ title: "   " }, { fallbackTitle: "film.mkv" }).title).toBe("film.mkv");
+    expect(normaliseMetadata({ title: "   " }, { fallbackTitle: "film.mkv" }).title).toBe(
+      "film.mkv",
+    );
   });
 
   it("omits fields that were not present rather than writing undefined", () => {
@@ -153,7 +158,10 @@ describe("normaliseMetadata", () => {
     const tags = { title: "A", CUSTOM: "kept", NESTED: { a: 1 } };
 
     expect(normaliseMetadata(tags).raw).toBeUndefined();
-    expect(normaliseMetadata(tags, { preserveRaw: true }).raw).toEqual({ title: "A", CUSTOM: "kept" });
+    expect(normaliseMetadata(tags, { preserveRaw: true }).raw).toEqual({
+      title: "A",
+      CUSTOM: "kept",
+    });
   });
 
   it("never throws on a hostile tag bag", () => {
@@ -195,7 +203,11 @@ describe("derived display values", () => {
 
 describe("mergeMetadata", () => {
   const primary: MediaMetadata = { title: "Embedded", artist: "A" };
-  const secondary: Partial<MediaMetadata> = { title: "From sidecar", album: "Sidecar album", artist: "B" };
+  const secondary: Partial<MediaMetadata> = {
+    title: "From sidecar",
+    album: "Sidecar album",
+    artist: "B",
+  };
 
   it("prefers the primary source for fields it has", () => {
     const merged = mergeMetadata(primary, secondary);

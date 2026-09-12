@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { SubtitleSegment } from "./sanitize";
-import { isSafeColorValue, parseAssColor, sanitizeSubtitleText, segmentsToPlainText } from "./sanitize";
+import {
+  isSafeColorValue,
+  parseAssColor,
+  sanitizeSubtitleText,
+  segmentsToPlainText,
+} from "./sanitize";
 
 /** Every string reachable from a segment tree, for "did this leak?" assertions. */
 function allStrings(segments: readonly SubtitleSegment[]): string[] {
@@ -17,7 +22,11 @@ function allStrings(segments: readonly SubtitleSegment[]): string[] {
         walk(segment.annotation);
         continue;
       }
-      if (segment.type === "linebreak" || segment.type === "karaoke" || segment.type === "timestamp") {
+      if (
+        segment.type === "linebreak" ||
+        segment.type === "karaoke" ||
+        segment.type === "timestamp"
+      ) {
         continue;
       }
       found.push(segment.type);
@@ -51,7 +60,9 @@ describe("sanitizeSubtitleText — WebVTT and SRT markup", () => {
   });
 
   it("maps <c.class>, <v Speaker> and <lang> onto their own segments", () => {
-    const result = sanitizeSubtitleText('<v Bob><c.loud><lang en>Hi</lang></c></v>', { dialect: "vtt" });
+    const result = sanitizeSubtitleText("<v Bob><c.loud><lang en>Hi</lang></c></v>", {
+      dialect: "vtt",
+    });
 
     expect(result.segments).toEqual([
       {
@@ -61,9 +72,7 @@ describe("sanitizeSubtitleText — WebVTT and SRT markup", () => {
           {
             type: "class",
             name: "loud",
-            children: [
-              { type: "lang", language: "en", children: [{ type: "text", value: "Hi" }] },
-            ],
+            children: [{ type: "lang", language: "en", children: [{ type: "text", value: "Hi" }] }],
           },
         ],
       },
@@ -92,12 +101,20 @@ describe("sanitizeSubtitleText — WebVTT and SRT markup", () => {
     );
 
     expect(result.segments).toEqual([
-      { type: "font", color: "#00ff00", family: "Comic Sans MS", size: 3, children: [{ type: "text", value: "green" }] },
+      {
+        type: "font",
+        color: "#00ff00",
+        family: "Comic Sans MS",
+        size: 3,
+        children: [{ type: "text", value: "green" }],
+      },
     ]);
   });
 
   it("decodes character references after tag extraction, never before", () => {
-    const result = sanitizeSubtitleText("&lt;b&gt;not bold&lt;/b&gt; &amp; &#65;", { dialect: "vtt" });
+    const result = sanitizeSubtitleText("&lt;b&gt;not bold&lt;/b&gt; &amp; &#65;", {
+      dialect: "vtt",
+    });
 
     // The decoded `<b>` is text, so it produces one text segment and no element.
     expect(result.segments).toEqual([{ type: "text", value: "<b>not bold</b> & A" }]);
@@ -147,9 +164,12 @@ describe("sanitizeSubtitleText — WebVTT and SRT markup", () => {
 
 describe("sanitizeSubtitleText — ASS overrides", () => {
   it("applies \\b, \\i, \\u and \\s as nested segments", () => {
-    const result = sanitizeSubtitleText("{\\b1}bold{\\b0} {\\i1}it{\\i0} {\\u1}u{\\u0} {\\s1}s{\\s0}", {
-      dialect: "ass",
-    });
+    const result = sanitizeSubtitleText(
+      "{\\b1}bold{\\b0} {\\i1}it{\\i0} {\\u1}u{\\u0} {\\s1}s{\\s0}",
+      {
+        dialect: "ass",
+      },
+    );
 
     expect(result.text).toBe("bold it u s");
     expect(result.segments.map((segment) => segment.type)).toEqual([
@@ -189,7 +209,9 @@ describe("sanitizeSubtitleText — ASS overrides", () => {
   });
 
   it("lifts \\pos, \\an, \\a and \\fad into directives rather than segments", () => {
-    const result = sanitizeSubtitleText("{\\an8\\pos(320,100)\\fad(200,300)}sign", { dialect: "ass" });
+    const result = sanitizeSubtitleText("{\\an8\\pos(320,100)\\fad(200,300)}sign", {
+      dialect: "ass",
+    });
 
     expect(result.segments).toEqual([{ type: "text", value: "sign" }]);
     expect(result.directives).toEqual([
@@ -307,9 +329,12 @@ describe("sanitizeSubtitleText — hostile input", () => {
   });
 
   it("discards tags it has no model for, keeping their text", () => {
-    const result = sanitizeSubtitleText('<img src=x onerror="alert(1)"><a href="javascript:alert(1)">x</a>', {
-      dialect: "vtt",
-    });
+    const result = sanitizeSubtitleText(
+      '<img src=x onerror="alert(1)"><a href="javascript:alert(1)">x</a>',
+      {
+        dialect: "vtt",
+      },
+    );
 
     expect(result.text).toBe("x");
     expect(result.warnings.map((warning) => warning.code)).toEqual([
@@ -351,14 +376,14 @@ describe("sanitizeSubtitleText — hostile input", () => {
   });
 
   it("rejects a class or voice name carrying punctuation it cannot hold", () => {
-    const result = sanitizeSubtitleText('<v javascript:alert(1)>x</v><c.></c>', { dialect: "vtt" });
+    const result = sanitizeSubtitleText("<v javascript:alert(1)>x</v><c.></c>", { dialect: "vtt" });
 
     expect(result.text).toBe("x");
     expect(JSON.stringify(result.segments)).not.toContain("javascript");
   });
 
   it("never produces a segment whose text contains angle brackets from markup", () => {
-    const payload = '<b><i><u><c><v A><lang en><ruby>a<rt>b</rt></ruby>';
+    const payload = "<b><i><u><c><v A><lang en><ruby>a<rt>b</rt></ruby>";
 
     for (const dialect of ["vtt", "srt", "auto"] as const) {
       for (const value of allStrings(sanitizeSubtitleText(payload, { dialect }).segments)) {
@@ -374,7 +399,9 @@ describe("sanitizeSubtitleText — hostile input", () => {
     });
 
     expect(result.text).toBe("deep");
-    expect(result.warnings.filter((warning) => warning.code === "too-deep").length).toBeGreaterThan(0);
+    expect(result.warnings.filter((warning) => warning.code === "too-deep").length).toBeGreaterThan(
+      0,
+    );
 
     let depth = 0;
     let current: SubtitleSegment | undefined = result.segments[0];
@@ -395,7 +422,9 @@ describe("sanitizeSubtitleText — hostile input", () => {
   it("reads no tag the truncation point cut in half", () => {
     // The tag's `>` falls past the limit, so the opening `<b` stays text: the
     // truncation is applied to the raw characters, before any markup reading.
-    const result = sanitizeSubtitleText("a".repeat(4090) + "<b" + "x".repeat(50) + ">", { dialect: "vtt" });
+    const result = sanitizeSubtitleText("a".repeat(4090) + "<b" + "x".repeat(50) + ">", {
+      dialect: "vtt",
+    });
 
     expect(result.text).toHaveLength(4096);
     expect(result.segments.every((segment) => segment.type === "text")).toBe(true);
@@ -458,7 +487,16 @@ describe("colour and entity helpers", () => {
   });
 
   it("accepts only colour syntaxes that cannot reference anything", () => {
-    for (const safe of ["#fff", "#ffff", "#ffffff", "#ffffffff", "red", "RED", "rgb(1, 2, 3)", "hsl(1, 2%, 3%)"]) {
+    for (const safe of [
+      "#fff",
+      "#ffff",
+      "#ffffff",
+      "#ffffffff",
+      "red",
+      "RED",
+      "rgb(1, 2, 3)",
+      "hsl(1, 2%, 3%)",
+    ]) {
       expect(isSafeColorValue(safe)).toBe(true);
     }
     for (const unsafe of [
@@ -479,7 +517,11 @@ describe("colour and entity helpers", () => {
     const segments: SubtitleSegment[] = [
       { type: "bold", children: [{ type: "text", value: "a" }] },
       { type: "linebreak", kind: "hard" },
-      { type: "ruby", children: [{ type: "text", value: "b" }], annotation: [{ type: "text", value: "c" }] },
+      {
+        type: "ruby",
+        children: [{ type: "text", value: "b" }],
+        annotation: [{ type: "text", value: "c" }],
+      },
     ];
 
     expect(segmentsToPlainText(segments)).toBe("a\nb");

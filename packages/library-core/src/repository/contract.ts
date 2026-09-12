@@ -54,12 +54,7 @@ import type { PlaybackProgress } from "../progress";
 import type { PlaylistDocument, PlaylistSummary } from "../playlist";
 import type { LibrarySettingsPatch, SettingsRecord } from "../settings/settings";
 import type { Page, PageRequest } from "./paging";
-import type {
-  HistoryQuery,
-  LibraryItemQuery,
-  PlaylistQuery,
-  ProgressQuery,
-} from "./query";
+import type { HistoryQuery, LibraryItemQuery, PlaylistQuery, ProgressQuery } from "./query";
 
 /** A Continue Watching row: the item and where the user got to in it. */
 export interface ContinueWatchingEntry {

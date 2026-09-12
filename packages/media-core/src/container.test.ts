@@ -68,7 +68,10 @@ describe("classifyBytes", () => {
   });
 
   it("recognises a Matroska/EBML signature", () => {
-    const result = classifyBytes(bytes([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), "bin");
+    const result = classifyBytes(
+      bytes([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+      "bin",
+    );
 
     expect(result.container).toBe("matroska");
     expect(result.sniffed).toBe(true);
@@ -80,7 +83,10 @@ describe("classifyBytes", () => {
     const webm = new Uint8Array(64);
     webm.set([0x1a, 0x45, 0xdf, 0xa3], 0);
     webm.set([0x42, 0x82, 0x84], 20); // DocType, length 4
-    webm.set([..."webm"].map((c) => c.charCodeAt(0)), 23);
+    webm.set(
+      [..."webm"].map((c) => c.charCodeAt(0)),
+      23,
+    );
 
     expect(classifyBytes(webm, "webm").container).toBe("webm");
     expect(classifyBytes(bytes([0x1a, 0x45, 0xdf, 0xa3]), "mkv").container).toBe("matroska");
@@ -88,7 +94,10 @@ describe("classifyBytes", () => {
 
   it("recognises an ISO base media file and reads its brand", () => {
     const mp4 = new Uint8Array(64);
-    mp4.set([..."....ftypisom"].map((c) => c.charCodeAt(0)), 0);
+    mp4.set(
+      [..."....ftypisom"].map((c) => c.charCodeAt(0)),
+      0,
+    );
 
     expect(classifyBytes(mp4, "bin").container).toBe("mp4");
   });
@@ -97,7 +106,10 @@ describe("classifyBytes", () => {
     // Ogg carries Theora video as well as Opus/FLAC audio, so the kind has to
     // come from the extension rather than being assumed to be audio.
     const ogg = new Uint8Array(64);
-    ogg.set([..."OggS"].map((c) => c.charCodeAt(0)), 0);
+    ogg.set(
+      [..."OggS"].map((c) => c.charCodeAt(0)),
+      0,
+    );
 
     expect(classifyBytes(ogg, "bin").container).toBe("ogg");
     expect(classifyBytes(ogg, "bin").kind).toBe("unknown");
@@ -105,21 +117,38 @@ describe("classifyBytes", () => {
   });
 
   it("recognises FLAC and ID3-tagged files", () => {
-    expect(classifyBytes(bytes([..."fLaC"].map((c) => c.charCodeAt(0))), "bin").container).toBe("flac");
+    expect(classifyBytes(bytes([..."fLaC"].map((c) => c.charCodeAt(0))), "bin").container).toBe(
+      "flac",
+    );
 
     const id3 = new Uint8Array(64);
-    id3.set([..."ID3"].map((c) => c.charCodeAt(0)), 0);
+    id3.set(
+      [..."ID3"].map((c) => c.charCodeAt(0)),
+      0,
+    );
     expect(classifyBytes(id3, "mp3").container).toBe("mp3");
   });
 
   it("distinguishes WAVE from AVI inside a RIFF container", () => {
     const wav = new Uint8Array(64);
-    wav.set([..."RIFF"].map((c) => c.charCodeAt(0)), 0);
-    wav.set([..."WAVE"].map((c) => c.charCodeAt(0)), 8);
+    wav.set(
+      [..."RIFF"].map((c) => c.charCodeAt(0)),
+      0,
+    );
+    wav.set(
+      [..."WAVE"].map((c) => c.charCodeAt(0)),
+      8,
+    );
 
     const avi = new Uint8Array(64);
-    avi.set([..."RIFF"].map((c) => c.charCodeAt(0)), 0);
-    avi.set([..."AVI "].map((c) => c.charCodeAt(0)), 8);
+    avi.set(
+      [..."RIFF"].map((c) => c.charCodeAt(0)),
+      0,
+    );
+    avi.set(
+      [..."AVI "].map((c) => c.charCodeAt(0)),
+      8,
+    );
 
     expect(classifyBytes(wav, "bin").container).toBe("wav");
     expect(classifyBytes(avi, "bin").container).toBe("avi");
@@ -146,7 +175,9 @@ describe("classifyBytes", () => {
   });
 
   it("recognises a WebVTT header", () => {
-    expect(classifyBytes(bytes("WEBVTT\n\n00:00.000 --> 00:02.000\n"), "vtt").kind).toBe("subtitle");
+    expect(classifyBytes(bytes("WEBVTT\n\n00:00.000 --> 00:02.000\n"), "vtt").kind).toBe(
+      "subtitle",
+    );
   });
 
   it("returns a usable answer for a very short prefix", () => {

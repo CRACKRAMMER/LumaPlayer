@@ -237,7 +237,9 @@ export class MemoryLibraryRepository implements LibraryRepository {
   // --- Folders -------------------------------------------------------------
 
   async listFolders(): Promise<readonly LibraryFolder[]> {
-    return [...this.folders.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return [...this.folders.values()].sort((a, b) =>
+      a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+    );
   }
 
   async putFolder(folder: LibraryFolder): Promise<void> {
@@ -369,7 +371,8 @@ export class MemoryLibraryRepository implements LibraryRepository {
               const item = this.items.get(id);
               // A favourite toggle for an item that is gone is not an error: the
               // user clicked a row that a concurrent scan removed. Skip it.
-              if (item !== undefined) this.items.set(id, mergeFavourite(item, operation.favourite, operation.at));
+              if (item !== undefined)
+                this.items.set(id, mergeFavourite(item, operation.favourite, operation.at));
             }
             break;
           case "put-progress":

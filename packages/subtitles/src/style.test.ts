@@ -38,7 +38,12 @@ describe("defaults and presets", () => {
   });
 
   it("offers every preset id a real preset with a name and a description", () => {
-    expect([...SUBTITLE_STYLE_PRESET_IDS]).toEqual(["classic", "large", "high-contrast", "minimal"]);
+    expect([...SUBTITLE_STYLE_PRESET_IDS]).toEqual([
+      "classic",
+      "large",
+      "high-contrast",
+      "minimal",
+    ]);
     expect(SUBTITLE_STYLE_PRESETS).toHaveLength(SUBTITLE_STYLE_PRESET_IDS.length);
 
     for (const id of SUBTITLE_STYLE_PRESET_IDS) {
@@ -292,8 +297,14 @@ describe("stylePatchFromDefinition", () => {
 
   it("converts nothing it cannot divide by", () => {
     const zeroHeight = stylePatchFromDefinition(definition, { width: 1280, height: 0 });
-    const zeroFont = stylePatchFromDefinition({ ...definition, fontSize: 0 }, { width: 1280, height: 720 });
-    const noFields = stylePatchFromDefinition({ name: "Empty", fields: {} }, { width: 1280, height: 720 });
+    const zeroFont = stylePatchFromDefinition(
+      { ...definition, fontSize: 0 },
+      { width: 1280, height: 720 },
+    );
+    const noFields = stylePatchFromDefinition(
+      { name: "Empty", fields: {} },
+      { width: 1280, height: 720 },
+    );
 
     expect(zeroHeight.fontSize).toBeUndefined();
     expect(zeroFont.outline).toEqual({ color: "#000000" });
@@ -350,7 +361,8 @@ describe("toCssVariables", () => {
     const variables = toCssVariables(DEFAULT_PRIMARY_STYLE);
 
     expect(Object.keys(variables).length).toBeGreaterThan(20);
-    for (const key of Object.keys(variables)) expect(key.startsWith(SUBTITLE_CSS_VARIABLE_PREFIX)).toBe(true);
+    for (const key of Object.keys(variables))
+      expect(key.startsWith(SUBTITLE_CSS_VARIABLE_PREFIX)).toBe(true);
     // Plain values, not React style objects: this package has no React in it.
     for (const value of Object.values(variables)) {
       expect(["string", "number"]).toContain(typeof value);
@@ -379,7 +391,11 @@ describe("toCssVariables", () => {
     expect(bottom["--luma-subtitle-text-align"]).toBe("center");
     expect(top["--luma-subtitle-vertical-anchor"]).toBe("top");
     expect(top["--luma-subtitle-text-align"]).toBe("center");
-    expect(toCssVariables(mergeSubtitleStyle(DEFAULT_PRIMARY_STYLE, { position: { alignment: "bottom-right" } }))["--luma-subtitle-text-align"]).toBe("right");
+    expect(
+      toCssVariables(
+        mergeSubtitleStyle(DEFAULT_PRIMARY_STYLE, { position: { alignment: "bottom-right" } }),
+      )["--luma-subtitle-text-align"],
+    ).toBe("right");
   });
 
   it("spells out the text decoration only when there is one", () => {

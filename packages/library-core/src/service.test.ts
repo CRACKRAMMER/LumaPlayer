@@ -11,7 +11,12 @@
 
 import { describe, expect, it } from "vitest";
 import { createManualClock } from "./clock";
-import { createLibraryItem, librarySourceFromLocation, type LibraryItem, type LibraryItemKind } from "./media-item";
+import {
+  createLibraryItem,
+  librarySourceFromLocation,
+  type LibraryItem,
+  type LibraryItemKind,
+} from "./media-item";
 import { MemoryLibraryRepository } from "./repository/memory";
 import { MAX_PAGE_LIMIT, type ContinueWatchingEntry } from "./repository";
 import type { Page } from "./repository";
@@ -126,7 +131,11 @@ describe("progress and Continue Watching (§ 三十三, 三十四)", () => {
     expect(await service.continueWatching()).toHaveLength(1);
 
     // 96%: the credits are still running, and the stream has not ended yet.
-    const finished = await service.reportProgress({ mediaId: item.id, position: 576, duration: 600 });
+    const finished = await service.reportProgress({
+      mediaId: item.id,
+      position: 576,
+      duration: 600,
+    });
 
     expect(finished.finished).toBe(true);
     expect(await service.continueWatching()).toEqual([]);
@@ -268,7 +277,12 @@ describe("history (§ 三十五)", () => {
     const entries = await service.history();
     expect(entries).toHaveLength(1);
     // The title came from the library item, and the kind and duration with it.
-    expect(entries[0]).toMatchObject({ mediaId: item.id, title: "The Film", kind: "video", origin: "grid" });
+    expect(entries[0]).toMatchObject({
+      mediaId: item.id,
+      title: "The Film",
+      kind: "video",
+      origin: "grid",
+    });
   });
 
   it("describes the play as it was when it started, and does not rewrite it", async () => {
@@ -278,7 +292,10 @@ describe("history (§ 三十五)", () => {
     const item = itemFor("/media/film.mkv", { duration: 600 });
     await service.saveItems([item]);
 
-    await service.recordPlay({ mediaId: item.id, title: "", at: 2_000 }, { update: { position: 60, duration: 600 } });
+    await service.recordPlay(
+      { mediaId: item.id, title: "", at: 2_000 },
+      { update: { position: 60, duration: 600 } },
+    );
     await service.reportProgress({ mediaId: item.id, position: 590, duration: 600 });
 
     const [entry] = await service.history();
@@ -328,7 +345,10 @@ describe("history (§ 三十五)", () => {
     await service.saveItems([item]);
     await service.setHistoryEnabled(false);
 
-    await service.recordPlay({ mediaId: item.id, title: "" }, { update: { position: 300, duration: 600 } });
+    await service.recordPlay(
+      { mediaId: item.id, title: "" },
+      { update: { position: 300, duration: 600 } },
+    );
 
     expect(await service.history()).toEqual([]);
     expect(await service.continueWatching()).toHaveLength(1);
@@ -367,7 +387,8 @@ describe("history (§ 三十五)", () => {
     await service.recordPlay({ mediaId: item.id, title: "", at: 2_000 });
     await service.recordPlay({ mediaId: item.id, title: "", at: 3_000 });
     const [newest, oldest] = await service.history();
-    if (newest === undefined || oldest === undefined) throw new Error("fixture: two plays were not recorded");
+    if (newest === undefined || oldest === undefined)
+      throw new Error("fixture: two plays were not recorded");
 
     await service.clearHistoryEntry(newest.id);
 
@@ -507,7 +528,12 @@ describe("settings", () => {
     expect(settings.historyRetention).toBe(DEFAULT_LIBRARY_SETTINGS.historyRetention);
     expect(settings.nearStartRatio).toBe(0.25);
     // Named once each, and every one of them: the UI shows this list to the user.
-    expect([...repaired].sort()).toEqual(["completionThreshold", "historyRetention", "nearStartRatio", "scanConcurrency"]);
+    expect([...repaired].sort()).toEqual([
+      "completionThreshold",
+      "historyRetention",
+      "nearStartRatio",
+      "scanConcurrency",
+    ]);
   });
 
   it("keeps an unknown key a newer version wrote", async () => {
@@ -533,13 +559,17 @@ describe("settings", () => {
 
   it("picks up another window's write only when asked", async () => {
     const { service, repository } = harness();
-    expect((await service.settings()).completionThreshold).toBe(DEFAULT_LIBRARY_SETTINGS.completionThreshold);
+    expect((await service.settings()).completionThreshold).toBe(
+      DEFAULT_LIBRARY_SETTINGS.completionThreshold,
+    );
 
     await repository.writeSettings({ completionThreshold: 0.8 });
 
     // Cached: a settings read per grid row is exactly the cost the cache exists
     // to avoid.
-    expect((await service.settings()).completionThreshold).toBe(DEFAULT_LIBRARY_SETTINGS.completionThreshold);
+    expect((await service.settings()).completionThreshold).toBe(
+      DEFAULT_LIBRARY_SETTINGS.completionThreshold,
+    );
     service.invalidateSettings();
     expect((await service.settings()).completionThreshold).toBe(0.8);
   });
@@ -641,7 +671,8 @@ describe("playlists (§ 三十六)", () => {
     ]);
     expect(added?.playlist.entries.map((entry) => entry.title)).toEqual(["A", "B", "C"]);
     const [a, b, c] = added?.playlist.entries ?? [];
-    if (a === undefined || b === undefined || c === undefined) throw new Error("fixture: three items");
+    if (a === undefined || b === undefined || c === undefined)
+      throw new Error("fixture: three items");
 
     const reordered = await service.reorderPlaylist(playlist.id, [c.id, a.id, b.id]);
     expect(reordered?.entries.map((entry) => entry.title)).toEqual(["C", "A", "B"]);
@@ -755,7 +786,10 @@ describe("playlists (§ 三十六)", () => {
     const { service } = harness();
     const item = itemFor("/media/a.mp3", { duration: 100 });
     await service.saveItems([item]);
-    const playlist = await service.createPlaylist({ name: "Mix", items: [{ location: "/media/a.mp3" }] });
+    const playlist = await service.createPlaylist({
+      name: "Mix",
+      items: [{ location: "/media/a.mp3" }],
+    });
 
     await service.deletePlaylist(playlist.id);
 

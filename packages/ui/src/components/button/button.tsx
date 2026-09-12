@@ -68,7 +68,8 @@ export type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>["var
 export type ButtonSize = NonNullable<VariantProps<typeof buttonVariants>["size"]>;
 
 export interface ButtonProps
-  extends Omit<ComponentProps<"button">, "color">,
+  extends
+    Omit<ComponentProps<"button">, "color">,
     Omit<VariantProps<typeof buttonVariants>, "size"> {
   /**
    * The button's size, including the three icon-only ones.

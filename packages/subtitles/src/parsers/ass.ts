@@ -227,7 +227,8 @@ export function parseAss(content: string, options: AssParseOptions = {}): Subtit
         if (!styleFormat) {
           warnings.push({
             code: "malformed-header",
-            message: "Style line appeared before a Format line; the documented field order was assumed",
+            message:
+              "Style line appeared before a Format line; the documented field order was assumed",
             line: index + 1,
           });
           styleFormat = DEFAULT_STYLE_FORMAT;
@@ -258,7 +259,12 @@ export function parseAss(content: string, options: AssParseOptions = {}): Subtit
           events.push({ verb: keyword, value, line: index + 1 });
           continue;
         }
-        if (keyword === "picture" || keyword === "sound" || keyword === "movie" || keyword === "command") {
+        if (
+          keyword === "picture" ||
+          keyword === "sound" ||
+          keyword === "movie" ||
+          keyword === "command"
+        ) {
           // Legacy SSA event types that carry no text a viewer reads.
           continue;
         }
@@ -270,7 +276,8 @@ export function parseAss(content: string, options: AssParseOptions = {}): Subtit
           previous.value = `${previous.value} ${trimmed}`;
           warnings.push({
             code: "malformed-cue",
-            message: "Joined a line that did not start with a known event keyword to the cue above it",
+            message:
+              "Joined a line that did not start with a known event keyword to the cue above it",
             line: index + 1,
           });
         }
@@ -426,7 +433,8 @@ function readStyle(
   const bold = readBoolean(fieldOf(fields, format, "bold"));
 
   // SSA calls the outline colour TertiaryColour; ASS renamed it OutlineColour.
-  const outlineColour = fieldOf(fields, format, "outlinecolour") || fieldOf(fields, format, "tertiarycolour");
+  const outlineColour =
+    fieldOf(fields, format, "outlinecolour") || fieldOf(fields, format, "tertiarycolour");
 
   return {
     name,
@@ -517,7 +525,9 @@ function buildCues(
     const sanitized = sanitizeSubtitleText(rawText, {
       dialect: "ass",
       limits: options.limits,
-      ...(definition?.fontSize === undefined ? {} : { baseline: { fontSize: definition.fontSize } }),
+      ...(definition?.fontSize === undefined
+        ? {}
+        : { baseline: { fontSize: definition.fontSize } }),
     });
 
     const inline = readDirectives(sanitized.directives);
@@ -541,7 +551,8 @@ function buildCues(
     // Both halves describe `position`, so the vertical margin has to be merged
     // field by field: spreading one over the other silently drops the
     // alignment, and the cue then renders at the default corner.
-    const basePatch = definition === undefined ? undefined : stylePatchFromDefinition(definition, resolution);
+    const basePatch =
+      definition === undefined ? undefined : stylePatchFromDefinition(definition, resolution);
     const margin = definition === undefined ? undefined : marginPatch(definition, resolution);
     const stylePatch =
       basePatch === undefined || margin?.position === undefined
@@ -618,4 +629,3 @@ function readDirectives(directives: readonly SubtitleDirective[]): InlineDirecti
 
   return { position, alignment };
 }
-

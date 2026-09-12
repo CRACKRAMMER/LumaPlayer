@@ -58,7 +58,11 @@ describe("recordPlay", () => {
   });
 
   it("normalises the artist too, and omits absent optional fields", () => {
-    const recorded = recordPlay({ mediaId: "file:1", title: "Song", artist: "  Ana\nMarie " }, ON, 0);
+    const recorded = recordPlay(
+      { mediaId: "file:1", title: "Song", artist: "  Ana\nMarie " },
+      ON,
+      0,
+    );
     expect(recorded?.artist).toBe("Ana Marie");
     expect("kind" in (recorded as object)).toBe(false);
     expect("duration" in (recorded as object)).toBe(false);
@@ -67,11 +71,25 @@ describe("recordPlay", () => {
 
   it("keeps the position, completion and origin it was given", () => {
     const recorded = recordPlay(
-      { mediaId: "file:1", title: "Movie", position: 42, completed: true, origin: "drop", duration: 100, kind: "video" },
+      {
+        mediaId: "file:1",
+        title: "Movie",
+        position: 42,
+        completed: true,
+        origin: "drop",
+        duration: 100,
+        kind: "video",
+      },
       ON,
       0,
     );
-    expect(recorded).toMatchObject({ position: 42, completed: true, origin: "drop", duration: 100, kind: "video" });
+    expect(recorded).toMatchObject({
+      position: 42,
+      completed: true,
+      origin: "drop",
+      duration: 100,
+      kind: "video",
+    });
   });
 
   it("takes an explicit timestamp over the clock", () => {

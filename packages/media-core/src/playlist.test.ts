@@ -119,7 +119,9 @@ describe("parsePlaylist — security", () => {
   });
 
   it("refuses data: locations", () => {
-    const { playlist } = parsePlaylist("#EXTM3U\n#EXTINF:1,Bad\ndata:text/html,<script>x</script>\n");
+    const { playlist } = parsePlaylist(
+      "#EXTM3U\n#EXTINF:1,Bad\ndata:text/html,<script>x</script>\n",
+    );
 
     expect(playlist.entries).toHaveLength(0);
     expect(playlist.warnings.join(" ")).toContain("data:");

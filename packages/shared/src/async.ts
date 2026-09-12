@@ -156,7 +156,8 @@ export async function withTimeout<T>(
   if (cancellation) {
     guards.push(
       new Promise<never>((_, reject) => {
-        onAbort = () => reject(new CancelledError(cancellation.signal.reason as string | undefined));
+        onAbort = () =>
+          reject(new CancelledError(cancellation.signal.reason as string | undefined));
         cancellation.signal.addEventListener("abort", onAbort, { once: true });
       }),
     );
@@ -247,8 +248,18 @@ export interface RetryOptions {
   onRetry?: (error: unknown, attempt: number, delayMs: number) => void;
 }
 
-export async function retry<T>(fn: (attempt: number) => Promise<T>, options: RetryOptions): Promise<T> {
-  const { attempts, baseDelayMs = 250, maxDelayMs = 8_000, cancellation, shouldRetry, onRetry } = options;
+export async function retry<T>(
+  fn: (attempt: number) => Promise<T>,
+  options: RetryOptions,
+): Promise<T> {
+  const {
+    attempts,
+    baseDelayMs = 250,
+    maxDelayMs = 8_000,
+    cancellation,
+    shouldRetry,
+    onRetry,
+  } = options;
   if (attempts < 1) throw new Error("retry() requires at least one attempt");
 
   let lastError: unknown;

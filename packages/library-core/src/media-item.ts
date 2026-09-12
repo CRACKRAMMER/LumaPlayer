@@ -176,7 +176,10 @@ export interface LibrarySourceInit {
  *  - Case is preserved unless the caller opts in, because on Linux `A.mkv` and
  *    `a.mkv` are two files and merging them is unrecoverable data loss.
  */
-export function canonicalFilePath(path: string, options: { caseInsensitive?: boolean } = {}): string {
+export function canonicalFilePath(
+  path: string,
+  options: { caseInsensitive?: boolean } = {},
+): string {
   const trimmed = path.trim();
   if (trimmed === "") return "";
 
@@ -521,6 +524,9 @@ export function isProbeAudioOnly(result: ProbeResult): boolean {
   return isAudioOnly(result.tracks);
 }
 
-function optional<K extends string, V>(key: K, value: V | undefined): Record<K, V> | Record<string, never> {
+function optional<K extends string, V>(
+  key: K,
+  value: V | undefined,
+): Record<K, V> | Record<string, never> {
   return value === undefined ? {} : ({ [key]: value } as Record<K, V>);
 }

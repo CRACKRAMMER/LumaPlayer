@@ -51,7 +51,9 @@ describe("useTheme", () => {
     installMatchMedia(false);
 
     for (const stored of ["blue", 42, null, {}, ""]) {
-      const { result } = renderHook(() => useTheme({ store: memoryStore(stored), defaultMode: "dark" }));
+      const { result } = renderHook(() =>
+        useTheme({ store: memoryStore(stored), defaultMode: "dark" }),
+      );
       expect(result.current.mode).toBe("dark");
     }
   });
@@ -276,7 +278,10 @@ function installMatchMedia(initial: boolean): { set: (matches: boolean) => void 
 }
 
 /** An OS preference source that is not the browser's. */
-function fakeSource(initial: boolean): { source: SystemThemeSource; set: (value: boolean) => void } {
+function fakeSource(initial: boolean): {
+  source: SystemThemeSource;
+  set: (value: boolean) => void;
+} {
   const listeners = new Set<(prefersDark: boolean) => void>();
   const state = { prefersDark: initial };
 

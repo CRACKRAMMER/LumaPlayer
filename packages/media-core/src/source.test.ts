@@ -78,7 +78,9 @@ describe("urlSource", () => {
   it("prefers a format query parameter over the path", () => {
     // Format-negotiated endpoints do this, and the parameter is the more
     // specific signal — a `.mp4` path with `format=m3u8` is really HLS.
-    expect(urlSource("https://example/watch?id=1&format=hls", { origin: "url" }).stream).toBe("hls");
+    expect(urlSource("https://example/watch?id=1&format=hls", { origin: "url" }).stream).toBe(
+      "hls",
+    );
     expect(urlSource("https://example/film.mp4?format=mpd", { origin: "url" }).stream).toBe("dash");
   });
 
@@ -87,12 +89,16 @@ describe("urlSource", () => {
   });
 
   it("derives a display name from the last path segment", () => {
-    expect(urlSource("https://example/a/b/film.mp4", { origin: "url" }).displayName).toBe("film.mp4");
+    expect(urlSource("https://example/a/b/film.mp4", { origin: "url" }).displayName).toBe(
+      "film.mp4",
+    );
     expect(urlSource("https://example/", { origin: "url" }).displayName).toBe("example");
   });
 
   it("decodes a percent-encoded name", () => {
-    expect(urlSource("https://example/My%20Film.mp4", { origin: "url" }).displayName).toBe("My Film.mp4");
+    expect(urlSource("https://example/My%20Film.mp4", { origin: "url" }).displayName).toBe(
+      "My Film.mp4",
+    );
   });
 
   it("refuses a javascript: URL rather than labelling it http", () => {
@@ -110,7 +116,12 @@ describe("urlSource", () => {
   });
 
   it("refuses the other schemes that are not media transports", () => {
-    for (const url of ["data:text/html,<script>x</script>", "file:///etc/passwd", "vbscript:x", "ftp://host/x.mp3"]) {
+    for (const url of [
+      "data:text/html,<script>x</script>",
+      "file:///etc/passwd",
+      "vbscript:x",
+      "ftp://host/x.mp3",
+    ]) {
       expect(() => urlSource(url, { origin: "url" }), url).toThrow(MediaError);
     }
   });
@@ -146,7 +157,9 @@ describe("blobSource", () => {
     // Replacing a file with a different one of the same name must not inherit
     // the old resume position.
     const first = blobSource(new File(["a"], "film.mkv", { lastModified: 1 }), { origin: "drop" });
-    const second = blobSource(new File(["bb"], "film.mkv", { lastModified: 1 }), { origin: "drop" });
+    const second = blobSource(new File(["bb"], "film.mkv", { lastModified: 1 }), {
+      origin: "drop",
+    });
 
     expect(first.id).not.toBe(second.id);
   });
@@ -169,7 +182,10 @@ describe("fileHandleSource", () => {
 
 describe("memorySource", () => {
   it("carries the bytes and the byte length", () => {
-    const source = memorySource(new Uint8Array([1, 2, 3]), { origin: "library", displayName: "clip.mp4" });
+    const source = memorySource(new Uint8Array([1, 2, 3]), {
+      origin: "library",
+      displayName: "clip.mp4",
+    });
 
     expect(source.size).toBe(3);
     expect(source.kind).toBe("memory");
@@ -290,13 +306,19 @@ describe("directPlaybackUrl", () => {
 
 describe("sourceLocation", () => {
   it("gives a path for a file and a URL for a URL", () => {
-    expect(sourceLocation(filePathSource("/media/x.mkv", { origin: "picker" }))).toBe("/media/x.mkv");
-    expect(sourceLocation(urlSource("https://example/x.mp4", { origin: "url" }))).toBe("https://example/x.mp4");
+    expect(sourceLocation(filePathSource("/media/x.mkv", { origin: "picker" }))).toBe(
+      "/media/x.mkv",
+    );
+    expect(sourceLocation(urlSource("https://example/x.mp4", { origin: "url" }))).toBe(
+      "https://example/x.mp4",
+    );
   });
 
   it("gives a name for a blob or a handle", () => {
     expect(sourceLocation(blobSource(new File(["x"], "a.mp4"), { origin: "drop" }))).toBe("a.mp4");
-    expect(sourceLocation(fileHandleSource(handleNamed("b.mkv"), { origin: "picker" }))).toBe("b.mkv");
+    expect(sourceLocation(fileHandleSource(handleNamed("b.mkv"), { origin: "picker" }))).toBe(
+      "b.mkv",
+    );
   });
 
   it("never throws for any variant", () => {

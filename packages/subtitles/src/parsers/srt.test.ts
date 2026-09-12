@@ -110,8 +110,7 @@ describe("parseSrt", () => {
   });
 
   it("ignores legacy X1/Y1/X2/Y2 coordinates after the arrow", () => {
-    const content =
-      "1\n00:00:01,000 --> 00:00:02,000  X1:100 X2:200 Y1:300 Y2:400\npositioned\n";
+    const content = "1\n00:00:01,000 --> 00:00:02,000  X1:100 X2:200 Y1:300 Y2:400\npositioned\n";
 
     const document = parseSrt(content);
 

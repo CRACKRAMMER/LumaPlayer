@@ -206,7 +206,10 @@ export function matchesProgressQuery(
 ): boolean {
   if (query.mediaIds !== undefined && !query.mediaIds.includes(progress.mediaId)) return false;
   if (query.finished !== undefined && progress.finished !== query.finished) return false;
-  if (query.requireDuration === true && (progress.duration === undefined || progress.duration <= 0)) {
+  if (
+    query.requireDuration === true &&
+    (progress.duration === undefined || progress.duration <= 0)
+  ) {
     return false;
   }
   if (query.minPositionSeconds !== undefined && query.minProgressRatio !== undefined) {
@@ -237,7 +240,11 @@ export function isContinueWatchingRow(
   return isResumable(progress, rules);
 }
 
-export function compareProgress(a: PlaybackProgress, b: PlaybackProgress, sort: ProgressSort): number {
+export function compareProgress(
+  a: PlaybackProgress,
+  b: PlaybackProgress,
+  sort: ProgressSort,
+): number {
   const primary =
     sort === "last-played-desc"
       ? b.lastPlayedAt - a.lastPlayedAt
@@ -280,7 +287,11 @@ export interface PlaylistQuery {
   readonly page?: PageRequest;
 }
 
-export function comparePlaylists(a: PlaylistSummary, b: PlaylistSummary, sort: PlaylistSort): number {
+export function comparePlaylists(
+  a: PlaylistSummary,
+  b: PlaylistSummary,
+  sort: PlaylistSort,
+): number {
   const primary =
     sort === "created-desc"
       ? b.createdAt - a.createdAt

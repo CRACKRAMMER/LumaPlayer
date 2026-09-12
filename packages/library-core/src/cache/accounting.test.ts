@@ -75,7 +75,13 @@ describe("cacheUsage", () => {
     expect(cacheUsage([])).toEqual({
       totalBytes: 0,
       entryCount: 0,
-      byCategory: { thumbnail: 0, "timeline-preview": 0, waveform: 0, metadata: 0, "remux-output": 0 },
+      byCategory: {
+        thumbnail: 0,
+        "timeline-preview": 0,
+        waveform: 0,
+        metadata: 0,
+        "remux-output": 0,
+      },
       pinnedBytes: 0,
     });
   });
@@ -175,10 +181,7 @@ describe("planEviction — category ceilings", () => {
   });
 
   it("leaves a category with no budget alone until the total pass", () => {
-    const entries = [
-      entry("wave", 600, 1),
-      entry("thumb", 100, 2, { category: "thumbnail" }),
-    ];
+    const entries = [entry("wave", 600, 1), entry("thumb", 100, 2, { category: "thumbnail" })];
     const plan = planEviction(entries, { targetBytes: 150, categoryBudgets: { thumbnail: 1_000 } });
 
     expect(keysOf(plan.evict)).toEqual(["waveform-wave"]);
@@ -194,7 +197,10 @@ describe("planEviction — category ceilings", () => {
       entry("old", 200, 1),
       entry("new", 200, 2),
     ];
-    const plan = planEviction(entries, { targetBytes: 300, categoryBudgets: { "remux-output": 0 } });
+    const plan = planEviction(entries, {
+      targetBytes: 300,
+      categoryBudgets: { "remux-output": 0 },
+    });
 
     expect(keysOf(plan.evict)).toEqual(["remux-output-huge", "waveform-old"]);
     expect(plan.projectedBytes).toBe(200);
@@ -225,7 +231,9 @@ describe("planEviction — what is never evicted", () => {
     // A 20 GB remux output with a 2 GB budget cannot be evicted into range. The
     // planner must say so once; a caller that keeps trying is an infinite loop
     // in a background job.
-    const entries = [entry("huge", 20 * 1_024 * MEBIBYTE, 1, { pinned: true, category: "remux-output" })];
+    const entries = [
+      entry("huge", 20 * 1_024 * MEBIBYTE, 1, { pinned: true, category: "remux-output" }),
+    ];
     const plan = planEviction(entries, { targetBytes: 2 * 1_024 * MEBIBYTE });
 
     expect(plan.evict).toEqual([]);
@@ -238,7 +246,9 @@ describe("planEviction — what is never evicted", () => {
     // Same shape as the shortfall case, with a target one entry away: the
     // pinned entry is only "blocking" when it is what stands between the cache
     // and the budget.
-    const plan = planEviction([entry("a", 100, 1, { pinned: true }), entry("b", 100, 2)], { targetBytes: 100 });
+    const plan = planEviction([entry("a", 100, 1, { pinned: true }), entry("b", 100, 2)], {
+      targetBytes: 100,
+    });
 
     expect(keysOf(plan.evict)).toEqual(["waveform-b"]);
     expect(plan.blocked).toEqual([]);
@@ -253,7 +263,10 @@ describe("planEviction — what is never evicted", () => {
       entry("pinned", 500, 1, { category: "thumbnail", pinned: true }),
       entry("free", 500, 2, { category: "thumbnail" }),
     ];
-    const plan = planEviction(entries, { targetBytes: 10_000, categoryBudgets: { thumbnail: 400 } });
+    const plan = planEviction(entries, {
+      targetBytes: 10_000,
+      categoryBudgets: { thumbnail: 400 },
+    });
 
     expect(keysOf(plan.evict)).toEqual(["thumbnail-free"]);
     expect(plan.projectedByCategory.thumbnail).toBe(500);
@@ -264,7 +277,10 @@ describe("planEviction — what is never evicted", () => {
       entry("a", 300, 1, { category: "thumbnail" }),
       entry("b", 300, 2, { category: "thumbnail" }),
     ];
-    const plan = planEviction(entries, { targetBytes: 10_000, categoryBudgets: { thumbnail: 350 } });
+    const plan = planEviction(entries, {
+      targetBytes: 10_000,
+      categoryBudgets: { thumbnail: 350 },
+    });
 
     expect(plan.projectedByCategory.thumbnail).toBe(300);
     expect(keysOf(plan.evict)).toEqual(["thumbnail-a"]);
@@ -287,7 +303,10 @@ describe("cacheReport", () => {
   });
 
   it("passes the usage through to the settings panel", () => {
-    const usage = cacheUsage([entry("a", 10, 0), entry("b", 20, 0, { pinned: true, category: "metadata" })]);
+    const usage = cacheUsage([
+      entry("a", 10, 0),
+      entry("b", 20, 0, { pinned: true, category: "metadata" }),
+    ]);
     const report = cacheReport(usage, 1_000);
 
     expect(report.totalBytes).toBe(30);

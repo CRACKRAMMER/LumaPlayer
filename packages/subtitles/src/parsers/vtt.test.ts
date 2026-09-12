@@ -113,9 +113,15 @@ describe("parseVtt", () => {
 
   it("reads a region whose settings are on one line", () => {
     const document = parseVtt(
-      ["WEBVTT", "", "REGION", "id:r1 width:50% lines:2", "", "00:00:01.000 --> 00:00:02.000 region:r1", "x"].join(
-        "\n",
-      ),
+      [
+        "WEBVTT",
+        "",
+        "REGION",
+        "id:r1 width:50% lines:2",
+        "",
+        "00:00:01.000 --> 00:00:02.000 region:r1",
+        "x",
+      ].join("\n"),
     );
 
     expect(document.regions).toEqual([{ id: "r1", width: 50, lines: 2 }]);
@@ -142,7 +148,14 @@ describe("parseVtt", () => {
 
   it("skips a block that is neither a cue nor a recognised block", () => {
     const document = parseVtt(
-      ["WEBVTT", "", "junk without a timing line", "", "00:00:01.000 --> 00:00:02.000", "real"].join("\n"),
+      [
+        "WEBVTT",
+        "",
+        "junk without a timing line",
+        "",
+        "00:00:01.000 --> 00:00:02.000",
+        "real",
+      ].join("\n"),
     );
 
     expect(document.cues.map((cue) => cue.text)).toEqual(["real"]);
@@ -164,12 +177,20 @@ describe("parseVtt", () => {
     const document = parseVtt("WEBVTT\n\nSTYLE\n::cue { background-image: url(x.png) }\n");
 
     expect(document.styleSheets).toEqual([]);
-    expect(document.warnings.map((warning) => warning.code)).toEqual(["malformed-block", "no-cues"]);
+    expect(document.warnings.map((warning) => warning.code)).toEqual([
+      "malformed-block",
+      "no-cues",
+    ]);
   });
 
   it("never lets markup in a cue reach the plain text", () => {
     const document = parseVtt(
-      ["WEBVTT", "", "00:00:01.000 --> 00:00:02.000", "<b>bold</b><script>alert(1)</script>ok"].join("\n"),
+      [
+        "WEBVTT",
+        "",
+        "00:00:01.000 --> 00:00:02.000",
+        "<b>bold</b><script>alert(1)</script>ok",
+      ].join("\n"),
     );
 
     expect(document.cues[0]?.text).toBe("boldok");

@@ -161,8 +161,12 @@ export function remuxKey(mediaId: string, options: RemuxKeyOptions): string {
     container: options.container,
     ...(options.videoCodecId === undefined ? {} : { video: options.videoCodecId }),
     ...(options.audioCodecId === undefined ? {} : { audio: options.audioCodecId }),
-    ...(options.startSeconds === undefined ? {} : { start: round(finiteOr(options.startSeconds, 0)) }),
-    ...(options.durationSeconds === undefined ? {} : { duration: round(finiteOr(options.durationSeconds, 0)) }),
+    ...(options.startSeconds === undefined
+      ? {}
+      : { start: round(finiteOr(options.startSeconds, 0)) }),
+    ...(options.durationSeconds === undefined
+      ? {}
+      : { duration: round(finiteOr(options.durationSeconds, 0)) }),
   });
 }
 
@@ -192,7 +196,9 @@ function buildKey(
 const KEY_PATTERN = /^(thumbnail|timeline-preview|waveform|metadata|remux-output)-([0-9a-f]{8})$/;
 
 /** The category a key belongs to, without loading whatever it indexes. */
-export function parseCacheKey(key: string): { category: CacheCategory; digest: string } | undefined {
+export function parseCacheKey(
+  key: string,
+): { category: CacheCategory; digest: string } | undefined {
   const match = KEY_PATTERN.exec(key);
   if (!match?.[1] || !match[2]) return undefined;
   return { category: match[1] as CacheCategory, digest: match[2] };

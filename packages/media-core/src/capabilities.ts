@@ -35,7 +35,14 @@ export type SupportLevel =
   | "unknown";
 
 /** The codecs the brief calls out, grouped as the Diagnostics panel shows them. */
-export const DETECTED_VIDEO_CODECS: readonly CodecId[] = ["h264", "vp8", "vp9", "av1", "hevc", "mpeg4"];
+export const DETECTED_VIDEO_CODECS: readonly CodecId[] = [
+  "h264",
+  "vp8",
+  "vp9",
+  "av1",
+  "hevc",
+  "mpeg4",
+];
 
 export const DETECTED_AUDIO_CODECS: readonly CodecId[] = [
   "aac",
@@ -104,7 +111,7 @@ const VIDEO_CANDIDATES: Record<string, readonly string[]> = {
 };
 
 const AUDIO_CANDIDATES: Record<string, readonly string[]> = {
-  aac: ['audio/mp4; codecs="mp4a.40.2"', 'audio/aac'],
+  aac: ['audio/mp4; codecs="mp4a.40.2"', "audio/aac"],
   mp3: ["audio/mpeg"],
   opus: ['audio/webm; codecs="opus"', 'audio/ogg; codecs="opus"'],
   vorbis: ['audio/webm; codecs="vorbis"', 'audio/ogg; codecs="vorbis"'],
@@ -184,7 +191,10 @@ export function detectCapabilities(
 }
 
 /** Definite "no" only on an empty string; anything else is at worst unknown. */
-function probeCandidates(probe: CanPlayTypeProbe | undefined, candidates: readonly string[] | undefined): SupportLevel {
+function probeCandidates(
+  probe: CanPlayTypeProbe | undefined,
+  candidates: readonly string[] | undefined,
+): SupportLevel {
   if (!probe || !candidates || candidates.length === 0) return "unknown";
 
   let sawMaybe = false;
@@ -249,7 +259,8 @@ export function readEnvironment(): CapabilityEnvironment {
     typeof (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ !== "undefined";
 
   // Order matters: Edge and Opera both include "Chrome" in their UA.
-  const isChromium = /\b(Chrome|Chromium|Edg|OPR)\//.test(userAgent) && !/\bFirefox\//.test(userAgent);
+  const isChromium =
+    /\b(Chrome|Chromium|Edg|OPR)\//.test(userAgent) && !/\bFirefox\//.test(userAgent);
   const isFirefox = /\bFirefox\//.test(userAgent);
   const isWebKit = /AppleWebKit/.test(userAgent) && !isChromium && !isFirefox;
 
@@ -266,7 +277,8 @@ export function readEnvironment(): CapabilityEnvironment {
       typeof globalRef.RTCPeerConnection !== "undefined" ||
       typeof globalRef.webkitRTCPeerConnection !== "undefined",
     hasWebAudio:
-      typeof globalRef.AudioContext !== "undefined" || typeof globalRef.webkitAudioContext !== "undefined",
+      typeof globalRef.AudioContext !== "undefined" ||
+      typeof globalRef.webkitAudioContext !== "undefined",
     hasPictureInPicture: documentRef?.pictureInPictureEnabled === true,
     hasFullscreen:
       documentRef?.fullscreenEnabled === true || documentRef?.webkitFullscreenEnabled === true,
@@ -301,11 +313,17 @@ function fromBoolean(value: boolean): SupportLevel {
 
 // --- Queries ---------------------------------------------------------------
 
-export function supportForVideo(record: CapabilityRecord, codec: CodecId | "unknown"): SupportLevel {
+export function supportForVideo(
+  record: CapabilityRecord,
+  codec: CodecId | "unknown",
+): SupportLevel {
   return record.video[codec] ?? "unknown";
 }
 
-export function supportForAudio(record: CapabilityRecord, codec: CodecId | "unknown"): SupportLevel {
+export function supportForAudio(
+  record: CapabilityRecord,
+  codec: CodecId | "unknown",
+): SupportLevel {
   return record.audio[codec] ?? "unknown";
 }
 
@@ -340,7 +358,10 @@ export const UNKNOWN_CAPABILITIES: CapabilityRecord = {
  * A record is stale when the user agent has changed — i.e. the WebView was
  * upgraded — which is the only realistic way a cached record goes wrong.
  */
-export function isCapabilityRecordStale(record: CapabilityRecord, currentUserAgent: string): boolean {
+export function isCapabilityRecordStale(
+  record: CapabilityRecord,
+  currentUserAgent: string,
+): boolean {
   return record.userAgent !== currentUserAgent;
 }
 

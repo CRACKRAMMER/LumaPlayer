@@ -7,7 +7,12 @@
 
 import { describe, expect, it } from "vitest";
 import { createManualClock } from "../clock";
-import { createLibraryItem, librarySourceFromLocation, type LibraryItem, type MediaFacts } from "../media-item";
+import {
+  createLibraryItem,
+  librarySourceFromLocation,
+  type LibraryItem,
+  type MediaFacts,
+} from "../media-item";
 import type { HistoryEntry } from "../history";
 import type { PlaybackProgress } from "../progress";
 import { playlistSummary, type PlaylistSummary } from "../playlist";
@@ -91,11 +96,25 @@ function item(
 }
 
 function progress(overrides: Partial<PlaybackProgress> = {}): PlaybackProgress {
-  return { mediaId: "file:1", position: 0, progress: 0, lastPlayedAt: 0, finished: false, ...overrides };
+  return {
+    mediaId: "file:1",
+    position: 0,
+    progress: 0,
+    lastPlayedAt: 0,
+    finished: false,
+    ...overrides,
+  };
 }
 
 function entry(overrides: Partial<HistoryEntry> = {}): HistoryEntry {
-  return { id: "hist:1", mediaId: "file:1", playedAt: 0, title: "Movie", completed: false, ...overrides };
+  return {
+    id: "hist:1",
+    mediaId: "file:1",
+    playedAt: 0,
+    title: "Movie",
+    completed: false,
+    ...overrides,
+  };
 }
 
 function summary(overrides: Partial<PlaylistSummary> = {}): PlaylistSummary {
@@ -184,9 +203,12 @@ describe("matchesItemQuery", () => {
     // nothing the user typed, which reads as a broken search.
     const movie = item("/media/a.mkv", { title: "Holiday" });
     expect(itemSearchText(movie)).toBe("holiday");
-    expect(matchesItemQuery({ ...movie, metadata: { ...movie.metadata, raw: { comment: "secret" } } }, { text: "secret" })).toBe(
-      false,
-    );
+    expect(
+      matchesItemQuery(
+        { ...movie, metadata: { ...movie.metadata, raw: { comment: "secret" } } },
+        { text: "secret" },
+      ),
+    ).toBe(false);
   });
 
   it("combines filters as a conjunction", () => {
@@ -201,14 +223,12 @@ describe("compareItems", () => {
     const older = item("/media/a.mkv", { addedAt: 100 });
     const newer = item("/media/b.mkv", { addedAt: 200 });
 
-    expect(sorted([older, newer], (a, b) => compareItems(a, b, "added-desc")).map((value) => value.id)).toEqual([
-      newer.id,
-      older.id,
-    ]);
-    expect(sorted([older, newer], (a, b) => compareItems(a, b, "added-asc")).map((value) => value.id)).toEqual([
-      older.id,
-      newer.id,
-    ]);
+    expect(
+      sorted([older, newer], (a, b) => compareItems(a, b, "added-desc")).map((value) => value.id),
+    ).toEqual([newer.id, older.id]);
+    expect(
+      sorted([older, newer], (a, b) => compareItems(a, b, "added-asc")).map((value) => value.id),
+    ).toEqual([older.id, newer.id]);
   });
 
   it("orders titles naturally, so Episode 2 precedes Episode 10", () => {
@@ -228,9 +248,9 @@ describe("compareItems", () => {
 
     expect(sortedTitles.length).toBe(2);
     // Whichever order the collator picks, it must be the same for both inputs.
-    expect(sorted([lower, upper], (a, b) => compareItems(a, b, "title-asc")).map((value) => value.id)).toEqual(
-      sortedTitles.map((value) => value.id),
-    );
+    expect(
+      sorted([lower, upper], (a, b) => compareItems(a, b, "title-asc")).map((value) => value.id),
+    ).toEqual(sortedTitles.map((value) => value.id));
   });
 
   it("orders by updated, year and duration, treating a missing value as zero", () => {
@@ -264,7 +284,9 @@ describe("compareItems", () => {
 
     for (const sort of sorts) {
       const once = sorted(items, (a, b) => compareItems(a, b, sort)).map((value) => value.id);
-      const twice = sorted([...items].reverse(), (a, b) => compareItems(a, b, sort)).map((value) => value.id);
+      const twice = sorted([...items].reverse(), (a, b) => compareItems(a, b, sort)).map(
+        (value) => value.id,
+      );
       expect(once).toEqual(twice);
       expect(new Set(once).size).toBe(3);
     }
@@ -279,9 +301,15 @@ describe("matchesProgressQuery", () => {
   });
 
   it("drops rows with no duration when asked, so a live stream is not resume-able", () => {
-    expect(matchesProgressQuery(progress({ position: 500 }), { requireDuration: true })).toBe(false);
-    expect(matchesProgressQuery(progress({ position: 500, duration: 0 }), { requireDuration: true })).toBe(false);
-    expect(matchesProgressQuery(progress({ position: 500, duration: 100 }), { requireDuration: true })).toBe(true);
+    expect(matchesProgressQuery(progress({ position: 500 }), { requireDuration: true })).toBe(
+      false,
+    );
+    expect(
+      matchesProgressQuery(progress({ position: 500, duration: 0 }), { requireDuration: true }),
+    ).toBe(false);
+    expect(
+      matchesProgressQuery(progress({ position: 500, duration: 100 }), { requireDuration: true }),
+    ).toBe(true);
   });
 
   it("uses the two not-started windows as a disjunction, mirroring min()", () => {
@@ -302,13 +330,21 @@ describe("matchesProgressQuery", () => {
   it("applies no window at all when only one of the two fields is present", () => {
     // A caller that names one window is asking for that one; the other would
     // have to be invented.
-    expect(matchesProgressQuery(progress({ position: 1, duration: 100 }), { minPositionSeconds: 15 })).toBe(true);
-    expect(matchesProgressQuery(progress({ position: 1, duration: 100 }), { minProgressRatio: 0.5 })).toBe(true);
+    expect(
+      matchesProgressQuery(progress({ position: 1, duration: 100 }), { minPositionSeconds: 15 }),
+    ).toBe(true);
+    expect(
+      matchesProgressQuery(progress({ position: 1, duration: 100 }), { minProgressRatio: 0.5 }),
+    ).toBe(true);
   });
 
   it("restricts to a list of media ids", () => {
-    expect(matchesProgressQuery(progress({ mediaId: "file:1" }), { mediaIds: ["file:1"] })).toBe(true);
-    expect(matchesProgressQuery(progress({ mediaId: "file:1" }), { mediaIds: ["file:2"] })).toBe(false);
+    expect(matchesProgressQuery(progress({ mediaId: "file:1" }), { mediaIds: ["file:1"] })).toBe(
+      true,
+    );
+    expect(matchesProgressQuery(progress({ mediaId: "file:1" }), { mediaIds: ["file:2"] })).toBe(
+      false,
+    );
   });
 });
 
@@ -323,7 +359,11 @@ describe("continueWatchingQuery", () => {
   });
 
   it("takes the windows from the configured rules", () => {
-    const query = continueWatchingQuery({ completionThreshold: 0.9, nearStartSeconds: 60, nearStartRatio: 0.05 });
+    const query = continueWatchingQuery({
+      completionThreshold: 0.9,
+      nearStartSeconds: 60,
+      nearStartRatio: 0.05,
+    });
     expect(query.minPositionSeconds).toBe(60);
     expect(query.minProgressRatio).toBe(0.05);
   });
@@ -389,9 +429,11 @@ describe("matchesHistoryQuery / compareHistory", () => {
 
     const order = sorted([first, older, second], (a, b) => compareHistory(a, b, "played-desc"));
     expect(order.map((value) => value.id)).toEqual(["hist:a", "hist:b", "hist:c"]);
-    expect(sorted([first, older, second], (a, b) => compareHistory(a, b, "played-asc")).map((value) => value.id)).toEqual(
-      ["hist:c", "hist:a", "hist:b"],
-    );
+    expect(
+      sorted([first, older, second], (a, b) => compareHistory(a, b, "played-asc")).map(
+        (value) => value.id,
+      ),
+    ).toEqual(["hist:c", "hist:a", "hist:b"]);
   });
 
   it("keeps two plays of one file apart, because history is a log", () => {
@@ -429,10 +471,9 @@ describe("comparePlaylists", () => {
     const a = summary({ id: "pl:a", name: "Same", createdAt: 1, updatedAt: 1 });
     const b = summary({ id: "pl:b", name: "Same", createdAt: 1, updatedAt: 1 });
 
-    expect(sorted([b, a], (x, y) => comparePlaylists(x, y, "updated-desc")).map((value) => value.id)).toEqual([
-      "pl:a",
-      "pl:b",
-    ]);
+    expect(
+      sorted([b, a], (x, y) => comparePlaylists(x, y, "updated-desc")).map((value) => value.id),
+    ).toEqual(["pl:a", "pl:b"]);
   });
 });
 

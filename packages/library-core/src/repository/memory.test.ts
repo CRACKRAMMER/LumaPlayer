@@ -9,7 +9,12 @@
 
 import { describe, expect, it } from "vitest";
 import { createManualClock } from "../clock";
-import { createLibraryItem, librarySourceFromLocation, type LibraryItem, type MediaFacts } from "../media-item";
+import {
+  createLibraryItem,
+  librarySourceFromLocation,
+  type LibraryItem,
+  type MediaFacts,
+} from "../media-item";
 import { createPlaylistDocument, type PlaylistDocument } from "../playlist";
 import { libraryFolderFromPath, type LibraryFolder } from "../library-folder";
 import type { HistoryEntry } from "../history";
@@ -36,7 +41,10 @@ function facts(overrides: Partial<MediaFacts> = {}): MediaFacts {
   };
 }
 
-function item(location: string, options: { title?: string; addedAt?: number; kind?: LibraryItem["kind"] } = {}): LibraryItem {
+function item(
+  location: string,
+  options: { title?: string; addedAt?: number; kind?: LibraryItem["kind"] } = {},
+): LibraryItem {
   const source = librarySourceFromLocation(location, { origin: "library" });
   if (source === undefined) throw new Error(`The test expected ${location} to be storable`);
 
@@ -53,11 +61,26 @@ function item(location: string, options: { title?: string; addedAt?: number; kin
 }
 
 function progress(overrides: Partial<PlaybackProgress> = {}): PlaybackProgress {
-  return { mediaId: "file:1", position: 600, duration: 1_200, progress: 0.5, lastPlayedAt: 10, finished: false, ...overrides };
+  return {
+    mediaId: "file:1",
+    position: 600,
+    duration: 1_200,
+    progress: 0.5,
+    lastPlayedAt: 10,
+    finished: false,
+    ...overrides,
+  };
 }
 
 function entry(overrides: Partial<HistoryEntry> = {}): HistoryEntry {
-  return { id: "hist:1", mediaId: "file:1", playedAt: 0, title: "Movie", completed: false, ...overrides };
+  return {
+    id: "hist:1",
+    mediaId: "file:1",
+    playedAt: 0,
+    title: "Movie",
+    completed: false,
+    ...overrides,
+  };
 }
 
 function folder(path: string): LibraryFolder {
@@ -67,7 +90,10 @@ function folder(path: string): LibraryFolder {
 }
 
 function playlist(name: string, locations: readonly string[] = []): PlaylistDocument {
-  return createPlaylistDocument({ name, items: locations.map((location) => ({ location })) }, clock.now);
+  return createPlaylistDocument(
+    { name, items: locations.map((location) => ({ location })) },
+    clock.now,
+  );
 }
 
 function idsOf(items: readonly LibraryItem[]): string[] {
@@ -206,7 +232,10 @@ describe("progress", () => {
 
   it("deletes rows by media id", async () => {
     const repository = new MemoryLibraryRepository();
-    await repository.putProgress([progress({ mediaId: "file:1" }), progress({ mediaId: "file:2" })]);
+    await repository.putProgress([
+      progress({ mediaId: "file:1" }),
+      progress({ mediaId: "file:2" }),
+    ]);
 
     await repository.deleteProgress(["file:1", "file:gone"]);
     expect(await repository.listProgress()).toMatchObject({ total: 1 });
@@ -295,7 +324,10 @@ describe("listContinueWatching", () => {
 describe("history", () => {
   it("appends and lists newest first", async () => {
     const repository = new MemoryLibraryRepository();
-    await repository.appendHistory([entry({ id: "hist:a", playedAt: 10 }), entry({ id: "hist:b", playedAt: 20 })]);
+    await repository.appendHistory([
+      entry({ id: "hist:a", playedAt: 10 }),
+      entry({ id: "hist:b", playedAt: 20 }),
+    ]);
 
     const page = await repository.listHistory();
     expect(page.items.map((value) => value.id)).toEqual(["hist:b", "hist:a"]);
@@ -304,7 +336,9 @@ describe("history", () => {
   it("trims to the retention the caller asked for, keeping the newest", async () => {
     const repository = new MemoryLibraryRepository();
     for (let index = 0; index < 6; index += 1) {
-      await repository.appendHistory([entry({ id: `hist:${index}`, playedAt: index })], { retain: 3 });
+      await repository.appendHistory([entry({ id: `hist:${index}`, playedAt: index })], {
+        retain: 3,
+      });
     }
 
     const page = await repository.listHistory();
@@ -327,8 +361,12 @@ describe("history", () => {
       entry({ id: "hist:b", mediaId: "file:2", playedAt: 20 }),
     ]);
 
-    expect((await repository.listHistory({ mediaIds: ["file:1"] })).items.map((value) => value.id)).toEqual(["hist:a"]);
-    expect((await repository.listHistory({ since: 15 })).items.map((value) => value.id)).toEqual(["hist:b"]);
+    expect(
+      (await repository.listHistory({ mediaIds: ["file:1"] })).items.map((value) => value.id),
+    ).toEqual(["hist:a"]);
+    expect((await repository.listHistory({ since: 15 })).items.map((value) => value.id)).toEqual([
+      "hist:b",
+    ]);
   });
 
   it("clears one entry, and clears everything", async () => {
@@ -370,11 +408,13 @@ describe("playlists", () => {
     await repository.putPlaylist(older);
     await repository.putPlaylist(newer);
 
-    expect((await repository.listPlaylists()).items.map((value) => value.name)).toEqual(["Alpha", "Beta"]);
-    expect((await repository.listPlaylists({ sort: "name-asc" })).items.map((value) => value.name)).toEqual([
+    expect((await repository.listPlaylists()).items.map((value) => value.name)).toEqual([
       "Alpha",
       "Beta",
     ]);
+    expect(
+      (await repository.listPlaylists({ sort: "name-asc" })).items.map((value) => value.name),
+    ).toEqual(["Alpha", "Beta"]);
 
     await repository.putPlaylist({ ...newer, name: "Gamma", updatedAt: 5 });
     expect((await repository.getPlaylist(newer.id))?.name).toBe("Gamma");
@@ -392,7 +432,10 @@ describe("folders", () => {
     await repository.putFolder(folder("/media/audio"));
     await repository.putFolder(folder("/media/videos"));
 
-    expect((await repository.listFolders()).map((value) => value.path)).toEqual(["/media/audio", "/media/videos"]);
+    expect((await repository.listFolders()).map((value) => value.path)).toEqual([
+      "/media/audio",
+      "/media/videos",
+    ]);
 
     const videos = at(await repository.listFolders(), 1);
     await repository.deleteFolder(videos.id);
@@ -415,7 +458,9 @@ describe("settings", () => {
   });
 
   it("merges a patch over what is stored, carrying unknown keys through", async () => {
-    const repository = new MemoryLibraryRepository({ settings: { completionThreshold: 0.9, futureThing: 1 } });
+    const repository = new MemoryLibraryRepository({
+      settings: { completionThreshold: 0.9, futureThing: 1 },
+    });
 
     const written = await repository.writeSettings({ completionThreshold: 0.8 });
     expect(written["completionThreshold"]).toBe(0.8);
@@ -486,7 +531,10 @@ describe("transactions", () => {
       tx.writeSettings({ historyRetention: 10 });
     });
 
-    expect(await repository.readSettings()).toEqual({ completionThreshold: 0.7, historyRetention: 10 });
+    expect(await repository.readSettings()).toEqual({
+      completionThreshold: 0.7,
+      historyRetention: 10,
+    });
   });
 
   it("applies operations in the order they were buffered", async () => {

@@ -558,7 +558,11 @@ export function toCssVariables(
     [`${prefix}shadow-offset-y`]: `${round(style.shadow.offsetY)}em`,
     [`${prefix}shadow-blur`]: `${round(style.shadow.blur)}em`,
     [`${prefix}shadow-color`]: style.shadow.color,
-    [`${prefix}text-shadow`]: outlineTextShadow(style.outline.width, style.outline.color, style.shadow),
+    [`${prefix}text-shadow`]: outlineTextShadow(
+      style.outline.width,
+      style.outline.color,
+      style.shadow,
+    ),
     [`${prefix}background-color`]: background,
     [`${prefix}background-opacity`]: round(style.background.opacity),
     [`${prefix}background-padding`]: `${round(style.background.padding)}em`,

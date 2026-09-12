@@ -10,8 +10,10 @@ const BUTTON_SIZE: Record<IconButtonSize, "icon-sm" | "icon-md" | "icon-lg"> = {
   lg: "icon-lg",
 };
 
-export interface IconButtonProps
-  extends Omit<ButtonProps, "size" | "children" | "aria-label" | "fullWidth"> {
+export interface IconButtonProps extends Omit<
+  ButtonProps,
+  "size" | "children" | "aria-label" | "fullWidth"
+> {
   /** The icon to render. Sized by the button, so it needs no size prop. */
   icon: LucideIcon;
   /**

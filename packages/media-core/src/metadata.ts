@@ -195,7 +195,10 @@ function pick(tags: Readonly<Record<string, unknown>>, aliases: readonly string[
   return undefined;
 }
 
-function pickString(tags: Readonly<Record<string, unknown>>, aliases: readonly string[]): string | undefined {
+function pickString(
+  tags: Readonly<Record<string, unknown>>,
+  aliases: readonly string[],
+): string | undefined {
   const value = pick(tags, aliases);
   if (typeof value === "string") {
     const cleaned = normaliseText(value);
@@ -227,8 +230,10 @@ export function normaliseMetadata(
   const disc = parseNumberPair(pick(tags, FIELD_ALIASES.discNumber));
 
   // Some taggers write the total into a dedicated field instead of `"3/12"`.
-  const trackTotal = track.total ?? toPositiveInt(pickString(tags, FIELD_ALIASES.trackTotal) ?? undefined);
-  const discTotal = disc.total ?? toPositiveInt(pickString(tags, FIELD_ALIASES.discTotal) ?? undefined);
+  const trackTotal =
+    track.total ?? toPositiveInt(pickString(tags, FIELD_ALIASES.trackTotal) ?? undefined);
+  const discTotal =
+    disc.total ?? toPositiveInt(pickString(tags, FIELD_ALIASES.discTotal) ?? undefined);
 
   const title = pickString(tags, FIELD_ALIASES.title) ?? options.fallbackTitle ?? UNKNOWN_TITLE;
 
@@ -280,7 +285,10 @@ function stringifyTags(tags: Readonly<Record<string, unknown>>): Record<string, 
 }
 
 /** Omit a key entirely when the value is absent, rather than writing `undefined`. */
-function optional<K extends string, V>(key: K, value: V | undefined): Record<K, V> | Record<string, never> {
+function optional<K extends string, V>(
+  key: K,
+  value: V | undefined,
+): Record<K, V> | Record<string, never> {
   return value === undefined ? {} : ({ [key]: value } as Record<K, V>);
 }
 
@@ -323,7 +331,10 @@ export function hasRichMetadata(metadata: MediaMetadata): boolean {
  * merged — keeping one source's tag list avoids presenting a chimera in the
  * Inspector.
  */
-export function mergeMetadata(primary: MediaMetadata, secondary: Partial<MediaMetadata>): MediaMetadata {
+export function mergeMetadata(
+  primary: MediaMetadata,
+  secondary: Partial<MediaMetadata>,
+): MediaMetadata {
   const merged: Record<string, unknown> = { ...secondary };
   for (const [key, value] of Object.entries(primary)) {
     // A spread would let an explicit `undefined` in `primary` erase a real value

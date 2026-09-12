@@ -161,11 +161,7 @@ describe("parseAss", () => {
     const cue = parseAss(content).cues[0];
 
     expect(cue?.text).toBe("italic and bold");
-    expect(cue?.segments.map((segment) => segment.type)).toEqual([
-      "italic",
-      "text",
-      "bold",
-    ]);
+    expect(cue?.segments.map((segment) => segment.type)).toEqual(["italic", "text", "bold"]);
   });
 
   it("records karaoke timing without claiming to render it", () => {
@@ -350,7 +346,10 @@ describe("parseAss", () => {
     const document = parseAss("[Script Info]\nTitle: Nothing here\n");
 
     expect(document.cues).toEqual([]);
-    expect(document.warnings.map((warning) => warning.code)).toEqual(["malformed-header", "no-cues"]);
+    expect(document.warnings.map((warning) => warning.code)).toEqual([
+      "malformed-header",
+      "no-cues",
+    ]);
   });
 
   it("treats angle brackets in dialogue as literal text, because ASS has no tags", () => {

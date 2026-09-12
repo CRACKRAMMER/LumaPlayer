@@ -117,7 +117,9 @@ export function normaliseChapters(
  * Accepts a start time as `"00:00:00.000000000"` (ffmpeg's nanosecond form),
  * `"00:00:00.000"`, or a bare number of seconds.
  */
-export function parseChapterString(tags: Readonly<Record<string, unknown>>): readonly ChapterInput[] {
+export function parseChapterString(
+  tags: Readonly<Record<string, unknown>>,
+): readonly ChapterInput[] {
   const byIndex = new Map<number, { start?: number; end?: number; title?: string }>();
 
   for (const [rawKey, rawValue] of Object.entries(tags)) {

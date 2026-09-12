@@ -59,9 +59,12 @@ describe("useControllableState", () => {
     // It is passed to `useEffect` dependency arrays and to memoised children. A
     // setter that changed identity every render would re-run those effects
     // forever.
-    const { result, rerender } = renderHook(({ value }) => useControllableState({ value, defaultValue: 0 }), {
-      initialProps: { value: 0 as number | undefined },
-    });
+    const { result, rerender } = renderHook(
+      ({ value }) => useControllableState({ value, defaultValue: 0 }),
+      {
+        initialProps: { value: 0 as number | undefined },
+      },
+    );
 
     const first = result.current[1];
     rerender({ value: 1 });
@@ -72,9 +75,12 @@ describe("useControllableState", () => {
     // Not a crash, and always reported as "the slider stopped working". The
     // warning is the only thing that names the actual cause.
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { rerender } = renderHook(({ value }) => useControllableState({ value, defaultValue: 0 }), {
-      initialProps: { value: undefined as number | undefined },
-    });
+    const { rerender } = renderHook(
+      ({ value }) => useControllableState({ value, defaultValue: 0 }),
+      {
+        initialProps: { value: undefined as number | undefined },
+      },
+    );
 
     expect(error).not.toHaveBeenCalled();
     rerender({ value: 3 });
@@ -84,9 +90,12 @@ describe("useControllableState", () => {
 
   it("warns once, not on every subsequent render", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { rerender } = renderHook(({ value }) => useControllableState({ value, defaultValue: 0 }), {
-      initialProps: { value: undefined as number | undefined },
-    });
+    const { rerender } = renderHook(
+      ({ value }) => useControllableState({ value, defaultValue: 0 }),
+      {
+        initialProps: { value: undefined as number | undefined },
+      },
+    );
 
     rerender({ value: 1 });
     rerender({ value: 2 });
@@ -96,9 +105,12 @@ describe("useControllableState", () => {
 
   it("does not warn when the value simply changes", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { rerender } = renderHook(({ value }) => useControllableState({ value, defaultValue: 0 }), {
-      initialProps: { value: 1 },
-    });
+    const { rerender } = renderHook(
+      ({ value }) => useControllableState({ value, defaultValue: 0 }),
+      {
+        initialProps: { value: 1 },
+      },
+    );
 
     rerender({ value: 2 });
     rerender({ value: 3 });

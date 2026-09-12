@@ -62,7 +62,13 @@ import {
 import type { PlaybackProgress } from "../progress";
 import { MAX_PAGE_LIMIT, type LibraryRepository } from "../repository";
 import { jobFailureFrom, type JobFailure } from "../jobs/job";
-import { diffScan, type ScanChange, type ScanCounts, type ScannedFile, type ScanDiff } from "./scan-diff";
+import {
+  diffScan,
+  type ScanChange,
+  type ScanCounts,
+  type ScannedFile,
+  type ScanDiff,
+} from "./scan-diff";
 import {
   EMPTY_SCAN_COUNTS,
   ScanStatus,
@@ -155,7 +161,10 @@ export class LibraryScanner {
     this.prober = options.prober;
     this.status = options.status ?? new ScanStatus();
     this.concurrency = Math.max(1, Math.floor(options.concurrency ?? 2));
-    this.flushBatchSize = Math.max(1, Math.floor(options.flushBatchSize ?? DEFAULT_FLUSH_BATCH_SIZE));
+    this.flushBatchSize = Math.max(
+      1,
+      Math.floor(options.flushBatchSize ?? DEFAULT_FLUSH_BATCH_SIZE),
+    );
   }
 
   /** The progress the UI subscribes to. */
@@ -171,10 +180,11 @@ export class LibraryScanner {
         counts: EMPTY_SCAN_COUNTS,
         failures: [],
         skipped: [],
-        failure: jobFailureFrom(
-          new Error(`No library folder with id ${request.folderId}`),
-          { retryCount: 0, at: this.clock(), retryable: false },
-        ),
+        failure: jobFailureFrom(new Error(`No library folder with id ${request.folderId}`), {
+          retryCount: 0,
+          at: this.clock(),
+          retryable: false,
+        }),
       };
     }
 
@@ -265,7 +275,8 @@ export class LibraryScanner {
       pending = [];
       pendingProgress = [];
       pendingDeletes = [];
-      if (itemsToWrite.length === 0 && progressToWrite.length === 0 && toDelete.length === 0) return;
+      if (itemsToWrite.length === 0 && progressToWrite.length === 0 && toDelete.length === 0)
+        return;
 
       await this.repository.transaction(async (tx) => {
         if (itemsToWrite.length > 0) tx.upsertItems(itemsToWrite);
@@ -355,7 +366,11 @@ export class LibraryScanner {
       // The walk's own count is not the scan's total — the diff decides what
       // needs probing — so this shows the walk's progress against itself.
       if (files.length % 200 === 0) {
-        this.publish((current) => ({ ...current, total: files.length, currentItem: nameOf(file.location) }));
+        this.publish((current) => ({
+          ...current,
+          total: files.length,
+          currentItem: nameOf(file.location),
+        }));
       }
     }
     return files;
@@ -559,13 +574,12 @@ export class LibraryScanner {
       missing.push(markItemMissing(change.item, this.clock));
     }
 
-    const itemCount = counts.added + counts.changed + counts.moved + counts.restored + counts.unchanged;
+    const itemCount =
+      counts.added + counts.changed + counts.moved + counts.restored + counts.unchanged;
 
     await this.repository.transaction(async (tx) => {
       if (missing.length > 0) tx.upsertItems(missing);
-      tx.putFolder(
-        markFolderScanned(folder, { at: this.clock(), itemCount }),
-      );
+      tx.putFolder(markFolderScanned(folder, { at: this.clock(), itemCount }));
     });
   }
 

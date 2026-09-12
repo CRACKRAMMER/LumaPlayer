@@ -33,7 +33,14 @@ function timeRanges(pairs: readonly (readonly [number, number])[]): {
 
 describe("toTimeRanges", () => {
   it("reads a TimeRanges object into plain data", () => {
-    expect(toTimeRanges(timeRanges([[0, 10], [20, 30]]))).toEqual([
+    expect(
+      toTimeRanges(
+        timeRanges([
+          [0, 10],
+          [20, 30],
+        ]),
+      ),
+    ).toEqual([
       { start: 0, end: 10 },
       { start: 20, end: 30 },
     ]);
@@ -45,7 +52,15 @@ describe("toTimeRanges", () => {
   });
 
   it("drops degenerate and non-finite ranges", () => {
-    expect(toTimeRanges(timeRanges([[10, 10], [30, 20], [0, 5]]))).toEqual([{ start: 0, end: 5 }]);
+    expect(
+      toTimeRanges(
+        timeRanges([
+          [10, 10],
+          [30, 20],
+          [0, 5],
+        ]),
+      ),
+    ).toEqual([{ start: 0, end: 5 }]);
   });
 
   it("stops rather than throwing when the object is detached", () => {
@@ -66,23 +81,39 @@ describe("mergeTimeRanges", () => {
   it("coalesces ranges that merely touch", () => {
     // Two fetches each appended a range; without merging, the seek bar draws an
     // unbuffered sliver at the join and `isBuffered(10)` answers wrongly.
-    expect(mergeTimeRanges([{ start: 0, end: 10 }, { start: 10, end: 20 }])).toEqual([
-      { start: 0, end: 20 },
-    ]);
+    expect(
+      mergeTimeRanges([
+        { start: 0, end: 10 },
+        { start: 10, end: 20 },
+      ]),
+    ).toEqual([{ start: 0, end: 20 }]);
   });
 
   it("coalesces overlapping ranges and keeps the furthest end", () => {
-    expect(mergeTimeRanges([{ start: 0, end: 15 }, { start: 10, end: 20 }])).toEqual([
-      { start: 0, end: 20 },
-    ]);
+    expect(
+      mergeTimeRanges([
+        { start: 0, end: 15 },
+        { start: 10, end: 20 },
+      ]),
+    ).toEqual([{ start: 0, end: 20 }]);
   });
 
   it("keeps genuinely separate ranges apart", () => {
-    expect(mergeTimeRanges([{ start: 0, end: 10 }, { start: 20, end: 30 }])).toHaveLength(2);
+    expect(
+      mergeTimeRanges([
+        { start: 0, end: 10 },
+        { start: 20, end: 30 },
+      ]),
+    ).toHaveLength(2);
   });
 
   it("sorts before merging, so out-of-order input still coalesces", () => {
-    expect(mergeTimeRanges([{ start: 20, end: 30 }, { start: 0, end: 10 }])).toEqual([
+    expect(
+      mergeTimeRanges([
+        { start: 20, end: 30 },
+        { start: 0, end: 10 },
+      ]),
+    ).toEqual([
       { start: 0, end: 10 },
       { start: 20, end: 30 },
     ]);
@@ -95,7 +126,10 @@ describe("mergeTimeRanges", () => {
 });
 
 describe("buffered queries", () => {
-  const buffered = mergeTimeRanges([{ start: 0, end: 10 }, { start: 20, end: 30 }]);
+  const buffered = mergeTimeRanges([
+    { start: 0, end: 10 },
+    { start: 20, end: 30 },
+  ]);
 
   it("finds the containing range", () => {
     expect(rangeContaining(buffered, 5)?.end).toBe(10);
@@ -129,7 +163,10 @@ describe("seekability", () => {
   });
 
   it("snaps forward out of a hole rather than backward", () => {
-    const seekable = [{ start: 0, end: 10 }, { start: 50, end: 60 }];
+    const seekable = [
+      { start: 0, end: 10 },
+      { start: 50, end: 60 },
+    ];
 
     expect(clampToSeekable(seekable, 30)).toBe(50);
   });
@@ -169,7 +206,12 @@ describe("live state", () => {
   });
 
   it("reads the live edge from the last seekable instant", () => {
-    expect(liveEdge([{ start: 0, end: 100 }, { start: 100, end: 130 }])).toBe(130);
+    expect(
+      liveEdge([
+        { start: 0, end: 100 },
+        { start: 100, end: 130 },
+      ]),
+    ).toBe(130);
     expect(liveEdge([])).toBeUndefined();
   });
 });

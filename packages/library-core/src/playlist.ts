@@ -134,14 +134,14 @@ export function createPlaylistDocument(
   clock: Clock,
 ): PlaylistDocument {
   const now = clock();
-  const items = (options.items ?? [])
-    .slice(0, MAX_PLAYLIST_ITEMS)
-    .map(buildPlaylistItem);
+  const items = (options.items ?? []).slice(0, MAX_PLAYLIST_ITEMS).map(buildPlaylistItem);
 
   return {
     id: shortId("pl"),
     name: normalisePlaylistName(options.name),
-    ...(options.description === undefined ? {} : { description: normaliseText(options.description) }),
+    ...(options.description === undefined
+      ? {}
+      : { description: normaliseText(options.description) }),
     entries: items,
     createdAt: now,
     updatedAt: now,
@@ -233,7 +233,10 @@ export function addPlaylistItems(
   }
 
   const accepted = items.slice(0, room);
-  const rejected = items.length > room ? [`${items.length - room} entries were not added; the playlist is full.`] : [];
+  const rejected =
+    items.length > room
+      ? [`${items.length - room} entries were not added; the playlist is full.`]
+      : [];
   if (accepted.length === 0) return { playlist, rejected };
 
   const index = clampIndex(options.at ?? playlist.entries.length, 0, playlist.entries.length);
@@ -342,7 +345,10 @@ export function playlistSummary(playlist: PlaylistDocument): PlaylistSummary {
     name: playlist.name,
     ...(playlist.description === undefined ? {} : { description: playlist.description }),
     entryCount: playlist.entries.length,
-    totalDurationSeconds: playlist.entries.reduce((sum, entry) => sum + (entry.durationSeconds ?? 0), 0),
+    totalDurationSeconds: playlist.entries.reduce(
+      (sum, entry) => sum + (entry.durationSeconds ?? 0),
+      0,
+    ),
     createdAt: playlist.createdAt,
     updatedAt: playlist.updatedAt,
     origin: playlist.origin,
@@ -408,7 +414,11 @@ export function importPlaylistDocument(
 
   const document = createPlaylistDocument(
     {
-      name: options.name ?? parsed.playlist.title ?? nameFromSource(options.importedFrom) ?? "Imported playlist",
+      name:
+        options.name ??
+        parsed.playlist.title ??
+        nameFromSource(options.importedFrom) ??
+        "Imported playlist",
       origin: "imported",
       items,
       ...(options.importedFrom === undefined ? {} : { importedFrom: options.importedFrom }),
@@ -446,7 +456,11 @@ export function exportPlaylistDocument(
       warnings: [],
       entries: playlist.entries.map(toParsedEntry),
     },
-    { ...(options.allowLocalPaths === undefined ? {} : { allowLocalPaths: options.allowLocalPaths }) },
+    {
+      ...(options.allowLocalPaths === undefined
+        ? {}
+        : { allowLocalPaths: options.allowLocalPaths }),
+    },
   );
 }
 

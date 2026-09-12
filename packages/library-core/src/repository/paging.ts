@@ -69,7 +69,11 @@ export interface Page<T> {
   readonly hasMore: boolean;
 }
 
-export function pageOf<T>(items: readonly T[], total: number, request: ResolvedPageRequest): Page<T> {
+export function pageOf<T>(
+  items: readonly T[],
+  total: number,
+  request: ResolvedPageRequest,
+): Page<T> {
   return {
     items,
     total,

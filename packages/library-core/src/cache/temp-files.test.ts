@@ -15,7 +15,13 @@ import {
 } from "./temp-files";
 
 function record(overrides: Partial<TempFileRecord> = {}): TempFileRecord {
-  return { path: "/tmp/luma/scratch.mp4", ownerId: "run-1", createdAt: 0, sizeBytes: 1_000, ...overrides };
+  return {
+    path: "/tmp/luma/scratch.mp4",
+    ownerId: "run-1",
+    createdAt: 0,
+    sizeBytes: 1_000,
+    ...overrides,
+  };
 }
 
 function context(overrides: Partial<TempFileContext> = {}): TempFileContext {
@@ -82,7 +88,9 @@ describe("a settled job", () => {
     // `promotedAt` means the file belongs to the cache now, so whatever is left
     // at this path is not it.
     const ctx = context({ completedJobIds: new Set(["job-1"]) });
-    expect(orphanReason(record({ jobId: "job-1", promote: true, promotedAt: 5 }), ctx)).toBe("job-completed");
+    expect(orphanReason(record({ jobId: "job-1", promote: true, promotedAt: 5 }), ctx)).toBe(
+      "job-completed",
+    );
   });
 
   it("reclaims a cancelled job's file even when it asked to be promoted", () => {
@@ -97,7 +105,9 @@ describe("a settled job", () => {
     const old = record({ jobId: "job-1", promote: true, createdAt: 0 });
 
     // Still inside the window: nothing has had a chance to promote it yet.
-    expect(orphanReason(old, context({ completedJobIds: new Set(["job-1"]), maxAgeMs: 60_000 }))).toBeUndefined();
+    expect(
+      orphanReason(old, context({ completedJobIds: new Set(["job-1"]), maxAgeMs: 60_000 })),
+    ).toBeUndefined();
     // Once the job stops being in the completed set — a later run, or a pruned
     // job list — the record is decided by ownership instead.
     expect(orphanReason(old, { ...ctx, completedJobIds: new Set() })).toBe("job-unknown");
@@ -156,11 +166,15 @@ describe("a record with no job at all", () => {
     // A zero here means "no age rule", not "everything is ancient": a user who
     // disables the sweep must not find their scratch directory emptied.
     expect(orphanReason(record({ createdAt: 0 }), context({ maxAgeMs: 0 }))).toBeUndefined();
-    expect(orphanReason(record({ createdAt: 0 }), context({ maxAgeMs: Number.NaN }))).toBeUndefined();
+    expect(
+      orphanReason(record({ createdAt: 0 }), context({ maxAgeMs: Number.NaN })),
+    ).toBeUndefined();
   });
 
   it("is reclaimed at startup regardless of age, because its run is gone", () => {
-    expect(orphanReason(record({ createdAt: 9_999 }), context({ startup: true }))).toBe("startup-orphan");
+    expect(orphanReason(record({ createdAt: 9_999 }), context({ startup: true }))).toBe(
+      "startup-orphan",
+    );
   });
 });
 
@@ -168,7 +182,11 @@ describe("planTempFileReclamation", () => {
   it("orders the reclaim list oldest first, so a partial run still makes progress", () => {
     const ctx = context({ maxAgeMs: 100 });
     const plan = planTempFileReclamation(
-      [record({ path: "/tmp/c", createdAt: 50 }), record({ path: "/tmp/a", createdAt: 0 }), record({ path: "/tmp/b", createdAt: 25 })],
+      [
+        record({ path: "/tmp/c", createdAt: 50 }),
+        record({ path: "/tmp/a", createdAt: 0 }),
+        record({ path: "/tmp/b", createdAt: 25 }),
+      ],
       ctx,
     );
 
@@ -176,7 +194,10 @@ describe("planTempFileReclamation", () => {
   });
 
   it("does not mutate the array it was given", () => {
-    const records = [record({ path: "/tmp/b", createdAt: 50 }), record({ path: "/tmp/a", createdAt: 0 })];
+    const records = [
+      record({ path: "/tmp/b", createdAt: 50 }),
+      record({ path: "/tmp/a", createdAt: 0 }),
+    ];
     planTempFileReclamation(records, context({ maxAgeMs: 100 }));
     expect(records.map((value) => value.path)).toEqual(["/tmp/b", "/tmp/a"]);
   });
@@ -209,16 +230,22 @@ describe("planTempFileReclamation", () => {
       ctx,
     );
 
-    expect([...plan.reclaim.map((value) => value.record.path), ...plan.keep.map((value) => value.path)].sort()).toEqual([
-      "/tmp/fresh",
-      "/tmp/live",
-      "/tmp/old",
-    ]);
+    expect(
+      [
+        ...plan.reclaim.map((value) => value.record.path),
+        ...plan.keep.map((value) => value.path),
+      ].sort(),
+    ).toEqual(["/tmp/fresh", "/tmp/live", "/tmp/old"]);
     expect(plan.active.map((value) => value.path)).toEqual(["/tmp/live"]);
   });
 
   it("has nothing to say about an empty index", () => {
-    expect(planTempFileReclamation([], context())).toEqual({ reclaim: [], keep: [], active: [], reclaimBytes: 0 });
+    expect(planTempFileReclamation([], context())).toEqual({
+      reclaim: [],
+      keep: [],
+      active: [],
+      reclaimBytes: 0,
+    });
   });
 });
 

@@ -6,7 +6,13 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { EMPTY_TRACKS, filePathSource, type MediaSource, type ProbeResult, type VideoTrack } from "@luma/media-core";
+import {
+  EMPTY_TRACKS,
+  filePathSource,
+  type MediaSource,
+  type ProbeResult,
+  type VideoTrack,
+} from "@luma/media-core";
 import { createManualClock } from "./clock";
 import {
   canonicalFilePath,
@@ -38,7 +44,10 @@ function at<T>(items: readonly T[], index: number): T {
 }
 
 /** The library's own constructor, with the `undefined` case made loud. */
-function sourceOf(location: string, init: LibrarySourceInit = { origin: "library" }): LibrarySource {
+function sourceOf(
+  location: string,
+  init: LibrarySourceInit = { origin: "library" },
+): LibrarySource {
   const source = librarySourceFromLocation(location, init);
   if (source === undefined) throw new Error(`The test expected ${location} to be storable`);
   return source;
@@ -116,7 +125,9 @@ describe("canonicalFilePath", () => {
     // `//server/share/a.mkv` is a network share; `/server/share/a.mkv` is a
     // directory on this machine. Collapsing the leading `//` merges two files.
     expect(canonicalFilePath("//server/share/a.mkv")).toBe("//server/share/a.mkv");
-    expect(canonicalFilePath("//server/share/a.mkv")).not.toBe(canonicalFilePath("/server/share/a.mkv"));
+    expect(canonicalFilePath("//server/share/a.mkv")).not.toBe(
+      canonicalFilePath("/server/share/a.mkv"),
+    );
   });
 
   it("reads a file:// URL as the path it names", () => {
@@ -196,7 +207,11 @@ describe("canonicalLocation", () => {
       name: "c.mkv",
       // Never called: the point of the test is that this source has no location
       // a later session could reopen, so nothing here is ever resolved.
-      handle: { kind: "file", name: "c.mkv", getFile: () => Promise.reject(new Error("not called")) },
+      handle: {
+        kind: "file",
+        name: "c.mkv",
+        getFile: () => Promise.reject(new Error("not called")),
+      },
     };
 
     expect(canonicalLocation(blob)).toBeUndefined();
@@ -245,7 +260,9 @@ describe("librarySourceFromLocation", () => {
   });
 
   it("keeps two differently-cased paths apart", () => {
-    expect(libraryItemIdFor(sourceOf("/Media/A.mkv"))).not.toBe(libraryItemIdFor(sourceOf("/Media/a.mkv")));
+    expect(libraryItemIdFor(sourceOf("/Media/A.mkv"))).not.toBe(
+      libraryItemIdFor(sourceOf("/Media/a.mkv")),
+    );
   });
 
   it("merges them when the folder is known to be case-insensitive", () => {
@@ -269,7 +286,9 @@ describe("librarySourceFromLocation", () => {
 
   it("builds a URL source for http and https", () => {
     expect(sourceOf("https://example.com/a.mkv", { origin: "url" }).kind).toBe("url");
-    expect(sourceOf("https://example.com/a.mkv", { origin: "url" }).id.startsWith("url:")).toBe(true);
+    expect(sourceOf("https://example.com/a.mkv", { origin: "url" }).id.startsWith("url:")).toBe(
+      true,
+    );
   });
 
   it("carries the scan fingerprint onto the source it builds", () => {
@@ -296,7 +315,9 @@ describe("createLibraryItem", () => {
 
   it("classifies by extension first, because an image has no tracks", () => {
     const item = createLibraryItem(
-      draft(sourceOf("/media/cover.jpg"), { facts: facts({ videoTrackCount: 1, audioTrackCount: 0 }) }),
+      draft(sourceOf("/media/cover.jpg"), {
+        facts: facts({ videoTrackCount: 1, audioTrackCount: 0 }),
+      }),
       () => 0,
     );
 
@@ -318,7 +339,11 @@ describe("mergeScannedItem", () => {
     // The scanner decides whether to write at all by referential equality, so a
     // copy here means every scan of an untouched folder rewrites every row.
     const item = itemAt("/media/a.mkv", { facts: facts({ probedAt: 1 }) });
-    const same = mergeScannedItem(item, draft(item.source, { facts: facts({ probedAt: 2 }) }), () => 9_999);
+    const same = mergeScannedItem(
+      item,
+      draft(item.source, { facts: facts({ probedAt: 2 }) }),
+      () => 9_999,
+    );
 
     expect(same).toBe(item);
     expect(same.updatedAt).toBe(item.updatedAt);
@@ -326,7 +351,11 @@ describe("mergeScannedItem", () => {
 
   it("bumps updatedAt when the file itself changed", () => {
     const item = itemAt("/media/a.mkv", { facts: facts({ size: 10 }) });
-    const merged = mergeScannedItem(item, draft(item.source, { facts: facts({ size: 20 }) }), () => 5_000);
+    const merged = mergeScannedItem(
+      item,
+      draft(item.source, { facts: facts({ size: 20 }) }),
+      () => 5_000,
+    );
 
     expect(merged).not.toBe(item);
     expect(merged.updatedAt).toBe(5_000);
@@ -416,16 +445,23 @@ describe("factsFromProbe", () => {
   });
 
   it("prefers what the probe reported", () => {
-    const out = factsFromProbe(probeResult({ size: 10, modifiedAt: 20 }), () => 42, facts({ size: 1, modifiedAt: 2 }));
+    const out = factsFromProbe(
+      probeResult({ size: 10, modifiedAt: 20 }),
+      () => 42,
+      facts({ size: 1, modifiedAt: 2 }),
+    );
     expect(out.size).toBe(10);
     expect(out.modifiedAt).toBe(20);
   });
 
   it("does not count an attached picture as a video track, but does count it as artwork", () => {
-    const withCover = probeResult({}, {
-      ...EMPTY_TRACKS,
-      video: [videoTrack({ id: "v0", isAttachedPicture: true })],
-    });
+    const withCover = probeResult(
+      {},
+      {
+        ...EMPTY_TRACKS,
+        video: [videoTrack({ id: "v0", isAttachedPicture: true })],
+      },
+    );
     const out = factsFromProbe(withCover, () => 0);
 
     expect(out.videoTrackCount).toBe(0);

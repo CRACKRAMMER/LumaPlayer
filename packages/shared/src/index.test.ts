@@ -477,11 +477,16 @@ describe("async primitives", () => {
 
   it("propagates cancellation out of a concurrent map", async () => {
     const cancellation = createCancellation();
-    const pending = mapConcurrent([1, 2, 3, 4], 1, async () => {
-      cancellation.cancel("stop");
-      await delay(1);
-      return 1;
-    }, cancellation);
+    const pending = mapConcurrent(
+      [1, 2, 3, 4],
+      1,
+      async () => {
+        cancellation.cancel("stop");
+        await delay(1);
+        return 1;
+      },
+      cancellation,
+    );
     await expect(pending).rejects.toSatisfy(isCancelledError);
   });
 });

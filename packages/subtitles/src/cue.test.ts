@@ -43,14 +43,14 @@ describe("createCue", () => {
       end: 2,
       index: 3,
       idPrefix: "srt",
-      rawText: '<b>bold</b> <script>alert(1)</script>plain',
+      rawText: "<b>bold</b> <script>alert(1)</script>plain",
     });
 
     expect(built.id).toBe("srt:3");
     expect(built.index).toBe(3);
     // The markup is kept verbatim for the debug inspector and for re-export,
     // and is never what the renderer reads.
-    expect(built.rawText).toBe('<b>bold</b> <script>alert(1)</script>plain');
+    expect(built.rawText).toBe("<b>bold</b> <script>alert(1)</script>plain");
     expect(built.text).toBe("bold plain");
     expect(built.segments).toEqual([
       { type: "bold", children: [{ type: "text", value: "bold" }] },
@@ -170,7 +170,14 @@ describe("createCue", () => {
 
   it("prefers syllables the parser timed itself over the ones in the markup", () => {
     const raw = "{\\k50}la";
-    const fromMarkup = createCue({ start: 0, end: 1, index: 0, idPrefix: "l", rawText: raw, dialect: "ass" });
+    const fromMarkup = createCue({
+      start: 0,
+      end: 1,
+      index: 0,
+      idPrefix: "l",
+      rawText: raw,
+      dialect: "ass",
+    });
     const fromParser = createCue({
       start: 0,
       end: 1,
@@ -323,15 +330,23 @@ describe("cue queries", () => {
 
   it("reports the end of the last cue, not the last cue in the array", () => {
     expect(documentDuration(createDocument({ cues: [], format: "srt" }))).toBe(0);
-    expect(documentDuration(createDocument({ cues: [cue(0, 4), cue(5, 6), cue(7, 8)], format: "srt" }))).toBe(8);
+    expect(
+      documentDuration(createDocument({ cues: [cue(0, 4), cue(5, 6), cue(7, 8)], format: "srt" })),
+    ).toBe(8);
     // Out-of-order cues still describe the same extent.
-    expect(documentDuration(createDocument({ cues: [cue(7, 9), cue(0, 2)], format: "srt" }))).toBe(9);
+    expect(documentDuration(createDocument({ cues: [cue(7, 9), cue(0, 2)], format: "srt" }))).toBe(
+      9,
+    );
   });
 
   it("tells whether a document has anything worth showing", () => {
     expect(hasRenderableCues(createDocument({ cues: [], format: "srt" }))).toBe(false);
-    expect(hasRenderableCues(createDocument({ cues: [comment(0, 1, 0)], format: "ass" }))).toBe(false);
-    expect(hasRenderableCues(createDocument({ cues: [comment(0, 1, 0), cue(0, 1, 1)], format: "ass" }))).toBe(true);
+    expect(hasRenderableCues(createDocument({ cues: [comment(0, 1, 0)], format: "ass" }))).toBe(
+      false,
+    );
+    expect(
+      hasRenderableCues(createDocument({ cues: [comment(0, 1, 0), cue(0, 1, 1)], format: "ass" })),
+    ).toBe(true);
   });
 
   it("looks up a document style the way ASS does, case-insensitively", () => {

@@ -35,7 +35,10 @@ function at<T>(items: readonly T[], index: number): T {
 }
 
 function playlist(name = "Road trip", locations: readonly string[] = []): PlaylistDocument {
-  return createPlaylistDocument({ name, items: locations.map((location) => ({ location })) }, clock.now);
+  return createPlaylistDocument(
+    { name, items: locations.map((location) => ({ location })) },
+    clock.now,
+  );
 }
 
 function ids(document: PlaylistDocument): string[] {
@@ -68,8 +71,13 @@ describe("buildPlaylistItem", () => {
 
   it("treats an entry with no duration as a stream", () => {
     expect(buildPlaylistItem({ location: "/media/a.mkv" }).isStream).toBe(true);
-    expect(buildPlaylistItem({ location: "/media/a.mkv", durationSeconds: 120 }).isStream).toBe(false);
-    expect(buildPlaylistItem({ location: "/media/a.mkv", durationSeconds: 120, isStream: true }).isStream).toBe(true);
+    expect(buildPlaylistItem({ location: "/media/a.mkv", durationSeconds: 120 }).isStream).toBe(
+      false,
+    );
+    expect(
+      buildPlaylistItem({ location: "/media/a.mkv", durationSeconds: 120, isStream: true })
+        .isStream,
+    ).toBe(true);
   });
 
   it("keeps an entry the library cannot store, without an identity", () => {
@@ -138,10 +146,12 @@ describe("addPlaylistItems", () => {
     expect(blocked.playlist).toBe(full);
     expect(at(blocked.rejected, 0)).toContain("full");
 
-    const partial = addPlaylistItems(playlist("Small"), [
-      { location: "/media/one.mkv" },
-      { location: "/media/two.mkv" },
-    ], clock.now, { at: 0 });
+    const partial = addPlaylistItems(
+      playlist("Small"),
+      [{ location: "/media/one.mkv" }, { location: "/media/two.mkv" }],
+      clock.now,
+      { at: 0 },
+    );
     expect(partial.playlist.entries.length).toBe(2);
     expect(partial.rejected).toEqual([]);
   });
@@ -220,7 +230,11 @@ describe("reorderPlaylist", () => {
 
   it("ignores ids that are not in the document", () => {
     const document = playlist("List", ["a.mkv", "b.mkv"]);
-    const reordered = reorderPlaylist(document, ["pli:ghost", at(document.entries, 1).id], clock.now);
+    const reordered = reorderPlaylist(
+      document,
+      ["pli:ghost", at(document.entries, 1).id],
+      clock.now,
+    );
     expect(ids(reordered)).toEqual(["b.mkv", "a.mkv"]);
   });
 });
@@ -287,12 +301,16 @@ const M3U = [
 describe("importPlaylistDocument", () => {
   it("takes the name from the file, then from the caller, then from the filename", () => {
     expect(importPlaylistDocument(M3U, {}, clock.now).document.name).toBe("Ana's list");
-    expect(importPlaylistDocument("#EXTM3U\n#EXTINF:1,a\n/x.mkv\n", { name: "Named" }, clock.now).document.name).toBe(
-      "Named",
-    );
     expect(
-      importPlaylistDocument("#EXTM3U\n#EXTINF:1,a\n/x.mkv\n", { importedFrom: "/tmp/road trip.m3u8" }, clock.now)
+      importPlaylistDocument("#EXTM3U\n#EXTINF:1,a\n/x.mkv\n", { name: "Named" }, clock.now)
         .document.name,
+    ).toBe("Named");
+    expect(
+      importPlaylistDocument(
+        "#EXTM3U\n#EXTINF:1,a\n/x.mkv\n",
+        { importedFrom: "/tmp/road trip.m3u8" },
+        clock.now,
+      ).document.name,
     ).toBe("road trip");
   });
 
@@ -311,9 +329,13 @@ describe("importPlaylistDocument", () => {
   });
 
   it("reports what the parser refused instead of dropping it quietly", () => {
-    const hostile = ["#EXTM3U", "#EXTINF:1,Click me", "javascript:alert(1)", "#EXTINF:1,ok", "/media/a.mkv"].join(
-      "\n",
-    );
+    const hostile = [
+      "#EXTM3U",
+      "#EXTINF:1,Click me",
+      "javascript:alert(1)",
+      "#EXTINF:1,ok",
+      "/media/a.mkv",
+    ].join("\n");
     const imported = importPlaylistDocument(hostile, {}, clock.now);
 
     expect(imported.document.entries.length).toBe(1);
@@ -336,12 +358,18 @@ describe("importPlaylistDocument", () => {
 describe("exportPlaylistDocument", () => {
   it("round-trips locations and titles through M3U", () => {
     const document = importPlaylistDocument(M3U, {}, clock.now).document;
-    const roundTripped = importPlaylistDocument(exportPlaylistDocument(document), {}, clock.now).document;
+    const roundTripped = importPlaylistDocument(
+      exportPlaylistDocument(document),
+      {},
+      clock.now,
+    ).document;
 
     expect(roundTripped.entries.map((entry) => entry.location)).toEqual(
       document.entries.map((entry) => entry.location),
     );
-    expect(roundTripped.entries.map((entry) => entry.title)).toEqual(document.entries.map((entry) => entry.title));
+    expect(roundTripped.entries.map((entry) => entry.title)).toEqual(
+      document.entries.map((entry) => entry.title),
+    );
     expect(roundTripped.entries.map((entry) => entry.durationSeconds)).toEqual(
       document.entries.map((entry) => entry.durationSeconds),
     );
@@ -362,7 +390,10 @@ describe("exportPlaylistDocument", () => {
     );
     const poisoned: PlaylistDocument = {
       ...document,
-      entries: [...document.entries, { ...at(document.entries, 0), id: "pli:x", location: "javascript:alert(1)" }],
+      entries: [
+        ...document.entries,
+        { ...at(document.entries, 0), id: "pli:x", location: "javascript:alert(1)" },
+      ],
     };
 
     const text = exportPlaylistDocument(poisoned);
@@ -371,7 +402,9 @@ describe("exportPlaylistDocument", () => {
   });
 
   it("drops local paths when the caller says they are meaningless", () => {
-    const text = exportPlaylistDocument(playlist("List", ["/media/a.mkv"]), { allowLocalPaths: false });
+    const text = exportPlaylistDocument(playlist("List", ["/media/a.mkv"]), {
+      allowLocalPaths: false,
+    });
     expect(text).not.toContain("/media/a.mkv");
   });
 });

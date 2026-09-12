@@ -380,7 +380,10 @@ export class JobQueue {
     }
   }
 
-  private report(id: string, progress: { completed?: number; total?: number; subject?: string }): void {
+  private report(
+    id: string,
+    progress: { completed?: number; total?: number; subject?: string },
+  ): void {
     this.update(id, (record) =>
       record.state === "running"
         ? {
@@ -475,14 +478,13 @@ export class JobQueue {
       // The record's own failure was written by `recordFailure`; the fallback
       // exists so this type can never claim a failure happened without saying
       // what it was, which is the one thing the brief forbids.
-      failure:
-        current.failure ?? {
-          errorType: "unknown",
-          message: "The job failed.",
-          retryCount: 0,
-          retryable: false,
-          at: this.clock(),
-        },
+      failure: current.failure ?? {
+        errorType: "unknown",
+        message: "The job failed.",
+        retryCount: 0,
+        retryable: false,
+        at: this.clock(),
+      },
     }));
 
     this.settle(live, { state: "failed", failure: requireFailure(record) });
@@ -533,7 +535,8 @@ export class JobQueue {
             // cancelled a job that was in trouble, and hiding the reason would
             // lose the only record of why — but `retryable` is forced false,
             // because nothing will retry it.
-            failure: current.failure === undefined ? undefined : { ...current.failure, retryable: false },
+            failure:
+              current.failure === undefined ? undefined : { ...current.failure, retryable: false },
           },
     );
 

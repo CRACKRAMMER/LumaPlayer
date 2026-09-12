@@ -158,10 +158,7 @@ export function useTheme(options: UseThemeOptions = {}): ThemeController {
   const themeSource = useMemo(() => source ?? systemThemeSource(), [source]);
 
   const prefersDark = useSyncExternalStore(
-    useCallback(
-      (onStoreChange) => themeSource.subscribe(() => onStoreChange()),
-      [themeSource],
-    ),
+    useCallback((onStoreChange) => themeSource.subscribe(() => onStoreChange()), [themeSource]),
     useCallback(() => themeSource.prefersDark, [themeSource]),
     serverPrefersDark,
   );
@@ -192,10 +189,7 @@ export function useTheme(options: UseThemeOptions = {}): ThemeController {
 
   const resolvedTheme = resolveTheme(mode, prefersDark);
 
-  return useMemo(
-    () => ({ mode, resolvedTheme, setMode }),
-    [mode, resolvedTheme, setMode],
-  );
+  return useMemo(() => ({ mode, resolvedTheme, setMode }), [mode, resolvedTheme, setMode]);
 }
 
 /** The element theming applies to by default, or `null` where there is none. */

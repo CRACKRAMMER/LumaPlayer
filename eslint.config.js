@@ -50,10 +50,7 @@ const babelParserOptions = (isTSX) => ({
   configFile: false,
   sourceType: "module",
   parserOpts: {
-    plugins: [
-      ["typescript", { isTSX, disallowAmbiguousJSXLike: isTSX }],
-      "jsx",
-    ],
+    plugins: [["typescript", { isTSX, disallowAmbiguousJSXLike: isTSX }], "jsx"],
   },
 });
 
@@ -79,8 +76,7 @@ const typescriptRules = {
 /** No package may reach into an application. */
 const NO_APP_IMPORTS = {
   group: ["@luma/web", "@luma/desktop", "@luma/showcase", "../../../apps/*"],
-  message:
-    "Packages must never import an application. (docs/ARCHITECTURE.md § Dependency Rules)",
+  message: "Packages must never import an application. (docs/ARCHITECTURE.md § Dependency Rules)",
 };
 
 /**
@@ -243,28 +239,19 @@ export default [
   {
     files: ["packages/{player-core,media-core,subtitles,library-core}/src/**/*.{ts,tsx}"],
     rules: {
-      "no-restricted-imports": [
-        "error",
-        { patterns: [NO_HEADLESS_IMPORTS, NO_APP_IMPORTS] },
-      ],
+      "no-restricted-imports": ["error", { patterns: [NO_HEADLESS_IMPORTS, NO_APP_IMPORTS] }],
     },
   },
   {
     files: ["packages/media-ui/src/**/*.{ts,tsx}"],
     rules: {
-      "no-restricted-imports": [
-        "error",
-        { patterns: [NO_PLATFORM_IMPORTS, NO_APP_IMPORTS] },
-      ],
+      "no-restricted-imports": ["error", { patterns: [NO_PLATFORM_IMPORTS, NO_APP_IMPORTS] }],
     },
   },
   {
     files: ["packages/ui/src/**/*.{ts,tsx}"],
     rules: {
-      "no-restricted-imports": [
-        "error",
-        { patterns: [NO_MEDIA_IMPORTS, NO_APP_IMPORTS] },
-      ],
+      "no-restricted-imports": ["error", { patterns: [NO_MEDIA_IMPORTS, NO_APP_IMPORTS] }],
     },
   },
 

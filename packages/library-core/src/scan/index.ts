@@ -10,7 +10,14 @@
  */
 
 export { DEFAULT_MTIME_TOLERANCE_MS, diffScan, hasWorkToDo } from "./scan-diff";
-export type { ScanChange, ScanChangeKind, ScanCounts, ScanDiff, ScanDiffInput, ScannedFile } from "./scan-diff";
+export type {
+  ScanChange,
+  ScanChangeKind,
+  ScanCounts,
+  ScanDiff,
+  ScanDiffInput,
+  ScannedFile,
+} from "./scan-diff";
 
 export {
   EMPTY_SCAN_COUNTS,

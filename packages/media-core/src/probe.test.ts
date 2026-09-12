@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { MAX_CHAPTERS } from "./chapters";
-import { type FfprobeOutput, MAX_STREAMS, containerFromFfprobeFormat, mergeProbeResults, parseFrameRate, parseVariantCodecs, partialResult, pickHighestVariant, probeFromBrowser, probeFromFfprobe, probeFromStream, subtitleFileId, subtitleFormatFromFilename, withGeneratedChapters } from "./probe";
+import {
+  type FfprobeOutput,
+  MAX_STREAMS,
+  containerFromFfprobeFormat,
+  mergeProbeResults,
+  parseFrameRate,
+  parseVariantCodecs,
+  partialResult,
+  pickHighestVariant,
+  probeFromBrowser,
+  probeFromFfprobe,
+  probeFromStream,
+  subtitleFileId,
+  subtitleFormatFromFilename,
+  withGeneratedChapters,
+} from "./probe";
 import type { MediaRendition, StreamVariant } from "./playlist";
 import { EMPTY_TRACKS } from "./tracks";
 
@@ -50,9 +65,7 @@ function ffprobeOutput(overrides: Partial<FfprobeOutput> = {}): FfprobeOutput {
 }
 
 /** Build variants from the fields a test cares about, filling in the rest. */
-function streamVariants(
-  variants: readonly Partial<StreamVariant>[],
-): readonly StreamVariant[] {
+function streamVariants(variants: readonly Partial<StreamVariant>[]): readonly StreamVariant[] {
   return variants.map((variant, index) => ({
     id: `v${index}`,
     uri: `v${index}.m3u8`,
@@ -60,7 +73,9 @@ function streamVariants(
   }));
 }
 
-function rendition(overrides: Partial<MediaRendition> & Pick<MediaRendition, "id" | "type">): MediaRendition {
+function rendition(
+  overrides: Partial<MediaRendition> & Pick<MediaRendition, "id" | "type">,
+): MediaRendition {
   return { isDefault: false, isForced: false, isAutoselect: true, ...overrides };
 }
 
@@ -109,7 +124,10 @@ describe("containerFromFfprobeFormat", () => {
 
   it("uses the extension to separate an MP4 from a QuickTime file", () => {
     // The demuxer cannot tell them apart; the extension can.
-    const iso = { streams: [{ index: 0, codec_name: "h264", codec_type: "video" }], format: { format_name: "mov,mp4,m4a,3gp,3g2,mj2" } };
+    const iso = {
+      streams: [{ index: 0, codec_name: "h264", codec_type: "video" }],
+      format: { format_name: "mov,mp4,m4a,3gp,3g2,mj2" },
+    };
 
     expect(probeFromFfprobe(iso, "film.mov").info.file.container).toBe("mov");
     expect(probeFromFfprobe(iso, "film.mp4").info.file.container).toBe("mp4");
@@ -165,7 +183,12 @@ describe("probeFromFfprobe", () => {
   it("marks the track the container marks default", () => {
     const output = ffprobeOutput();
     const result = probeFromFfprobe(
-      { ...output, streams: [{ index: 0, codec_name: "aac", codec_type: "audio", disposition: { default: 0 } }] },
+      {
+        ...output,
+        streams: [
+          { index: 0, codec_name: "aac", codec_type: "audio", disposition: { default: 0 } },
+        ],
+      },
       "audio.mka",
     );
 
@@ -265,7 +288,10 @@ describe("probeFromFfprobe", () => {
       },
       "film.mkv",
     );
-    expect(fromTags.tracks.chapters.map((chapter) => chapter.title)).toEqual(["Intro", "Chapter 2"]);
+    expect(fromTags.tracks.chapters.map((chapter) => chapter.title)).toEqual([
+      "Intro",
+      "Chapter 2",
+    ]);
   });
 
   it("never throws on a hostile document", () => {
@@ -289,7 +315,10 @@ describe("probeFromFfprobe", () => {
   it("never emits NaN into a numeric field", () => {
     // A NaN duration renders as "NaN" in the Inspector and poisons arithmetic.
     const result = probeFromFfprobe(
-      { streams: [], format: { format_name: "matroska", duration: "not-a-number", size: "also-not" } },
+      {
+        streams: [],
+        format: { format_name: "matroska", duration: "not-a-number", size: "also-not" },
+      },
       "film.mkv",
     );
 
@@ -366,7 +395,13 @@ describe("probeFromBrowser", () => {
 
   it("gives each track a distinct id", () => {
     const result = probeFromBrowser(
-      { duration: 120, textTracks: [{ id: "a", label: "One" }, { id: "b", label: "Two" }] },
+      {
+        duration: 120,
+        textTracks: [
+          { id: "a", label: "One" },
+          { id: "b", label: "Two" },
+        ],
+      },
       "clip.mp4",
     );
 
@@ -374,7 +409,10 @@ describe("probeFromBrowser", () => {
   });
 
   it("records a live stream as having no duration", () => {
-    const result = probeFromBrowser({ isLive: true, videoWidth: 1280, videoHeight: 720 }, "live.m3u8");
+    const result = probeFromBrowser(
+      { isLive: true, videoWidth: 1280, videoHeight: 720 },
+      "live.m3u8",
+    );
 
     expect(result.info.file.duration).toBeUndefined();
   });
@@ -445,7 +483,14 @@ describe("probeFromStream", () => {
           { bandwidth: 5_000_000, width: 1920, height: 1080, codecs: "avc1.640028,mp4a.40.2" },
         ]),
         renditions: [
-          rendition({ id: "r1", type: "audio", name: "English", language: "en", isDefault: true, groupId: "aud" }),
+          rendition({
+            id: "r1",
+            type: "audio",
+            name: "English",
+            language: "en",
+            isDefault: true,
+            groupId: "aud",
+          }),
         ],
       },
       "master.m3u8",
@@ -463,7 +508,13 @@ describe("probeFromStream", () => {
       {
         isLive: false,
         renditions: [
-          rendition({ id: "s1", type: "subtitles", name: "English", language: "en", groupId: "sub" }),
+          rendition({
+            id: "s1",
+            type: "subtitles",
+            name: "English",
+            language: "en",
+            groupId: "sub",
+          }),
         ],
       },
       "master.m3u8",
@@ -482,7 +533,10 @@ describe("probeFromStream", () => {
 
 describe("mergeProbeResults", () => {
   it("prefers the detailed probe's tracks", () => {
-    const preliminary = probeFromBrowser({ duration: 100, videoWidth: 640, videoHeight: 480 }, "clip.mp4");
+    const preliminary = probeFromBrowser(
+      { duration: 100, videoWidth: 640, videoHeight: 480 },
+      "clip.mp4",
+    );
     const detailed = probeFromFfprobe(ffprobeOutput(), "clip.mp4");
     const merged = mergeProbeResults(preliminary, detailed);
 
@@ -491,7 +545,10 @@ describe("mergeProbeResults", () => {
   });
 
   it("keeps the preliminary tracks when the detailed probe found none", () => {
-    const preliminary = probeFromBrowser({ duration: 100, videoWidth: 640, videoHeight: 480 }, "clip.mp4");
+    const preliminary = probeFromBrowser(
+      { duration: 100, videoWidth: 640, videoHeight: 480 },
+      "clip.mp4",
+    );
     const merged = mergeProbeResults(preliminary, partialResult("clip.mp4"));
 
     expect(merged.tracks.video[0]?.width).toBe(640);
@@ -525,7 +582,9 @@ describe("mergeProbeResults", () => {
       "clip.mkv",
     );
     const merged = mergeProbeResults(withSame, detailed);
-    const keys = merged.tracks.subtitle.map((track) => `${track.language ?? ""}|${(track.label ?? "").toLowerCase()}`);
+    const keys = merged.tracks.subtitle.map(
+      (track) => `${track.language ?? ""}|${(track.label ?? "").toLowerCase()}`,
+    );
 
     expect(new Set(keys).size).toBe(keys.length);
   });
@@ -565,7 +624,10 @@ describe("withGeneratedChapters", () => {
   });
 
   it("never replaces chapters the container actually provided", () => {
-    const real = { ...EMPTY_TRACKS, chapters: [{ id: "c1", index: 0, title: "Intro", startTime: 0, endTime: 60 }] };
+    const real = {
+      ...EMPTY_TRACKS,
+      chapters: [{ id: "c1", index: 0, title: "Intro", startTime: 0, endTime: 60 }],
+    };
 
     expect(withGeneratedChapters(real, 3600, 600).chapters).toBe(real.chapters);
   });
