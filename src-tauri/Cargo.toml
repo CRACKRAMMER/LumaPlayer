@@ -1,0 +1,33 @@
+# The Rust workspace behind Luma's desktop build.
+#
+# Two crates, and the split is the point. `luma-media` holds everything that
+# decides *what to run and what to allow* — argv construction, path guards, URL
+# scheme rules, size caps — and depends on nothing but serde. `luma-desktop`,
+# added at the workspace root, is the Tauri shell that exposes those decisions
+# over IPC.
+#
+# Why not one crate: the Tauri shell cannot be built or tested without
+# webkit2gtk, GTK and a running display stack. The security-critical logic
+# happens to be exactly the part that does not need any of them, so putting it
+# behind the Tauri dependency would mean the guards could only be tested on a
+# machine that can already link a GUI — and never in the CI container § 109
+# describes. `cargo test -p luma-media` needs no system libraries at all.
+#
+# The cost is one extra Cargo.toml. The benefit is that the argv builder and the
+# traversal guard have real, runnable tests rather than a `#[cfg(test)]` module
+# nobody can execute.
+
+[workspace]
+resolver = "2"
+members = ["crates/luma-media"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+license = "MIT"
+repository = "https://github.com/luma-player/luma"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
