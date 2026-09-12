@@ -153,6 +153,41 @@ const SUBTITLE_EXTENSIONS = new Set([
 const PLAYLIST_EXTENSIONS = new Set(["m3u", "m3u8", "pls", "xspf"]);
 
 /**
+ * The extension table, by kind, for callers that need to *list* it.
+ *
+ * The four sets above are private because `mediaKindFromExtension` is the only
+ * question the rest of media-core asks. But a file dialog has to be handed a
+ * filter, and the list of what Luma can open is exactly this table — so it is
+ * published here rather than copied into the adapter that needs it. A second
+ * copy is how a format gets added to the parser and forgotten in the picker,
+ * which presents as "Luma cannot open .avif" while `mediaKindFromPath` returns
+ * `"image"` for it, and the two are read by different people.
+ *
+ * A **function** and not the sets themselves: a caller that received a `Set`
+ * could mutate it, and this table is consulted on every classification.
+ *
+ * `"unknown"` gets the empty list rather than everything: a filter that matched
+ * every file is what the absence of a filter already means, and returning the
+ * union here would make "unknown" quietly mean "all".
+ */
+export function extensionsForKind(kind: MediaKind): readonly string[] {
+  switch (kind) {
+    case "video":
+      return [...VIDEO_EXTENSIONS];
+    case "audio":
+      return [...AUDIO_EXTENSIONS];
+    case "image":
+      return [...IMAGE_EXTENSIONS];
+    case "subtitle":
+      return [...SUBTITLE_EXTENSIONS];
+    case "playlist":
+      return [...PLAYLIST_EXTENSIONS];
+    case "unknown":
+      return [];
+  }
+}
+
+/**
  * Extensions that are BOTH a playlist and a media manifest.
  *
  * `.m3u8` is the collision that matters: it is HLS when it contains
