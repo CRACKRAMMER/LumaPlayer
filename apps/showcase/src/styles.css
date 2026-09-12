@@ -1,0 +1,14 @@
+/*
+ * The workbench's entry stylesheet, imported once from `main.tsx`.
+ *
+ * The same one line the web app has, and for the same reason: Tailwind, Luma's
+ * tokens and the bridge between them all arrive through the design system's
+ * stylesheet, and an app declares no `@source` because Tailwind scans the
+ * directory the build runs in — which is this one.
+ *
+ * That it is *identical* to the two applications' is the property the whole
+ * package is for. A design system whose workbench needed extra styling to look
+ * right is a design system that only looks right in its workbench.
+ */
+
+@import "@luma/media-ui/styles.css";
