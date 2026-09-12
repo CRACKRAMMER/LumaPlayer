@@ -41,6 +41,11 @@
       "import": "./src/timeline/media-timeline.tsx",
       "default": "./src/timeline/media-timeline.tsx"
     },
+    "./testing": {
+      "types": "./src/testing/fake-engine.ts",
+      "import": "./src/testing/fake-engine.ts",
+      "default": "./src/testing/fake-engine.ts"
+    },
     "./timeline/*": {
       "types": "./src/timeline/*.tsx",
       "import": "./src/timeline/*.tsx",

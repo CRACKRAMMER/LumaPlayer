@@ -1,0 +1,31 @@
+/*
+ * `@luma/media-ui`'s entry stylesheet.
+ *
+ * An app imports this instead of `@luma/ui/styles.css` — one import, and the
+ * design system arrives through it. Two stylesheets in one app would make the
+ * cascade depend on which import the bundler happened to reach first.
+ *
+ * ## Why the `@source` line
+ *
+ * Same reason `@luma/ui/styles.css` has one, and it is worth restating because
+ * this package is reached through `node_modules` exactly the same way: Tailwind
+ * v4 finds class names by scanning the build's working directory and *ignores*
+ * `node_modules`. An app's own tree is found automatically; this package's is
+ * not, unless this file says so. `@source` is relative to the file containing
+ * it, so `"./"` means this package's `src` — which is the honest description of
+ * what needs scanning.
+ *
+ * Without it: every `@luma/media-ui` component compiles, ships, renders, and
+ * arrives unstyled, with a green build and nothing in the log.
+ * `scripts/check-styles.mjs` guards exactly that failure for the design system,
+ * and its probes are the reason this line is not a guess.
+ *
+ * The `not` line keeps test files out of the scan. The scanner is text-based and
+ * harvests anything class-shaped out of string literals and comments, so a test
+ * asserting on `"opacity-0"` would otherwise compile a utility nothing uses.
+ */
+
+@import "@luma/ui/styles.css";
+
+@source "./";
+@source not "./**/*.test.{ts,tsx}";
