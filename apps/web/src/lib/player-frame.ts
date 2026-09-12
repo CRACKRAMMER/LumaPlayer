@@ -38,7 +38,7 @@
  */
 
 import type { MediaSource } from "@luma/media-core";
-import { PlayerController, type LocalSourceResolver } from "@luma/player-core";
+import { PlayerController, type LocalSourceResolver, type QueueEntry } from "@luma/player-core";
 // Type-only, and by namespace: `player-core` exports the modules a player is
 // *made of* as namespaces rather than flattening them, so the resume store's
 // interface is `resume.ProgressStore` and not a bare name off the root.
@@ -63,6 +63,26 @@ export interface PlayerFrame {
   readonly controller: PlayerController;
   /** Open a source. Rejects with a `MediaError` the caller can classify. */
   open(source: MediaSource, options?: { readonly autoplay?: boolean }): Promise<void>;
+  /**
+   * Open a list of sources: the first plays, the rest follow it in the queue.
+   *
+   * A separate entry point rather than "call `open`, then `enqueue`", because
+   * the two-step does not do what it looks like it does. `enqueue` starts
+   * playing when the *queue* has no current entry, and `openSource` deliberately
+   * does not touch the queue — so after an `open` the queue is still empty, the
+   * enqueue therefore starts playing, and the file that was supposed to follow
+   * the first one becomes the thing that plays instead. It is not an ordering
+   * problem: the wrong one wins in both orders.
+   *
+   * `loadQueue` is the controller's own answer — it replaces the queue and plays
+   * the entry named by `startAtId` — and this method is where it is reached from,
+   * because this is the only object that knows the engine may need replacing
+   * first.
+   */
+  openQueue(
+    entries: readonly QueueEntry[],
+    options?: { readonly autoplay?: boolean },
+  ): Promise<void>;
   /** Which engine is loaded right now. Changes across an `open`. */
   engineKind(): PlaybackEngineKind;
   destroy(): Promise<void>;
@@ -97,6 +117,21 @@ export function createPlayerFrame(options: PlayerFrameOptions = {}): PlayerFrame
 
   let kind: PlaybackEngineKind = "progressive";
 
+  /**
+   * Put the engine the source needs in place, if it is not already there.
+   *
+   * Awaited before the source is handed over rather than raced with it: the
+   * factory imports a library on the streaming paths, and handing the source to
+   * the old engine meanwhile would start a fetch for a file the element cannot
+   * demux.
+   */
+  async function selectEngineFor(source: MediaSource): Promise<void> {
+    const wanted = engineKindFor(source);
+    if (wanted === kind) return;
+    await controller.replaceEngine(() => buildEngine(wanted, engineOptions));
+    kind = wanted;
+  }
+
   const controller = new PlayerController({
     engine: createProgressiveEngine(engineOptions),
     // The app decides when media starts, not the controller: a library grid that
@@ -112,18 +147,40 @@ export function createPlayerFrame(options: PlayerFrameOptions = {}): PlayerFrame
     engineKind: () => kind,
 
     async open(source, openOptions = {}): Promise<void> {
-      const wanted = engineKindFor(source);
-      if (wanted !== kind) {
-        // Awaited before the source is opened rather than raced with it: the
-        // factory imports a library on the streaming paths, and handing the
-        // source to the old engine meanwhile would start a fetch for a file the
-        // element cannot demux.
-        await controller.replaceEngine(() => buildEngine(wanted, engineOptions));
-        kind = wanted;
-      }
+      await selectEngineFor(source);
       await controller.openSource(source, {
         autoplay: openOptions.autoplay ?? true,
       });
+    },
+
+    async openQueue(entries, openOptions = {}): Promise<void> {
+      const first = entries[0];
+      // An empty list is not an error, it is nothing to do — the same answer
+      // `loadQueue` gives, reached without disturbing whatever is playing.
+      if (first === undefined) return;
+
+      // Chosen from the *first* entry, which is the one about to play. A queue
+      // whose later entries need a different engine is a queue that will
+      // re-select when it advances — `openQueue` is not the only thing that
+      // loads, and it does not need to be, because `replaceEngine` is cheap and
+      // the controller drives it from here only for the entry it starts on.
+      await selectEngineFor(first.source);
+
+      await controller.loadQueue(entries, { startAtId: first.id });
+
+      // `loadQueue` plays through the controller's own `autoplayEnabled`, which
+      // this frame sets to `false` on purpose — the app decides when media
+      // starts. So the play is explicit here, and the alternative (constructing
+      // the controller with autoplay on) would give the same answer for the
+      // queue and the wrong one for everything else.
+      //
+      // Guarded on the state, because a load that failed has already put the
+      // player in `error` and reported why. Pressing play on a dead engine
+      // produces a second failure for one problem, and the panel would show
+      // whichever arrived second.
+      if (openOptions.autoplay !== false && controller.getState().status !== "error") {
+        await controller.play();
+      }
     },
 
     async destroy(): Promise<void> {

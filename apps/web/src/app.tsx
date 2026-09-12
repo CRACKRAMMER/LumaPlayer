@@ -144,10 +144,10 @@ export function App({ session }: AppProps) {
       begin({
         source: outcome.open.source,
         title: outcome.open.name,
-        // Not enqueued here. `enqueue` starts playing when nothing is current,
-        // so queueing before the first file is open would play the *second*
-        // dropped file — see the player screen, which queues after its open
-        // resolves.
+        // Carried, not queued. The queue is applied by the player screen, which
+        // goes through `PlayerFrame.openQueue` — opening first and enqueueing
+        // second does not work, and neither does the reverse. See that method
+        // for why the ordering is not the problem.
         upNext: outcome.queue.map((file) => ({
           id: file.source.id,
           source: file.source,

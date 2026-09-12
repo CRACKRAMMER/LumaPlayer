@@ -160,16 +160,20 @@ export function PlayerScreen({
 
     void (async () => {
       try {
-        await session.player.open(source, { autoplay: true });
+        if (upNext.length > 0) {
+          // A drop of several files. They go in as one list, through the frame,
+          // because the frame is what knows whether the engine has to change
+          // first and because `open` followed by `enqueue` does not do what it
+          // looks like — see `PlayerFrame.openQueue`.
+          await session.player.openQueue(
+            [{ id: source.id, source, title }, ...upNext],
+            { autoplay: true },
+          );
+        } else {
+          await session.player.open(source, { autoplay: true });
+        }
         if (cancelled) return;
         setPlaybackError(undefined);
-
-        // Queued *after* the open has resolved, never before it. `enqueue`
-        // starts playing when nothing is current, so queueing first would make
-        // the second dropped file the one that plays and leave the first one
-        // stranded behind it. `openSource` does not touch the queue, so the
-        // queue is still empty here and this is the only thing in it.
-        if (upNext.length > 0) controller.enqueue(upNext);
       } catch (error) {
         // The engine reports failures through the state machine as well, and
         // `PlayerRoot` renders its own panel for those. This catches the rejects
@@ -185,7 +189,7 @@ export function PlayerScreen({
     return () => {
       cancelled = true;
     };
-  }, [session.player, controller, source, upNext]);
+  }, [session.player, source, title, upNext]);
 
   const openSubtitle = useCallback(
     async (slot: Slot): Promise<void> => {

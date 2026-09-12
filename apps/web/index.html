@@ -8,6 +8,14 @@
     <meta name="description" content="A local media player and library." />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!--
+      Without this the browser asks for `/favicon.ico`, which is not served, and
+      every page load logs a 404 to the console. The icon is the 192px one the
+      manifest already ships rather than a second file: it is the size a tab
+      wants, and a separate `favicon.ico` would be one more thing to keep in step
+      with the others for no benefit.
+    -->
+    <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png" />
     <script>
       /*
        * Set the theme before the first paint.

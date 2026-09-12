@@ -92,7 +92,26 @@ export function LibraryGrid<Item>({
   const rows = rowsOf(items, perRow, getKey);
 
   return (
-    <div {...props} data-slot="library-grid" data-presentation={presentation} className={className}>
+    <div
+      {...props}
+      data-slot="library-grid"
+      data-presentation={presentation}
+      // `w-full`, and not decoration.
+      //
+      // A virtualised view has no content until it knows how wide it is: the
+      // window is a function of the box, and until the box has a width there is
+      // nothing to decide how many covers fit in a row. As a *block* that is
+      // free — a block child fills its parent. As a flex item it is not: a flex
+      // item is sized to its content along the main axis, and this one's content
+      // is row divs inside an absolutely-positioned list, which measures zero.
+      // So a grid placed in any flex row collapses to nothing, invisibly,
+      // because there is no content to be missing.
+      //
+      // The height is still the caller's — a component that guessed its own
+      // height would be a component with an opinion about the layout it is in.
+      // The width is not a guess: it is the box it was given.
+      className={cn("w-full", className)}
+    >
       <VirtualList
         items={rows}
         getKey={(row) => row.key}
