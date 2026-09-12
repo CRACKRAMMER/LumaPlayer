@@ -35,7 +35,12 @@ function fallbackUuid(): string {
   return out;
 }
 
-function fillRandom(bytes: Uint8Array): void {
+/**
+ * `Uint8Array` is generic over its backing buffer, and `getRandomValues` refuses
+ * a view whose buffer might be a `SharedArrayBuffer`. Naming the buffer type
+ * explicitly is what makes this callable at all.
+ */
+function fillRandom(bytes: Uint8Array<ArrayBuffer>): void {
   const cryptoRef = globalThis.crypto as Crypto | undefined;
   if (cryptoRef?.getRandomValues) {
     cryptoRef.getRandomValues(bytes);
