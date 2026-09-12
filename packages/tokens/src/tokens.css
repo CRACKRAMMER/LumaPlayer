@@ -1,0 +1,114 @@
+/*
+ * Luma design tokens, as CSS custom properties.
+ *
+ * GENERATED FILE — do not edit. Rendered from the schema in src/schema.ts; edit
+ * that, then run `LUMA_TOKENS_WRITE=1 npx vitest run --project core packages/tokens`
+ * to rewrite this one. css.test.ts fails whenever the two disagree, which is what
+ * makes one edit enough.
+ *
+ * Which theme applies is decided by the "data-theme" attribute, or by the OS when
+ * there is no attribute — that is what "system" means, and it keeps working with
+ * no JavaScript at all. applyTheme(document.documentElement, mode) writes it.
+ *
+ * Overriding a token needs no component change, only a rule at least as specific
+ * as the block being overridden. Override a themed token inside a themed block:
+ *
+ *   [data-theme="dark"] { --color-accent: #c084fc; }
+ *
+ * or, for both themes at once, `[data-theme="light"], [data-theme="dark"]`.
+ * Overriding a semantic token is the supported path; a component that reaches for
+ * a raw value is a value nothing measures.
+ */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --color-background: #f4f4f5;
+  --color-surface: #fafafa;
+  --color-surface-elevated: #ffffff;
+  --color-surface-hover: rgb(24 24 27 / 0.04);
+  --color-overlay: rgb(24 24 27 / 0.45);
+  --color-text: #18181b;
+  --color-text-muted: #52525b;
+  --color-text-subtle: #66666f;
+  --color-accent: #7c3aed;
+  --color-accent-foreground: #ffffff;
+  --color-danger: #b91c1c;
+  --color-danger-foreground: #ffffff;
+  --color-warning: #92400e;
+  --color-warning-foreground: #ffffff;
+  --color-success: #166534;
+  --color-success-foreground: #ffffff;
+  --color-border: #e4e4e7;
+  --color-border-strong: #71717a;
+  --color-focus-ring: #7c3aed;
+  --player-overlay: rgb(0 0 0 / 0.55);
+  --player-control-background: rgb(0 0 0 / 0.55);
+  --player-control-foreground: #ffffff;
+  --player-control-active: #c4b5fd;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --radius-pill: 9999px;
+  --control-height-sm: 28px;
+  --control-height-md: 36px;
+  --control-height-lg: 44px;
+  --motion-fast: 100ms;
+  --motion-normal: 200ms;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-background: #09090b;
+  --color-surface: #18181b;
+  --color-surface-elevated: #27272a;
+  --color-surface-hover: rgb(255 255 255 / 0.05);
+  --color-overlay: rgb(0 0 0 / 0.68);
+  --color-text: #fafafa;
+  --color-text-muted: #d4d4d8;
+  --color-text-subtle: #a1a1aa;
+  --color-accent: #a78bfa;
+  --color-accent-foreground: #18181b;
+  --color-danger: #f87171;
+  --color-danger-foreground: #18181b;
+  --color-warning: #fbbf24;
+  --color-warning-foreground: #18181b;
+  --color-success: #4ade80;
+  --color-success-foreground: #18181b;
+  --color-border: #3f3f46;
+  --color-border-strong: #8b8b95;
+  --color-focus-ring: #a78bfa;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --color-background: #09090b;
+    --color-surface: #18181b;
+    --color-surface-elevated: #27272a;
+    --color-surface-hover: rgb(255 255 255 / 0.05);
+    --color-overlay: rgb(0 0 0 / 0.68);
+    --color-text: #fafafa;
+    --color-text-muted: #d4d4d8;
+    --color-text-subtle: #a1a1aa;
+    --color-accent: #a78bfa;
+    --color-accent-foreground: #18181b;
+    --color-danger: #f87171;
+    --color-danger-foreground: #18181b;
+    --color-warning: #fbbf24;
+    --color-warning-foreground: #18181b;
+    --color-success: #4ade80;
+    --color-success-foreground: #18181b;
+    --color-border: #3f3f46;
+    --color-border-strong: #8b8b95;
+    --color-focus-ring: #a78bfa;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  [data-theme="light"],
+  [data-theme="dark"] {
+    --motion-fast: 1ms;
+    --motion-normal: 1ms;
+  }
+}

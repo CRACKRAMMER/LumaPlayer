@@ -1,10 +1,12 @@
 {
   "name": "@luma/tokens",
   "version": "0.1.0",
-  "description": "Luma design tokens: semantic CSS custom properties, TypeScript token maps and a Tailwind v4 theme bridge.",
+  "description": "Luma design tokens: the token schema, the CSS custom properties generated from it, and the theme runtime that applies light/dark/system.",
   "license": "MIT",
   "type": "module",
-  "sideEffects": ["*.css"],
+  "sideEffects": [
+    "**/*.css"
+  ],
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
@@ -13,10 +15,22 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
-    "./css": "./src/tokens.css",
-    "./theme.css": "./src/theme.css"
+    "./schema": {
+      "types": "./src/schema.ts",
+      "import": "./src/schema.ts",
+      "default": "./src/schema.ts"
+    },
+    "./theme": {
+      "types": "./src/theme.ts",
+      "import": "./src/theme.ts",
+      "default": "./src/theme.ts"
+    },
+    "./css": "./src/tokens.css"
   },
-  "files": ["src", "dist"],
+  "files": [
+    "src",
+    "dist"
+  ],
   "publishConfig": {
     "main": "./dist/index.js",
     "types": "./dist/index.d.ts",
@@ -26,8 +40,17 @@
         "import": "./dist/index.js",
         "default": "./dist/index.js"
       },
-      "./css": "./src/tokens.css",
-      "./theme.css": "./src/theme.css"
+      "./schema": {
+        "types": "./dist/schema.d.ts",
+        "import": "./dist/schema.js",
+        "default": "./dist/schema.js"
+      },
+      "./theme": {
+        "types": "./dist/theme.d.ts",
+        "import": "./dist/theme.js",
+        "default": "./dist/theme.js"
+      },
+      "./css": "./src/tokens.css"
     }
   },
   "scripts": {

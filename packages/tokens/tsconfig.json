@@ -1,4 +1,8 @@
 {
+  "//": "`types: [\"node\"]` because css.test.ts compares the committed stylesheet with what the generator renders, which needs fs. TypeScript 7 does not pick up @types/node automatically, and this package is the only one whose tests touch the filesystem.",
   "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
   "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

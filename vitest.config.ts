@@ -19,6 +19,7 @@ export default defineConfig({
           environment: "node",
           include: [
             "packages/shared/src/**/*.test.ts",
+            "packages/tokens/src/**/*.test.ts",
             "packages/media-core/src/**/*.test.ts",
             "packages/player-core/src/**/*.test.ts",
             "packages/subtitles/src/**/*.test.ts",
