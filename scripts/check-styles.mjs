@@ -178,12 +178,30 @@ if (!/--color-background:\s*#[0-9a-f]{3,8}/i.test(compiled)) {
 // `components/button/button.tsx`, so its presence in this output can only have
 // come from scanning that file. Measured cost of losing it: an app's stylesheet
 // drops from ~31 kB to ~9 kB, silently, and every Luma component renders bare.
-const COMPONENT_CLASS = "transition-colors";
-if (!new RegExp(`\\.${COMPONENT_CLASS}\\s*[,{]`).test(compiled)) {
-  problems.push(
-    `${COMPONENT_CLASS} is used by Button but was not compiled — is \`@source "./"\` ` +
-      `still in packages/ui/src/styles.css?`,
-  );
+//
+// Two probes and not one, because they fail for different reasons.
+// `pointer-events-auto` appears in exactly one file,
+// `components/feedback/toast.tsx`, which is two directories down. It is what
+// proves the scan *recurses*: a `@source` narrowed to a single level would still
+// find Button and lose every component below it. Both classes were checked to be
+// absent from the probe's own stylesheet, so neither can be satisfied by
+// accident.
+const COMPONENT_CLASSES = [
+  { className: "transition-colors", where: "components/button/button.tsx" },
+  { className: "pointer-events-auto", where: "components/feedback/toast.tsx (nested)" },
+];
+
+for (const { className, where } of COMPONENT_CLASSES) {
+  // The trailing character class is `[,{]` — a rule either ends the selector
+  // list (`,`) or opens a block (`{`). Not `[,{]}`: that would demand an empty
+  // rule, which no compiled stylesheet contains, so the check would fail on
+  // every healthy tree and be turned off within a week.
+  if (!new RegExp(`\\.${className}\\s*[,{]`).test(compiled)) {
+    problems.push(
+      `${className} is used by ${where} but was not compiled — is \`@source "./"\` ` +
+        `still in packages/ui/src/styles.css, and still recursive?`,
+    );
+  }
 }
 
 if (problems.length > 0) {
@@ -198,8 +216,8 @@ if (problems.length > 0) {
 
 const utilityCount = expected.reduce((sum, entry) => sum + entry.utilities.length, 0);
 console.log(
-  `styles:check ✓ ${utilityCount} utilities across ${tokens.length} tokens, compiled by ` +
-    `tailwindcss ${readVersion(compiled)}`,
+  `styles:check ✓ ${utilityCount} token utilities across ${tokens.length} tokens, ` +
+    `${COMPONENT_CLASSES.length} component probes, compiled by tailwindcss ${readVersion(compiled)}`,
 );
 
 /**
