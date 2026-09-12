@@ -21,24 +21,56 @@
  * already holds the `LibraryItemView`, and the player needs the `MediaSource` to
  * open. Passing the id alone would mean the player reloading what the caller was
  * already holding.
+ *
+ * ## Why the key is a counter and not the source id
+ *
+ * `PlayerScreen` mounts per *open*, not per source. Keying on `source.id` looks
+ * equivalent and is not: clicking the same card twice would not change the key,
+ * so the second click would remount nothing and the player would carry on from
+ * wherever the first one had got to — a card that visibly does nothing when you
+ * click it a second time. The counter changes on every open because that is
+ * what it counts.
+ *
+ * ## Why the drop handler lives here
+ *
+ * A drop can change what is playing, and this is where that state is. It can
+ * also change what is playing *and* add a subtitle in one gesture, which is why
+ * the two are set as one — see `useDrops` for what a drop is taken to mean and
+ * why the queue is applied by the player screen rather than here.
  */
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import type { ReactElement } from "react";
 
 import type { MediaSource } from "@luma/media-core";
 import type { LibraryItemView } from "@luma/media-ui";
+import type { QueueEntry } from "@luma/player-core";
 import { useTheme } from "@luma/ui/theme";
 
 import { ThemePicker } from "./components/theme-picker";
 import { themeStore } from "./lib/theme-store";
+import { useDrops } from "./lib/use-drops";
+import type { DropNotice, DropOutcome } from "./lib/use-drops";
 import { LibraryScreen } from "./screens/library-screen";
 import { PlayerScreen } from "./screens/player-screen";
+import type { DroppedSubtitles } from "./screens/player-screen";
 import type { LumaSession } from "./lib/session";
 
-/** What is playing, and what to call it. */
+/** What is playing, what to call it, and what follows it. */
 interface Playing {
   readonly source: MediaSource;
   readonly title: string;
+  /**
+   * Which open this is.
+   *
+   * The player screen is keyed on it, so opening *anything* mounts a fresh one —
+   * including opening the same file twice, which would otherwise be a no-op
+   * because the key would not change. Counting is the whole mechanism: the
+   * number means nothing, and nothing reads it.
+   */
+  readonly token: number;
+  /** Files that follow this one. Empty for a single item. */
+  readonly upNext: readonly QueueEntry[];
 }
 
 export interface AppProps {
@@ -49,6 +81,24 @@ export interface AppProps {
 export function App({ session }: AppProps) {
   const { mode, resolvedTheme, setMode } = useTheme({ store: themeStore });
   const [playing, setPlaying] = useState<Playing | undefined>(undefined);
+  const [dropped, setDropped] = useState<DroppedSubtitles | undefined>(undefined);
+
+  // One counter for both, because both are asking the same question — "is this
+  // the same event as the one I already handled?" — and neither ever compares
+  // its number against the other's. Two counters would be two things to keep
+  // straight for no gain.
+  const nextToken = useRef(0);
+  const token = useCallback((): number => {
+    nextToken.current += 1;
+    return nextToken.current;
+  }, []);
+
+  const begin = useCallback(
+    (next: Omit<Playing, "token">) => {
+      setPlaying({ ...next, token: token() });
+    },
+    [token],
+  );
 
   const open = useCallback(
     async (card: LibraryItemView): Promise<void> => {
@@ -65,10 +115,50 @@ export function App({ session }: AppProps) {
       // `LibraryItem.source` **is** a `MediaSource` and `LibraryItem.id` is the
       // same string as `source.id`, so there is nothing to convert. The player
       // plays what the library indexed because they are the same object.
-      setPlaying({ source: item.source, title: card.title });
+      begin({ source: item.source, title: card.title, upNext: [] });
     },
-    [session.library],
+    [begin, session.library],
   );
+
+  const onDrop = useCallback(
+    (outcome: DropOutcome): void => {
+      // Recorded before the open, because the open remounts the player screen
+      // and the fresh screen reads this on its first render. A drop can carry
+      // both — a video and its `.srt` dragged out of a folder together — and
+      // the branch below must not cost the subtitle.
+      //
+      // A drop with no subtitles sets this to `undefined` rather than leaving
+      // the last one in place. That is not about the screen currently showing —
+      // it has already applied its own drop and would ignore the value — but
+      // about the *next* one: a screen mounted by a later click or a later drop
+      // would find a pending batch belonging to neither, and attach a subtitle
+      // to the wrong film.
+      setDropped(
+        outcome.subtitles.length === 0
+          ? undefined
+          : { token: token(), files: outcome.subtitles },
+      );
+
+      if (outcome.open === undefined) return;
+
+      begin({
+        source: outcome.open.source,
+        title: outcome.open.name,
+        // Not enqueued here. `enqueue` starts playing when nothing is current,
+        // so queueing before the first file is open would play the *second*
+        // dropped file — see the player screen, which queues after its open
+        // resolves.
+        upNext: outcome.queue.map((file) => ({
+          id: file.source.id,
+          source: file.source,
+          title: file.name,
+        })),
+      });
+    },
+    [begin, token],
+  );
+
+  const drops = useDrops(session, { playing: playing !== undefined, onDrop });
 
   const close = useCallback(() => {
     setPlaying(undefined);
@@ -86,6 +176,8 @@ export function App({ session }: AppProps) {
         </div>
       </header>
 
+      {drops.length > 0 ? <DropNotices notices={drops} /> : null}
+
       <main className="flex flex-1 flex-col px-4 py-6 sm:px-6">
         <div className="mx-auto w-full max-w-6xl">
           {playing === undefined ? (
@@ -97,20 +189,52 @@ export function App({ session }: AppProps) {
             />
           ) : (
             <PlayerScreen
-              // The screen is per source: mounting a new one is what resets the
+              // The screen is per open: mounting a new one is what resets the
               // subtitle slots and the error banners, in one step, rather than
               // three effects that each have to notice the change. The engine
               // and the media element are not affected — they live on the
               // session — so nothing is torn down that was not meant to be.
-              key={playing.source.id}
+              key={String(playing.token)}
               session={session}
               source={playing.source}
               title={playing.title}
+              upNext={playing.upNext}
+              dropped={dropped}
               onClose={close}
             />
           )}
         </div>
       </main>
+    </div>
+  );
+}
+
+/**
+ * What a drop could not be used for.
+ *
+ * Rendered rather than logged, and above the fold rather than beside the file
+ * that caused it, because the drop could have been made anywhere on the page: a
+ * message next to the grid would be a message the user never sees if they
+ * dropped onto the header. It is a `status` and not an `alert` — nothing here
+ * interrupts, and a refused file is not an emergency.
+ *
+ * No dismiss button. The list is replaced by the next drop, which is the only
+ * thing that can make it stale.
+ */
+function DropNotices({ notices }: { readonly notices: readonly DropNotice[] }): ReactElement {
+  return (
+    <div
+      role="status"
+      data-slot="drop-notices"
+      className="border-b border-border bg-surface px-4 py-2 text-sm sm:px-6"
+    >
+      <ul className="mx-auto flex w-full max-w-6xl flex-col gap-0.5">
+        {notices.map((notice, index) => (
+          <li key={`${String(index)}:${notice.name}`} className="text-text-muted">
+            <span className="font-mono text-text">{notice.name}</span> — {notice.detail}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

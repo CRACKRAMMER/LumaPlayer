@@ -28,6 +28,10 @@
  * picture-in-picture, screenshot — and the rest waits for the screens that give
  * them somewhere to live. A quality menu over a plain file would list nothing,
  * and an empty menu is worse than no menu.
+ *
+ * No queue *list* either. A multi-file drop is queued on the controller, which
+ * is what plays them in order, but nothing renders the queue yet: the data is
+ * there and the UI for it is not.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -40,6 +44,8 @@ import {
   useCurrentTime,
 } from "@luma/media-ui";
 import type { SubtitleCueSource } from "@luma/media-ui";
+import type { PickedSubtitle } from "@luma/platform";
+import type { QueueEntry } from "@luma/player-core";
 import { parseSubtitle } from "@luma/subtitles";
 import type { Cue } from "@luma/subtitles";
 import { Button } from "@luma/ui";
@@ -50,7 +56,32 @@ export interface PlayerScreenProps {
   readonly session: LumaSession;
   readonly source: MediaSource;
   readonly title: string;
+  /**
+   * Files to queue behind this one, from a multi-file drop.
+   *
+   * Stable for as long as the screen lives: the app builds it once, when it
+   * decides to open, and never rebuilds it. That is what makes it safe in the
+   * open effect's dependencies.
+   */
+  readonly upNext?: readonly QueueEntry[];
+  /** Subtitles a drop carried, waiting to be put in a slot. */
+  readonly dropped?: DroppedSubtitles;
   readonly onClose: () => void;
+}
+
+/**
+ * A batch of dropped subtitle files, and which drop it was.
+ *
+ * The token is not decoration. Without it a subtitle-only drop would have no
+ * way to say "this is a new event": the files would be compared by identity or
+ * by content, and dragging the same `.srt` in twice — the common case, when the
+ * first attempt was the wrong track — would be indistinguishable from the
+ * render that followed it.
+ */
+export interface DroppedSubtitles {
+  /** Changes on every drop. The value means nothing; only the change does. */
+  readonly token: number;
+  readonly files: readonly PickedSubtitle[];
 }
 
 /** Which slot a subtitle file was opened into. */
@@ -61,7 +92,59 @@ interface LoadedSubtitle {
   readonly cues: readonly Cue[];
 }
 
-export function PlayerScreen({ session, source, title, onClose }: PlayerScreenProps) {
+/**
+ * Where a subtitle that was *dropped* goes.
+ *
+ * The first free slot, and the secondary when neither is free. The fallback is
+ * a choice rather than an accident — something has to give when two tracks are
+ * already loaded and a third arrives — and it is the secondary because that is
+ * the track the user added second and the one they are most likely to be
+ * swapping for a better copy of the same translation. A user who wanted the
+ * other one replaced can open a file into it explicitly; the buttons above the
+ * player do exactly that.
+ */
+function freeSlot(current: Partial<Record<Slot, LoadedSubtitle>>): Slot {
+  return current.primary === undefined ? "primary" : "secondary";
+}
+
+/**
+ * Parse a batch of subtitle files, keeping the first failure.
+ *
+ * `parseSubtitle` is the whole safety story for subtitles (§ 68): it decodes,
+ * bounds, parses and sanitises, and what comes back is `Cue` objects with
+ * structured runs — never markup to be injected. The overlay renders those runs
+ * as elements; nothing in this file ever touches `innerHTML`.
+ */
+function parseAll(files: readonly PickedSubtitle[]): {
+  readonly loaded: readonly { readonly name: string; readonly cues: readonly Cue[] }[];
+  readonly error?: string;
+} {
+  const loaded: { name: string; cues: readonly Cue[] }[] = [];
+  let error: string | undefined;
+
+  for (const file of files) {
+    const parsed = parseSubtitle(file.text, { filename: file.name });
+    if (parsed.ok) {
+      loaded.push({ name: file.name, cues: parsed.value.document.cues });
+    } else {
+      // First failure wins. A drop of four files where two are broken should say
+      // something rather than nothing, and the first message is the one the user
+      // is most likely to act on; the files that parsed still loaded.
+      error ??= parsed.error.message;
+    }
+  }
+
+  return { loaded, ...(error === undefined ? {} : { error }) };
+}
+
+export function PlayerScreen({
+  session,
+  source,
+  title,
+  upNext = [],
+  dropped,
+  onClose,
+}: PlayerScreenProps) {
   const { controller, element } = session.player;
 
   const [subtitles, setSubtitles] = useState<Partial<Record<Slot, LoadedSubtitle>>>({});
@@ -78,7 +161,15 @@ export function PlayerScreen({ session, source, title, onClose }: PlayerScreenPr
     void (async () => {
       try {
         await session.player.open(source, { autoplay: true });
-        if (!cancelled) setPlaybackError(undefined);
+        if (cancelled) return;
+        setPlaybackError(undefined);
+
+        // Queued *after* the open has resolved, never before it. `enqueue`
+        // starts playing when nothing is current, so queueing first would make
+        // the second dropped file the one that plays and leave the first one
+        // stranded behind it. `openSource` does not touch the queue, so the
+        // queue is still empty here and this is the only thing in it.
+        if (upNext.length > 0) controller.enqueue(upNext);
       } catch (error) {
         // The engine reports failures through the state machine as well, and
         // `PlayerRoot` renders its own panel for those. This catches the rejects
@@ -94,31 +185,46 @@ export function PlayerScreen({ session, source, title, onClose }: PlayerScreenPr
     return () => {
       cancelled = true;
     };
-  }, [session.player, source]);
+  }, [session.player, controller, source, upNext]);
 
   const openSubtitle = useCallback(
     async (slot: Slot): Promise<void> => {
       const picked = await session.platform.dialogs.openSubtitle();
       if (picked === undefined) return;
 
-      // `parseSubtitle` is the whole safety story for subtitles (§ 68): it
-      // decodes, bounds, parses and sanitises, and what comes back is `Cue`
-      // objects with structured runs — never markup to be injected. The overlay
-      // renders those runs as elements; nothing here ever touches `innerHTML`.
-      const parsed = parseSubtitle(picked.text, { filename: picked.name });
-      if (!parsed.ok) {
-        setSubtitleError(parsed.error.message);
-        return;
-      }
-
-      setSubtitleError(undefined);
-      setSubtitles((current) => ({
-        ...current,
-        [slot]: { name: picked.name, cues: parsed.value.document.cues },
-      }));
+      const { loaded, error } = parseAll([picked]);
+      setSubtitleError(error);
+      const file = loaded[0];
+      if (file !== undefined) setSubtitles((current) => ({ ...current, [slot]: file }));
     },
     [session.platform.dialogs],
   );
+
+  // A drop of subtitles with no media in it: the app opens nothing, so this
+  // screen is not remounted and the files arrive as a changed prop instead. The
+  // slots are brought up to date *during render* rather than in an effect,
+  // which is React's own answer for a prop that has to be folded into state
+  // ("adjusting state when a prop changes"): the parse is pure, so the whole
+  // adjustment is, and an effect would paint one frame with the old subtitles
+  // and then immediately re-render — a flash of the wrong text on screen.
+  //
+  // The token is what makes a drop an event. Comparing the *files* would make
+  // dragging the same `.srt` in twice a no-op, and comparing against `undefined`
+  // would make it fire again on every unrelated render.
+  const [appliedDrop, setAppliedDrop] = useState<number | undefined>(undefined);
+  if (dropped !== undefined && dropped.token !== appliedDrop) {
+    setAppliedDrop(dropped.token);
+
+    const { loaded, error } = parseAll(dropped.files);
+    setSubtitleError(error);
+    if (loaded.length > 0) {
+      setSubtitles((current) => {
+        const next = { ...current };
+        for (const file of loaded) next[freeSlot(next)] = file;
+        return next;
+      });
+    }
+  }
 
   const closeSubtitle = useCallback((slot: Slot): void => {
     setSubtitles((current) => {
