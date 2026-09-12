@@ -101,6 +101,39 @@ export interface EngineLoadOptions {
 }
 
 /**
+ * The quality id of the "let the engine choose" entry.
+ *
+ * `selectQuality` takes `null` for automatic, but a menu built from
+ * `getQualities()` needs something to put in the list; this is that id, and
+ * every engine's `selectQuality` accepts it as well as `null`. Shared rather
+ * than declared per engine because a UI that stores the user's choice must be
+ * able to restore it after the stream is reopened by a different engine.
+ */
+export const AUTO_QUALITY_ID = "auto";
+
+/**
+ * One selectable variant, as a quality menu needs it.
+ *
+ * This belongs to the contract and not to the engines, because the caller that
+ * needs it holds a `PlaybackEngine` and nothing more — the whole point of the
+ * interface is that the UI does not know whether hls.js, dash.js or a plain
+ * `<video>` is behind it, and a quality menu is rendered identically in all
+ * three cases.
+ */
+export interface EngineQuality {
+  /** Pass to `selectQuality`. `null` selects `isAuto`. */
+  readonly id: string;
+  /** Ready to render, e.g. `"1080p"`, `"1280×720"`, `"2.4 Mbps"`. */
+  readonly label: string;
+  readonly width?: number;
+  readonly height?: number;
+  /** Bits per second, when the manifest declares one. */
+  readonly bitrate?: number;
+  /** True for the single entry that means "let the engine choose". */
+  readonly isAuto?: boolean;
+}
+
+/**
  * The engine contract.
  *
  * Deliberately narrower than `HTMLMediaElement`: there is no `preload`, no
@@ -167,14 +200,38 @@ export interface PlaybackEngine {
   selectQuality(id: string | null): Promise<void>;
 
   /**
+   * The variants available to `selectQuality`, for a quality menu.
+   *
+   * `[]` when the engine has no ladder — a plain file has exactly one quality,
+   * and an empty list is the honest description of it. Streaming engines put
+   * the automatic entry first, carrying `AUTO_QUALITY_ID`.
+   *
+   * An empty list is also what a caller should expect before a manifest has
+   * loaded: the variants do not exist until the engine has read the manifest,
+   * so a menu built at that moment is legitimately empty rather than broken.
+   */
+  getQualities(): readonly EngineQuality[];
+
+  /**
    * Capture the current frame as an image.
    *
    * Resolves to `undefined` when the engine cannot capture — a cross-origin
    * source without CORS taints the canvas, and the brief requires that case to
-   * be explained rather than silently producing a blank image. The reason is
-   * available from `describeCaptureFailure()`.
+   * be explained rather than silently producing a blank image.
    */
   captureFrame(): Promise<Blob | undefined>;
+
+  /**
+   * Why the most recent `captureFrame` produced nothing, or `undefined` if it
+   * succeeded or has not been called.
+   *
+   * A separate method because `captureFrame` resolves to `undefined` for a
+   * reason only the engine knows, and the brief forbids the silent blank image.
+   * It describes the *last* capture, so a caller that needs the reason must read
+   * it before starting another one — which is what a UI does anyway, since it
+   * shows the explanation at the moment the user asked.
+   */
+  describeCaptureFailure(): CaptureDiagnostics | undefined;
 
   enterFullscreen(): Promise<void>;
   exitFullscreen(): Promise<void>;

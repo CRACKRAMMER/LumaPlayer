@@ -81,7 +81,8 @@ import {
   playbackPosition,
   reducePlayback,
 } from "../../state";
-import { throwIfDestroyed, unsupportedOperation, type EngineQuality } from "../support";
+import type { EngineQuality } from "../../engine";
+import { throwIfDestroyed, unsupportedOperation } from "../support";
 import { type CaptureImageType, captureElementFrame } from "./capture";
 import {
   HAVE_NOTHING,

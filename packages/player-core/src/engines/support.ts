@@ -49,38 +49,6 @@ export function unsupportedOperation(
 }
 
 /**
- * The quality id of the "let the engine choose" entry.
- *
- * `selectQuality` takes `null` for automatic per the engine contract, but a menu
- * built from `getQualities()` needs something to put in the list; this is that
- * id, and every engine's `selectQuality` accepts it as well as `null`. Shared
- * rather than declared per engine because a UI that stores the user's choice
- * must be able to restore it after the stream is reopened by a different engine.
- */
-export const AUTO_QUALITY_ID = "auto";
-
-/**
- * One selectable variant, as a quality menu needs it.
- *
- * `PlaybackEngine.selectQuality(id)` selects a quality but the interface offers
- * no way to enumerate them, so each streaming engine also exposes
- * `getQualities()`. The shape is defined here rather than per engine because the
- * UI renders one menu regardless of which engine is behind it.
- */
-export interface EngineQuality {
-  /** Pass to `selectQuality`. `null` selects `isAuto`. */
-  readonly id: string;
-  /** Ready to render, e.g. `"1080p"`, `"1280×720"`, `"2.4 Mbps"`. */
-  readonly label: string;
-  readonly width?: number;
-  readonly height?: number;
-  /** Bits per second, when the manifest declares one. */
-  readonly bitrate?: number;
-  /** True for the single entry that means "let the engine choose". */
-  readonly isAuto?: boolean;
-}
-
-/**
  * A human label for a variant, preferring the most specific fact available.
  *
  * Resolution is what a viewer recognises ("1080p"), but a manifest may declare

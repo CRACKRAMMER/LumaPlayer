@@ -56,7 +56,9 @@ import {
 } from "@luma/media-core";
 import { createLogger } from "@luma/shared";
 import type { EngineCapabilities, EngineLoadOptions } from "../../engine";
-import { AUTO_QUALITY_ID, describeVariant, throwIfDestroyed, type EngineQuality } from "../support";
+import { AUTO_QUALITY_ID } from "../../engine";
+import type { EngineQuality } from "../../engine";
+import { describeVariant, throwIfDestroyed } from "../support";
 import { WebPlaybackEngine, type WebEngineOptions } from "../web";
 import type { HTMLMediaElementLike } from "../web/element";
 

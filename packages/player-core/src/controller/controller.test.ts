@@ -9,8 +9,10 @@ import {
 } from "@luma/media-core";
 import {
   DEFAULT_RATE_RANGE,
+  type CaptureDiagnostics,
   type EngineCapabilities,
   type EngineLoadOptions,
+  type EngineQuality,
   type PlaybackEngine,
 } from "../engine";
 import {
@@ -191,8 +193,22 @@ class FakeEngine implements PlaybackEngine {
     this.calls.push(`quality:${String(id)}`);
   }
 
+  /** Empty by default; `qualities` stands in for a streaming ladder. */
+  qualities: readonly EngineQuality[] = [];
+
+  getQualities(): readonly EngineQuality[] {
+    return this.qualities;
+  }
+
   async captureFrame(): Promise<Blob | undefined> {
     return undefined;
+  }
+
+  /** `undefined` unless a test sets it, which is what a successful capture gives. */
+  captureFailure: CaptureDiagnostics | undefined;
+
+  describeCaptureFailure(): CaptureDiagnostics | undefined {
+    return this.captureFailure;
   }
 
   async enterFullscreen(): Promise<void> {
