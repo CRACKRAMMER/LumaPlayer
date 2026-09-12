@@ -1,0 +1,107 @@
+/*
+ * The stylesheet an app imports, once.
+ *
+ *     import "@luma/ui/styles.css";
+ *
+ * Importing it from `main.tsx` (or the root layout) is what makes Tailwind run
+ * at all: this file pulls in Tailwind, pulls in Luma's tokens, and declares the
+ * bridge between them. An app that imports it twice gets one stylesheet, not
+ * two — bundlers deduplicate by resolved path.
+ *
+ * ## Why `@theme reference inline`
+ *
+ * Tailwind v4 finds utilities by namespace. `bg-background` exists only because
+ * something told Tailwind that `--color-background` is a colour; the token
+ * existing on `:root` is not enough, because tokens.css is ordinary CSS that
+ * Tailwind never reads.
+ *
+ * The bridge therefore has to register our names in Tailwind's namespaces
+ * without redefining them. Neither obvious spelling does that:
+ *
+ *   `@theme { --color-background: var(--color-background) }` emits a *cycle* —
+ *   Tailwind writes `--color-background: var(--color-background)` into a
+ *   `@layer theme` block, which resolves to nothing. It happens to lose the
+ *   cascade to our unlayered `:root`, so the page looks correct while the
+ *   declaration is broken; anything that later puts the tokens in a layer, or
+ *   reads the variable outside a layer, gets every colour silently invalid at
+ *   computed-value time.
+ *
+ *   `@theme inline { ... }` inlines the value but still emits that block.
+ *
+ * `reference` is the option that means "register the namespace, emit nothing",
+ * and `inline` keeps the utility pointing at `var(--color-*)` rather than at a
+ * Tailwind-owned copy. Together they produce exactly one declaration per token
+ * — the one in tokens.css — which is what keeps a theme switch to a single
+ * attribute flip. Verified against tailwindcss 4.3.3.
+ *
+ * ## What is bridged, and what is deliberately not
+ *
+ * Only the namespaces where the token's own name is already a valid Tailwind
+ * utility suffix: `--color-*` and `--radius-*`. That is most of the system, and
+ * `bg-surface`, `text-text-muted`, `border-border`, `rounded-panel` read the way
+ * the tokens are named, so there is one name for a thing everywhere.
+ *
+ * `--player-*`, `--control-height-*` and `--motion-*` are *not* bridged. They
+ * are not Tailwind namespaces, and inventing suffixed aliases would give one
+ * token two names — the drift the token schema exists to prevent. Reach for
+ * those with an arbitrary value, which needs no registration:
+ *
+ *     class="h-(--control-height-md) transition-colors duration-(--motion-fast)"
+ *
+ * ## Sources
+ *
+ * Tailwind scans for class names starting from the CSS file it was given. This
+ * file lives in the design system, so it scans the design system — correct, and
+ * not sufficient: an app's own components also use these classes and must be
+ * scanned too. The app adds one line to its own entry stylesheet:
+ *
+ *     @import "@luma/ui/styles.css";
+ *     @source "../src";
+ *
+ * The `@source` path is relative to the file containing it, so each app states
+ * its own tree rather than the design system guessing at it.
+ *
+ * That scan is text-based and has no idea what a test is: pointed at a
+ * directory, it harvests class names out of `.test.tsx` literals and comments
+ * as readily as out of components. The cost is a few dead rules in the
+ * stylesheet — not a bug, but not free either, and worth knowing before you
+ * spend an afternoon wondering why `bg-red-500` is in the production CSS. Scope
+ * the `@source` globs to what an app actually ships.
+ */
+
+@import "tailwindcss";
+@import "@luma/tokens/css";
+
+@theme reference inline {
+  /* Surfaces */
+  --color-background: var(--color-background);
+  --color-surface: var(--color-surface);
+  --color-surface-elevated: var(--color-surface-elevated);
+  --color-surface-hover: var(--color-surface-hover);
+  --color-overlay: var(--color-overlay);
+
+  /* Text */
+  --color-text: var(--color-text);
+  --color-text-muted: var(--color-text-muted);
+  --color-text-subtle: var(--color-text-subtle);
+
+  /* Status */
+  --color-accent: var(--color-accent);
+  --color-accent-foreground: var(--color-accent-foreground);
+  --color-danger: var(--color-danger);
+  --color-danger-foreground: var(--color-danger-foreground);
+  --color-warning: var(--color-warning);
+  --color-warning-foreground: var(--color-warning-foreground);
+  --color-success: var(--color-success);
+  --color-success-foreground: var(--color-success-foreground);
+
+  /* Borders */
+  --color-border: var(--color-border);
+  --color-border-strong: var(--color-border-strong);
+  --color-focus-ring: var(--color-focus-ring);
+
+  /* Radius */
+  --radius-control: var(--radius-control);
+  --radius-panel: var(--radius-panel);
+  --radius-pill: var(--radius-pill);
+}

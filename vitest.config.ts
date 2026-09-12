@@ -50,7 +50,10 @@ export default defineConfig({
           name: "ui",
           environment: "jsdom",
           setupFiles: ["./scripts/test-setup.ts"],
-          include: ["packages/ui/src/**/*.test.tsx", "packages/media-ui/src/**/*.test.tsx"],
+          // `.ts` as well as `.tsx`: hooks, the class-name helper and the
+          // stylesheet bridge are all tested without rendering anything, and
+          // they belong to the same package and the same environment.
+          include: ["packages/ui/src/**/*.test.{ts,tsx}", "packages/media-ui/src/**/*.test.{ts,tsx}"],
         },
       },
       {

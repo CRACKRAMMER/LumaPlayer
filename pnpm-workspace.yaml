@@ -5,6 +5,14 @@ packages:
 # Single source of truth for dependency versions across the monorepo.
 # Packages reference these with `"catalog:"` instead of hard-coding ranges,
 # so a version bump happens in exactly one place.
+# Install scripts are denied by default. `@parcel/watcher` is Tailwind's
+# optional native file watcher: it compiles a binding on install, and without it
+# Tailwind falls back to polling. We never run Tailwind in watch mode from this
+# repository — `pnpm styles:check` compiles once and exits — so the script buys
+# nothing and the default is no.
+allowBuilds:
+  '@parcel/watcher': false
+
 catalog:
   # --- runtime ---
   react: ^19.3.0
@@ -37,6 +45,10 @@ catalog:
   class-variance-authority: ^0.7.1
   tailwindcss: ^4.3.3
   "@tailwindcss/vite": ^4.3.3
+  # The compiler as a binary, not as a Vite plugin. `pnpm styles:check` runs it
+  # over the design system's stylesheet so the Tailwind bridge is verified by
+  # Tailwind rather than by a regex that agrees with itself.
+  "@tailwindcss/cli": ^4.3.3
 
   # --- streaming ---
   hls.js: ^1.7.3

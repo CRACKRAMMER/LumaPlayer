@@ -27,8 +27,9 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "styles:check": "node scripts/check-styles.mjs",
     "fixtures": "node scripts/generate-fixtures.mjs",
-    "verify": "pnpm lint && pnpm typecheck && pnpm test",
+    "verify": "pnpm lint && pnpm typecheck && pnpm styles:check && pnpm test",
     "clean": "node scripts/clean.mjs"
   },
   "devDependencies": {
@@ -36,6 +37,7 @@
     "@babel/eslint-parser": "catalog:",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "catalog:",
+    "@tailwindcss/cli": "catalog:",
     "@testing-library/dom": "catalog:",
     "@testing-library/jest-dom": "catalog:",
     "@testing-library/react": "catalog:",
