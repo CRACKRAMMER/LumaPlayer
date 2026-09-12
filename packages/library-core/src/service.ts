@@ -1,0 +1,638 @@
+/**
+ * `LibraryService` — the rules, over whatever repository it is given.
+ *
+ * The package's shape is: pure modules decide (progress, history, playlists,
+ * scan diffs), the repository stores, and this class is the only place the two
+ * meet. It exists so that a rule cannot be skipped by calling the repository
+ * directly from a screen: the counterpart to `LibraryRepository` is not a UI, it
+ * is this, and everything that would otherwise have to be remembered at each
+ * call site lives here.
+ *
+ * Three rules in particular are enforced here rather than in a backend:
+ *
+ *  1. **History privacy.** `recordPlay` is the only path that appends to the
+ *     log, and it consults the setting first. A backend that implemented the
+ *     toggle itself would be a second place for it to be wrong, and the wrong
+ *     direction here is recording something the user asked not to record.
+ *  2. **Deletion is not destruction.** Removing items keeps progress and
+ *     history; `purgeMedia` is the explicit destructive operation. See
+ *     `removeItems`.
+ *  3. **Progress rows are derived from reports, never written by a caller.**
+ *     `reportProgress` runs the update through the rules; there is no
+ *     `putProgress` on this class, so a screen cannot store a `finished` flag it
+ *     computed itself.
+ *
+ * Settings are read through this class rather than by each caller because every
+ * rule above depends on them, and because reading them per call would make a
+ * grid render do a settings read per row. The cache is refreshed by every write
+ * and can be refreshed explicitly for a change made by another window.
+ */
+
+import type { Clock } from "./clock";
+import {
+  historyPrivacy,
+  recentlyPlayed,
+  recordPlay,
+  type HistoryEntry,
+  type HistoryPlay,
+  type HistoryPolicy,
+  type HistoryPrivacy,
+} from "./history";
+import {
+  isInsideFolder,
+  libraryFolderFromPath,
+  type LibraryFolder,
+  type LibraryFolderInit,
+} from "./library-folder";
+import type { LibraryItem } from "./media-item";
+import {
+  applyProgressUpdate,
+  emptyProgress,
+  markUnwatched,
+  markWatched,
+  normaliseProgressRules,
+  resumeOffer,
+  type PlaybackProgress,
+  type ProgressRules,
+  type ProgressUpdate,
+  type ResumeOffer,
+} from "./progress";
+import {
+  addPlaylistItems,
+  createPlaylistDocument,
+  describePlaylist,
+  exportPlaylistDocument,
+  importPlaylistDocument,
+  movePlaylistItem,
+  movePlaylistItemTo,
+  playlistSummary as summarisePlaylist,
+  removePlaylistItem,
+  removePlaylistItems,
+  renamePlaylist,
+  reorderPlaylist,
+  type CreatePlaylistOptions,
+  type ExportPlaylistOptions,
+  type ImportedPlaylist,
+  type ImportPlaylistOptions,
+  type PlaylistDocument,
+  type PlaylistItemInit,
+  type PlaylistSummary,
+} from "./playlist";
+import type { ContinueWatchingEntry, ContinueWatchingOptions, LibraryRepository } from "./repository";
+import { isContinueWatchingRow } from "./repository";
+import type { HistoryQuery, LibraryItemQuery, PlaylistQuery } from "./repository";
+import { coerceLibrarySettings } from "./settings";
+import type { LibrarySettings, LibrarySettingsPatch, SettingsRecord } from "./settings";
+
+export interface LibraryServiceOptions {
+  /**
+   * Time source. Injected so a test can assert "played 30 seconds ago" without
+   * waiting, and so a resumed session on a device with a wrong clock cannot make
+   * every item look newly played.
+   */
+  readonly clock: Clock;
+}
+
+export class LibraryService {
+  private readonly repository: LibraryRepository;
+  private readonly clock: Clock;
+
+  /**
+   * Cached settings, and the repair report that came with them.
+   *
+   * `undefined` means "not read yet", which is distinct from "read and empty":
+   * an install with no stored settings must still get the defaults, but a
+   * settings read that *failed* must not be mistaken for one that succeeded.
+   */
+  private cached?: { settings: LibrarySettings; repaired: readonly string[] };
+
+  constructor(repository: LibraryRepository, options: LibraryServiceOptions) {
+    this.repository = repository;
+    this.clock = options.clock;
+  }
+
+  // --- Settings ------------------------------------------------------------
+
+  /**
+   * The settings in force, coerced.
+   *
+   * Cached for the lifetime of one service instance, refreshed by every write.
+   * A second window's change is picked up by `refreshSettings` rather than by
+   * polling, because polling a settings record once per row render is exactly
+   * the cost the cache exists to avoid.
+   */
+  async settings(): Promise<LibrarySettings> {
+    return (await this.settingsWithReport()).settings;
+  }
+
+  /** Settings plus the fields that had to be repaired, for a one-time notice. */
+  async settingsWithReport(): Promise<{ settings: LibrarySettings; repaired: readonly string[] }> {
+    if (this.cached === undefined) this.cached = coerceLibrarySettings(await this.repository.readSettings());
+    return this.cached;
+  }
+
+  /** The completion and not-started rules implied by the settings. */
+  async progressRules(): Promise<ProgressRules> {
+    const settings = await this.settings();
+    return normaliseProgressRules({
+      completionThreshold: settings.completionThreshold,
+      nearStartSeconds: settings.nearStartSeconds,
+      nearStartRatio: settings.nearStartRatio,
+    });
+  }
+
+  async updateSettings(patch: LibrarySettingsPatch): Promise<LibrarySettings> {
+    const record = await this.repository.writeSettings(patch);
+    // Re-coerce from the record the repository returned, not from the patch:
+    // the repository is the one that knows what was actually stored, and a
+    // patch carrying a value out of range must be reported as repaired here
+    // rather than accepted into the cache and clamped later by a different path.
+    this.cached = coerceLibrarySettings(record);
+    return this.cached.settings;
+  }
+
+  /** Drop the cache so the next read sees another window's write. */
+  invalidateSettings(): void {
+    this.cached = undefined;
+  }
+
+  private async historyPolicy(): Promise<HistoryPolicy> {
+    const settings = await this.settings();
+    return {
+      enabled: settings.playbackHistoryEnabled,
+      maxEntries: settings.historyRetention,
+    };
+  }
+
+  // --- Playback ------------------------------------------------------------
+
+  /**
+   * Apply a player report to the resume row.
+   *
+   * Deliberately does *not* append to history: a player reports progress a few
+   * times a second, and a log with an entry per tick is not a history. Recording
+   * a play is `recordPlay`, which the app calls once, when playback starts.
+   *
+   * The previous row is read first because two fields of the stored row are
+   * inputs to the rules: the duration a player has momentarily lost, and whether
+   * the item was already finished (which the update recomputes rather than
+   * inheriting).
+   */
+  async reportProgress(update: ProgressUpdate): Promise<PlaybackProgress> {
+    const [previous, rules] = await Promise.all([
+      this.repository.getProgress(update.mediaId),
+      this.progressRules(),
+    ]);
+
+    const next = applyProgressUpdate(previous, update, rules, this.clock);
+    await this.repository.putProgress([next]);
+    return next;
+  }
+
+  /**
+   * Record that the user started playing something.
+   *
+   * The event is written when playback *starts* rather than when it ends, for
+   * two reasons: a crash or a force-quit must not lose the fact that the user
+   * watched something, and "Recently played" has to show the item the user is
+   * playing right now — which is precisely when they are most likely to look at
+   * it.
+   *
+   * The consequence, stated because it is visible in the data: the entry's
+   * `completed` and `position` describe the moment the play was recorded, and
+   * are not rewritten afterwards. Rewriting a log row is how a log stops being
+   * one, and the current position is already answered by the progress row.
+   *
+   * Returns the entry, or `undefined` when history is disabled — the same
+   * contract as `recordPlay`, so the caller cannot accidentally store a
+   * suppressed record.
+   */
+  async recordPlay(
+    play: HistoryPlay,
+    options: { readonly update?: Omit<ProgressUpdate, "mediaId"> } = {},
+  ): Promise<HistoryEntry | undefined> {
+    const [policy, item] = await Promise.all([
+      this.historyPolicy(),
+      this.repository.getItem(play.mediaId),
+    ]);
+
+    if (options.update !== undefined) {
+      await this.reportProgress({ mediaId: play.mediaId, ...options.update });
+    }
+
+    const progress = await this.repository.getProgress(play.mediaId);
+    const entry = recordPlay(
+      {
+        ...play,
+        // The item's own title wins over what the caller passed only when the
+        // caller passed nothing: a playlist entry and a library file can
+        // disagree about the title, and the caller is the one that knows which
+        // surface the user pressed play on.
+        title: play.title || item?.metadata.title || play.mediaId,
+        ...(play.artist === undefined && item?.metadata.artist !== undefined
+          ? { artist: item.metadata.artist }
+          : {}),
+        ...(play.kind === undefined && item !== undefined ? { kind: item.kind } : {}),
+        ...(play.duration === undefined && item?.facts.duration !== undefined
+          ? { duration: item.facts.duration }
+          : {}),
+        ...(play.position === undefined && progress !== undefined ? { position: progress.position } : {}),
+        ...(play.completed === undefined && progress !== undefined
+          ? { completed: progress.finished }
+          : {}),
+        ...(play.at === undefined && progress !== undefined ? { at: progress.lastPlayedAt } : {}),
+      },
+      policy,
+      this.clock(),
+    );
+
+    if (entry === undefined) return undefined;
+    await this.repository.appendHistory([entry], { retain: policy.maxEntries });
+    return entry;
+  }
+
+  /**
+   * The user marked an item watched, or the item reached the end.
+   *
+   * With no row yet, one is created from the item's stored duration: marking a
+   * file watched before it has ever been played is a real action (a user
+   * clearing a backlog), and refusing it because there is nothing to update
+   * would leave them unable to mark it at all.
+   *
+   * Returns `undefined` for a media the library has neither a row nor an item
+   * for — storing a row then would put a phantom into the store that the UI
+   * could never render.
+   */
+  async markWatched(mediaId: string): Promise<PlaybackProgress | undefined> {
+    const [previous, rules, item] = await Promise.all([
+      this.repository.getProgress(mediaId),
+      this.progressRules(),
+      this.repository.getItem(mediaId),
+    ]);
+
+    if (previous === undefined && item === undefined) return undefined;
+
+    const base = previous ?? withDuration(emptyProgress(mediaId, this.clock), item?.facts.duration);
+    const next = markWatched(base, this.clock, rules);
+    await this.repository.putProgress([next]);
+    return next;
+  }
+
+  /**
+   * The user marked an item unwatched (§ 三十四).
+   *
+   * The position is cleared along with the flag — see `markUnwatched` for why
+   * clearing only the flag reproduces the bug the brief describes.
+   */
+  async markUnwatched(mediaId: string): Promise<void> {
+    const previous = await this.repository.getProgress(mediaId);
+    if (previous === undefined) {
+      await this.repository.deleteProgress([mediaId]);
+      return;
+    }
+    await this.repository.putProgress([markUnwatched(previous, this.clock)]);
+  }
+
+  /** Forget where the user was, without touching history or the item. */
+  async clearProgress(mediaId: string): Promise<void> {
+    await this.repository.deleteProgress([mediaId]);
+  }
+
+  async getProgress(mediaId: string): Promise<PlaybackProgress | undefined> {
+    return this.repository.getProgress(mediaId);
+  }
+
+  /** What to offer when opening an item, or `undefined` when there is nothing worth offering. */
+  async resumeOffer(mediaId: string): Promise<ResumeOffer | undefined> {
+    const [progress, rules] = await Promise.all([this.repository.getProgress(mediaId), this.progressRules()]);
+    return resumeOffer(progress, rules);
+  }
+
+  /**
+   * The Continue Watching row.
+   *
+   * Two halves, and both are needed: the repository query is the part a store
+   * can push down (finished, has a duration, past the not-started window, sorted
+   * by recency), and `isContinueWatchingRow` re-checks each row because the
+   * query can only express the arithmetic, not the rule. The filter is applied
+   * after paging, so a page can come back short — the alternative is a query
+   * that disagrees with the predicate and a row that shows up on one platform
+   * and not the other.
+   */
+  async continueWatching(options: ContinueWatchingOptions = {}): Promise<readonly ContinueWatchingEntry[]> {
+    const rules = await this.progressRules();
+    const page = await this.repository.listContinueWatching({
+      ...options,
+      page: options.page ?? { limit: 50 },
+    });
+    // The filter is not redundant with the repository's own: the repository is
+    // given the storage-expressible half of the rule (see `ProgressQuery`), and
+    // this is the authority. A backend that over-returns gets corrected here;
+    // one that under-returns is a bug in that backend, which is why the query
+    // is built by `continueWatchingQuery` and asserted against this predicate
+    // in the platform packages' contract tests.
+    return page.items.filter((entry) => isContinueWatchingRow(entry.progress, rules));
+  }
+
+  // --- History -------------------------------------------------------------
+
+  async history(query: HistoryQuery = {}): Promise<readonly HistoryEntry[]> {
+    const page = await this.repository.listHistory(query);
+    return page.items;
+  }
+
+  /**
+   * One row per media, newest first.
+   *
+   * Reads a window rather than the whole log and collapses it in memory: the
+   * collapsed list is short (the sidebar shows a handful of items) but which
+   * entries collapse depends on the newest ones, so a store cannot page the
+   * distinct list without a grouping index per sort order. The window is
+   * bounded, so the cost is a bounded read.
+   */
+  async recentlyPlayedList(limit = 20): Promise<readonly HistoryEntry[]> {
+    if (limit <= 0) return [];
+    // Over-fetch: a user who replayed one album ten times needs more than
+    // `limit` rows scanned before `limit` distinct media are found. Bounded at
+    // 10x so a pathological log cannot turn a sidebar render into a scan.
+    const window = Math.min(5_000, limit * 10);
+    const entries = await this.history({ sort: "played-desc", page: { limit: window } });
+    return recentlyPlayed(entries, limit);
+  }
+
+  async clearHistoryEntry(id: string): Promise<void> {
+    await this.repository.deleteHistoryEntry(id);
+  }
+
+  async clearHistory(): Promise<void> {
+    await this.repository.clearHistory();
+  }
+
+  /** The privacy policy as a value, for the settings panel and for tests. */
+  async historySettings(): Promise<HistoryPrivacy> {
+    return historyPrivacy(await this.historyPolicy());
+  }
+
+  /**
+   * Turn recording on or off.
+   *
+   * Only the setting changes. Existing entries are kept and remain readable —
+   * see `historyPrivacy` — so this is never a destructive call, whatever the
+   * direction.
+   */
+  async setHistoryEnabled(enabled: boolean): Promise<void> {
+    await this.updateSettings({ playbackHistoryEnabled: enabled });
+  }
+
+  // --- Items ---------------------------------------------------------------
+
+  /** Store items a scan or an import produced, in one write. */
+  async saveItems(items: readonly LibraryItem[]): Promise<void> {
+    if (items.length === 0) return;
+    await this.repository.upsertItems(items);
+  }
+
+  async item(id: string): Promise<LibraryItem | undefined> {
+    return this.repository.getItem(id);
+  }
+
+  async items(query: LibraryItemQuery = {}) {
+    return this.repository.listItems(query);
+  }
+
+  async itemCount(query: LibraryItemQuery = {}): Promise<number> {
+    return this.repository.countItems(query);
+  }
+
+  /**
+   * Remove items from the library.
+   *
+   * **Progress and history are kept.** They are keyed by media identity, which
+   * is derived from the location, so re-adding the same folder restores every
+   * resume position and the History page keeps its rows. The alternative —
+   * cascading the delete — loses data the user never asked to lose through an
+   * action ("remove this folder") whose visible meaning is about the *list*.
+   *
+   * `purgeMedia` is the explicit destructive path, and the UI's "remove and
+   * forget" wording is what should call it.
+   */
+  async removeItems(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.repository.deleteItems(ids);
+  }
+
+  /**
+   * Forget everything about these media: the library rows, the resume
+   * positions, and every history entry that mentions them.
+   *
+   * This is the privacy operation, so it is deliberately one call from one
+   * place: a "remove from library" that left history behind would be a
+   * surprising place to find a record of something the user thought they
+   * removed.
+   */
+  async purgeMedia(mediaIds: readonly string[]): Promise<void> {
+    if (mediaIds.length === 0) return;
+
+    const entries = await this.history({
+      mediaIds,
+      page: { limit: MAX_PURGE_SCAN },
+    });
+
+    await this.repository.transaction(async (tx) => {
+      tx.deleteItems(mediaIds);
+      tx.deleteProgress(mediaIds);
+      for (const entry of entries) tx.deleteHistoryEntry(entry.id);
+    });
+  }
+
+  async setFavourite(ids: readonly string[], favourite: boolean): Promise<void> {
+    if (ids.length === 0) return;
+    await this.repository.setFavourite(ids, favourite, this.clock());
+  }
+
+  /**
+   * Flip one item's favourite flag.
+   *
+   * Reads before writing so the toggle is idempotent against a stale UI: the
+   * caller says "toggle", not "set true", and the flag is computed from the
+   * stored row rather than from what the row looked like when it was rendered.
+   */
+  async toggleFavourite(id: string): Promise<boolean> {
+    const item = await this.repository.getItem(id);
+    if (item === undefined) return false;
+    const next = !item.favourite;
+    await this.repository.setFavourite([id], next, this.clock());
+    return next;
+  }
+
+  async favourites(query: Omit<LibraryItemQuery, "favourite"> = {}) {
+    return this.repository.listItems({ ...query, favourite: true });
+  }
+
+  // --- Folders -------------------------------------------------------------
+
+  /**
+   * Add a library folder (§ 二十九).
+   *
+   * The id is derived from the canonical path, so adding the same folder twice
+   * returns the existing root rather than creating a second one that would scan
+   * the same files and disagree about `lastScanAt`.
+   */
+  async addFolder(path: string, init: LibraryFolderInit = {}): Promise<LibraryFolder | undefined> {
+    const folder = libraryFolderFromPath(path, this.clock, init);
+    if (folder === undefined) return undefined;
+    await this.repository.putFolder(folder);
+    return folder;
+  }
+
+  async folders(): Promise<readonly LibraryFolder[]> {
+    return this.repository.listFolders();
+  }
+
+  /** The folder a path belongs to, for a scan that must attribute its findings. */
+  async folderForPath(path: string): Promise<LibraryFolder | undefined> {
+    const folders = await this.repository.listFolders();
+    // Longest root first, so a folder nested inside another wins: a library
+    // added at `/media` and a second at `/media/films` must attribute a file in
+    // `films` to `films`, which is the one the user added for it.
+    const sorted = [...folders].sort((a, b) => b.path.length - a.path.length);
+    return sorted.find((folder) => isInsideFolder(folder, path));
+  }
+
+  async removeFolder(id: string): Promise<void> {
+    await this.repository.deleteFolder(id);
+  }
+
+  // --- Playlists -----------------------------------------------------------
+
+  async playlists(query: PlaylistQuery = {}) {
+    return this.repository.listPlaylists(query);
+  }
+
+  async playlist(id: string): Promise<PlaylistDocument | undefined> {
+    return this.repository.getPlaylist(id);
+  }
+
+  async createPlaylist(options: CreatePlaylistOptions): Promise<PlaylistDocument> {
+    const document = createPlaylistDocument(options, this.clock);
+    await this.repository.putPlaylist(document);
+    return document;
+  }
+
+  /**
+   * Read an existing playlist, apply a pure edit, write it back.
+   *
+   * Every playlist mutation goes through here so that the read-modify-write
+   * sequence exists once. The edit functions in `playlist.ts` are pure and
+   * return the same object when nothing changed, which is what makes a no-op
+   * edit — dropping a row on itself — cost no write at all.
+   */
+  async editPlaylist(
+    id: string,
+    edit: (playlist: PlaylistDocument) => PlaylistDocument,
+  ): Promise<PlaylistDocument | undefined> {
+    const current = await this.repository.getPlaylist(id);
+    if (current === undefined) return undefined;
+    const next = edit(current);
+    if (next !== current) await this.repository.putPlaylist(next);
+    return next;
+  }
+
+  async renamePlaylist(id: string, name: string): Promise<PlaylistDocument | undefined> {
+    return this.editPlaylist(id, (playlist) => renamePlaylist(playlist, name, this.clock));
+  }
+
+  async describePlaylist(id: string, description: string): Promise<PlaylistDocument | undefined> {
+    return this.editPlaylist(id, (playlist) => describePlaylist(playlist, description, this.clock));
+  }
+
+  async addPlaylistItems(
+    id: string,
+    items: readonly PlaylistItemInit[],
+  ): Promise<{ playlist: PlaylistDocument; rejected: readonly string[] } | undefined> {
+    const current = await this.repository.getPlaylist(id);
+    if (current === undefined) return undefined;
+    const result = addPlaylistItems(current, items, this.clock);
+    if (result.playlist !== current) await this.repository.putPlaylist(result.playlist);
+    return result;
+  }
+
+  async removePlaylistItem(id: string, itemId: string): Promise<PlaylistDocument | undefined> {
+    return this.editPlaylist(id, (playlist) => removePlaylistItem(playlist, itemId, this.clock));
+  }
+
+  async removePlaylistItems(id: string, itemIds: readonly string[]): Promise<PlaylistDocument | undefined> {
+    return this.editPlaylist(id, (playlist) => removePlaylistItems(playlist, itemIds, this.clock));
+  }
+
+  /**
+   * Drag-reorder. `toIndex` is the index in the resulting array — see
+   * `movePlaylistItem` for why that is the meaning a drop indicator wants.
+   */
+  async movePlaylistItem(id: string, fromIndex: number, toIndex: number): Promise<PlaylistDocument | undefined> {
+    return this.editPlaylist(id, (playlist) => movePlaylistItem(playlist, fromIndex, toIndex, this.clock));
+  }
+
+  async movePlaylistItemTo(id: string, itemId: string, toIndex: number): Promise<PlaylistDocument | undefined> {
+    return this.editPlaylist(id, (playlist) => movePlaylistItemTo(playlist, itemId, toIndex, this.clock));
+  }
+
+  async reorderPlaylist(id: string, orderedIds: readonly string[]): Promise<PlaylistDocument | undefined> {
+    return this.editPlaylist(id, (playlist) => reorderPlaylist(playlist, orderedIds, this.clock));
+  }
+
+  async deletePlaylist(id: string): Promise<void> {
+    await this.repository.deletePlaylist(id);
+  }
+
+  /** Import an `.m3u`/`.m3u8` document and store it as a playlist. */
+  async importPlaylist(text: string, options: ImportPlaylistOptions = {}): Promise<ImportedPlaylist> {
+    const imported = importPlaylistDocument(text, options, this.clock);
+    await this.repository.putPlaylist(imported.document);
+    return imported;
+  }
+
+  /** Serialise a playlist to M3U text. Writes nothing. */
+  async exportPlaylist(id: string, options: ExportPlaylistOptions = {}): Promise<string | undefined> {
+    const playlist = await this.repository.getPlaylist(id);
+    if (playlist === undefined) return undefined;
+    return exportPlaylistDocument(playlist, options);
+  }
+
+  async playlistSummary(id: string): Promise<PlaylistSummary | undefined> {
+    const playlist = await this.repository.getPlaylist(id);
+    if (playlist === undefined) return undefined;
+    return summarisePlaylist(playlist);
+  }
+
+  // --- Maintenance ---------------------------------------------------------
+
+  /**
+   * Wipe everything the repository holds.
+   *
+   * "Clear all data" in settings, and nothing else: it is not reachable from an
+   * item or a folder action, because those are the actions a user performs
+   * believing they are removing *a* thing.
+   */
+  async clearAll(): Promise<void> {
+    await this.repository.clear();
+    this.cached = undefined;
+  }
+}
+
+/**
+ * Upper bound on history rows a purge will read to match by media id.
+ *
+ * A purge is a privacy action, so it must not silently stop half-way: the
+ * transaction below deletes what this scan found, and the scan is bounded by the
+ * retention setting in practice (the log cannot hold more than a few thousand
+ * rows). The constant exists so the bound is visible rather than implied by
+ * `recentlyPlayedList`'s window.
+ */
+const MAX_PURGE_SCAN = 50_000;
+
+/** A progress row carrying a known duration, for a first-ever mark. */
+function withDuration(progress: PlaybackProgress, duration: number | undefined): PlaybackProgress {
+  if (duration === undefined || !Number.isFinite(duration) || duration <= 0) return progress;
+  return { ...progress, duration };
+}

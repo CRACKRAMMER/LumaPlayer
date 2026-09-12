@@ -1,7 +1,7 @@
 {
   "name": "@luma/library-core",
   "version": "0.1.0",
-  "description": "Headless library domain: repository contracts, media items, continue-watching, history, playlists, favourites, settings and cache-key policy.",
+  "description": "Headless library domain: repository contracts, media items, continue-watching, history, playlists, favourites, scanning, jobs, cache accounting and settings.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -10,13 +10,18 @@
   "exports": {
     ".": { "types": "./src/index.ts", "import": "./src/index.ts", "default": "./src/index.ts" },
     "./repository": { "types": "./src/repository/index.ts", "import": "./src/repository/index.ts", "default": "./src/repository/index.ts" },
+    "./service": { "types": "./src/service.ts", "import": "./src/service.ts", "default": "./src/service.ts" },
     "./media-item": { "types": "./src/media-item.ts", "import": "./src/media-item.ts", "default": "./src/media-item.ts" },
+    "./library-folder": { "types": "./src/library-folder.ts", "import": "./src/library-folder.ts", "default": "./src/library-folder.ts" },
     "./progress": { "types": "./src/progress.ts", "import": "./src/progress.ts", "default": "./src/progress.ts" },
     "./history": { "types": "./src/history.ts", "import": "./src/history.ts", "default": "./src/history.ts" },
     "./playlist": { "types": "./src/playlist.ts", "import": "./src/playlist.ts", "default": "./src/playlist.ts" },
     "./settings": { "types": "./src/settings/index.ts", "import": "./src/settings/index.ts", "default": "./src/settings/index.ts" },
+    "./scan": { "types": "./src/scan/index.ts", "import": "./src/scan/index.ts", "default": "./src/scan/index.ts" },
+    "./jobs": { "types": "./src/jobs/index.ts", "import": "./src/jobs/index.ts", "default": "./src/jobs/index.ts" },
+    "./cache": { "types": "./src/cache/index.ts", "import": "./src/cache/index.ts", "default": "./src/cache/index.ts" },
     "./cache-key": { "types": "./src/cache-key.ts", "import": "./src/cache-key.ts", "default": "./src/cache-key.ts" },
-    "./jobs": { "types": "./src/jobs/index.ts", "import": "./src/jobs/index.ts", "default": "./src/jobs/index.ts" }
+    "./clock": { "types": "./src/clock.ts", "import": "./src/clock.ts", "default": "./src/clock.ts" }
   },
   "files": ["src", "dist"],
   "publishConfig": { "main": "./dist/index.js", "types": "./dist/index.d.ts" },
