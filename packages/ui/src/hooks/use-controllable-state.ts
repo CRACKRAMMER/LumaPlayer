@@ -1,16 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
-/**
- * `useLayoutEffect` in a browser, `useEffect` where there is no DOM.
- *
- * Both sync refs, and the difference is when: a layout effect runs after React
- * has mutated the DOM and *before* the browser paints, a passive effect after.
- * Refs read by an event handler must be current by the time a user can click
- * anything, and the paint is the earliest that is possible — so the layout
- * effect is the correct one, and the passive fallback exists only because a
- * layout effect on the server warns.
- */
-const useSyncedLayoutEffect = typeof document === "undefined" ? useEffect : useLayoutEffect;
+import { useSyncedLayoutEffect } from "./use-synced-layout-effect";
 
 export interface ControllableStateOptions<T> {
   /**

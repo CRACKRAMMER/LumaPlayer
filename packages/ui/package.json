@@ -40,7 +40,7 @@
     "./text-field": { "types": "./src/components/input/text-field.tsx", "import": "./src/components/input/text-field.tsx", "default": "./src/components/input/text-field.tsx" },
     "./search-field": { "types": "./src/components/input/search-field.tsx", "import": "./src/components/input/search-field.tsx", "default": "./src/components/input/search-field.tsx" },
     "./lib/cn": { "types": "./src/lib/cn.ts", "import": "./src/lib/cn.ts", "default": "./src/lib/cn.ts" },
-    "./lib/theme": { "types": "./src/lib/theme.ts", "import": "./src/lib/theme.ts", "default": "./src/lib/theme.ts" },
+    "./theme": { "types": "./src/hooks/use-theme.ts", "import": "./src/hooks/use-theme.ts", "default": "./src/hooks/use-theme.ts" },
     "./hooks/*": { "types": "./src/hooks/*.ts", "import": "./src/hooks/*.ts", "default": "./src/hooks/*.ts" }
   },
   "files": ["src", "dist"],

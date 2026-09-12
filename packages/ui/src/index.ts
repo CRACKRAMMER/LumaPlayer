@@ -33,12 +33,19 @@
  * ## What is not here
  *
  * No `MediaX` components — those are `@luma/media-ui`, which is allowed to know
- * what a timeline is and this package is not. No theme *state*: the tokens
- * package owns the palette and `data-theme`, and this package only paints with
- * it.
+ * what a timeline is and this package is not. No palette: the tokens package owns
+ * the colours and the `data-theme` attribute, and this package only paints with
+ * them. `useTheme` is state *about* the theme, not the theme itself — which is why
+ * it is a hook here and not a value in there.
  */
 
 export { cn } from "./lib/cn";
+
+export { useControllableState } from "./hooks/use-controllable-state";
+export type { ControllableStateOptions } from "./hooks/use-controllable-state";
+export { useSyncedLayoutEffect } from "./hooks/use-synced-layout-effect";
+export { useTheme } from "./hooks/use-theme";
+export type { ThemeController, ThemeStore, UseThemeOptions } from "./hooks/use-theme";
 
 export { Button, buttonVariants } from "./components/button/button";
 export type { ButtonProps, ButtonSize, ButtonVariant } from "./components/button/button";
