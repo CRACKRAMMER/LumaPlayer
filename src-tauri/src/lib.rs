@@ -17,14 +17,18 @@
 //!    renderer to reach a function that is not in that list. § 66's "arbitrary
 //!    command execution" is answered by there being nothing to execute: no
 //!    command takes a program, a command line, or a shell string.
-//! 2. **No command takes a filesystem path.** Media is named by the opaque id
-//!    [`luma_stream::MediaRegistry`] minted, and the path is resolved on this
-//!    side. That is why the command implementations contain so little
-//!    validation: there is no path in a request to validate.
+//! 2. **A path is only ever acted on if the user put it there.** *Playback* is
+//!    named by the opaque id [`luma_stream::MediaRegistry`] minted, so the URL a
+//!    media element is given carries no path at all. The commands that do take a
+//!    path — `register_media`, `list_media_files`, `reveal_in_file_manager`,
+//!    `probe_media`'s `{ path }` variant — each check that it sits inside a root
+//!    the user granted, canonicalised so a symlink fails the check as well as a
+//!    `..`. `commands/mod.rs` states the rule in full, including why a scan
+//!    cannot use ids and has to take the path-shaped route.
 //! 3. **Files enter only through a native dialog**, run here in Rust (see
-//!    [`commands::library`]), so a path can only be one the user picked with
-//!    their own hands. A renderer that lies about a path it was never given has
-//!    nothing to lie with.
+//!    [`commands::library`] and [`commands::documents`]), so a path can only be
+//!    one the user picked with their own hands. A renderer that lies about a
+//!    path it was never given has nothing to lie with.
 //!
 //! ## Why the plugins are initialised the way they are
 //!
@@ -126,10 +130,23 @@ pub fn run() {
             commands::media::start_remux,
             commands::media::start_transcode,
             commands::media::cancel_job,
-            // The operating system, in the two ways Luma asks it for anything.
+            // What this build can run, and what version it is. See `media_tools`
+            // for why `probeEngine` has to be answered from this side.
+            commands::media::media_tools,
+            commands::media::media_tool_versions,
+            // The dialogs and document reads that are not about media: a
+            // subtitle or playlist to read, one already open to re-read (a drop,
+            // § 三十七), a document to write, a question to ask.
+            commands::documents::pick_and_read_text,
+            commands::documents::read_text_source,
+            commands::documents::save_text,
+            commands::documents::confirm,
+            // The operating system, in the ways Luma acts on it and the two it
+            // only asks about.
             commands::system::open_external,
             commands::system::reveal_in_file_manager,
             commands::system::platform_info,
+            commands::system::home_directory,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {

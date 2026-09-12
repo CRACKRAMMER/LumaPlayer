@@ -451,6 +451,142 @@ pub struct CancelArgs {
 }
 
 // ---------------------------------------------------------------------------
+// What this build can do
+// ---------------------------------------------------------------------------
+
+/// Report which media tools were found at startup.
+///
+/// ## Why this is a command and not a guess
+///
+/// `@luma/platform`'s capability record has to answer `probeEngine` before the
+/// first render, and on the desktop that answer depends on whether ffprobe is
+/// installed — which only this side of the boundary knows. The alternative, an
+/// assumption corrected later, is a capability record the UI has already
+/// branched on: a "Convert" button that appears and then fails, or one that
+/// never appears on a machine that could have run it.
+///
+/// The answer is free. [`ToolPaths`] was resolved once during `setup` and is
+/// never re-read, so this reports a fact about startup rather than performing a
+/// search — which is also what makes the set of programs Luma can run
+/// unchanging for the life of the process.
+///
+/// `thumbnail` and `waveform` are listed when ffmpeg is, because they *are*
+/// ffmpeg: a filter and an output format. Listing only the two binaries would
+/// make a caller re-derive which features they imply, and that derivation is
+/// exactly the kind of second opinion that drifts from the first.
+#[tauri::command]
+pub fn media_tools(paths: State<'_, ToolPaths>) -> MediaToolReport {
+    let mut available: Vec<&'static str> = Vec::new();
+    if paths.ffprobe.is_some() {
+        available.push("ffprobe");
+    }
+    if paths.ffmpeg.is_some() {
+        available.extend(["ffmpeg", "thumbnail", "waveform"]);
+    }
+
+    MediaToolReport {
+        probe_engine: if paths.ffprobe.is_some() {
+            "ffprobe"
+        } else {
+            "none"
+        },
+        available,
+    }
+}
+
+/// The media tools this process can run. See [`media_tools`].
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaToolReport {
+    /// Which mechanism reads media files: `"ffprobe"` or `"none"`.
+    pub probe_engine: &'static str,
+    /// The runnable features, as `ProbeEngine`'s and `MediaToolName`'s spellings.
+    pub available: Vec<&'static str>,
+}
+
+/// Ask each found tool what version it is.
+///
+/// ## Why this is separate from [`media_tools`]
+///
+/// Because it costs two process spawns and the other one costs nothing.
+/// Diagnostics is a screen the user opens deliberately (§ 八十五); the
+/// capability record is read on the first frame. Folding them together would put
+/// two `exec` calls in front of startup to answer a question nobody has asked
+/// yet.
+///
+/// A tool that fails to report is *absent* from the map rather than present with
+/// an error string. "ffmpeg: could not be started" in a bug report reads as a
+/// version, and the caller's job — deciding whether a version is old enough to
+/// matter — cannot be done with one.
+#[tauri::command]
+pub async fn media_tool_versions(app: AppHandle) -> std::collections::HashMap<String, String> {
+    let paths = app.state::<ToolPaths>().inner().clone();
+    let state = app.state::<AppState>();
+    let mut found = std::collections::HashMap::new();
+
+    for tool in [MediaTool::Ffprobe, MediaTool::Ffmpeg] {
+        if paths.path_for(tool).is_err() {
+            continue;
+        }
+        let (job_id, cancel) = state.begin_job();
+        let outcome = tool_run::run(
+            ToolRun {
+                tool,
+                argv: luma_media::argv::version_argv(),
+                budget: Duration::from_secs(VERSION_TIMEOUT_SECS),
+                // No replacements: a version banner names no file, and passing
+                // an empty list is the honest description of that.
+                replacements: Vec::new(),
+                subject: None,
+                capture_stdout: true,
+            },
+            &paths,
+            cancel,
+            &mut |_| {},
+        )
+        .await;
+        state.finish_job(&job_id);
+
+        if let Ok(bytes) = outcome {
+            if let Some(version) = parse_version(&String::from_utf8_lossy(&bytes)) {
+                found.insert(tool.binary().to_string(), version);
+            }
+        }
+    }
+
+    found
+}
+
+/// How long a tool has to print its own version.
+///
+/// Generous for what is one `write` to a pipe, because the first run of a
+/// binary on a cold page cache reads a few megabytes off disk, and a diagnostics
+/// screen that times out reports "no ffmpeg" about a machine that has one.
+const VERSION_TIMEOUT_SECS: u64 = 10;
+
+/// The version out of a `-version` banner.
+///
+/// The first line is `ffmpeg version 7.1.1 Copyright (c) …` or
+/// `ffprobe version 7.1.1-static …`, so the token after the word `version` is
+/// the answer. Parsed rather than pattern-matched against a distribution's
+/// spelling: Luma has no list of acceptable version strings, and inventing one
+/// would refuse a build that works.
+fn parse_version(banner: &str) -> Option<String> {
+    let first = banner.lines().next()?;
+    let mut words = first.split_whitespace();
+    while let Some(word) = words.next() {
+        if word == "version" {
+            let value = words.next()?;
+            // A build whose version token is enormous is not a version; the cap
+            // is here because this string ends up in a copied bug report.
+            let value: String = value.chars().take(64).collect();
+            return (!value.is_empty()).then_some(value);
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
 // Shared conversion plumbing
 // ---------------------------------------------------------------------------
 

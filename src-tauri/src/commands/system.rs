@@ -1,10 +1,16 @@
-//! The two commands that hand something to the operating system.
+//! The commands that hand something to, or ask something of, the operating
+//! system.
 //!
-//! Both are ways for the renderer to make the machine *do* something outside the
-//! window — launch a browser, open a file manager — and both are therefore the
-//! kind of command that ends up in a CVE if it takes its argument on trust. § 66
-//! names "file URL exposure" and "arbitrary command execution" as the risks, and
-//! these are where the two would live.
+//! Most of them are ways for the renderer to make the machine *do* something
+//! outside the window — launch a browser, open a file manager — and those are
+//! the kind of command that ends up in a CVE if it takes its argument on trust.
+//! § 66 names "file URL exposure" and "arbitrary command execution" as the risks,
+//! and these are where the two would live.
+//!
+//! The exceptions ask rather than act: [`platform_info`] and [`home_directory`]
+//! answer questions that only the shell can answer correctly. Neither takes an
+//! argument, which is what makes them safe to expose — there is nothing for a
+//! caller to supply.
 //!
 //! ## Why neither takes a command
 //!
@@ -107,6 +113,41 @@ pub struct OpenExternalArgs {
 pub struct RevealArgs {
     /// An absolute path inside a folder the user opened.
     pub path: String,
+}
+
+/// The user's home directory, for `~` expansion (§ 三十八, `PathsContract`).
+///
+/// ## Why this is a command and not a JavaScript string operation
+///
+/// A page cannot discover the home directory, and every attempt to derive it
+/// from the WebView's environment produces the *desktop session's* answer on
+/// Linux and `undefined` on Windows, where no environment variable means the
+/// same thing. `tauri::path::PathResolver::home_dir` asks the platform's own
+/// API, and it is the only source that is right on all three.
+///
+/// ## Why handing this to the renderer is acceptable, stated rather than assumed
+///
+/// It is a real path and it does cross the boundary, so the argument for it is
+/// worth writing down. § 88 forbids a *local media path* leaving the device —
+/// this is not one, it is the same public fact every file dialog already shows.
+/// It is not derived from anything the user opened, it grants nothing (a grant
+/// comes only from [`crate::commands::library::pick_and_grant_folder`]), and it
+/// cannot be used to name a file to any command that reads one: every such
+/// command checks containment against a granted root first.
+///
+/// The alternative — resolving `~/Videos/film.mkv` here and returning the result
+/// — would hand back the *same* information plus the rest of the path, and would
+/// add a command that turns a caller-supplied string into a real path. That is
+/// the one primitive this whole design exists to avoid, so the narrower command
+/// is the better one.
+#[tauri::command]
+pub fn home_directory(app: tauri::AppHandle) -> Option<String> {
+    use tauri::Manager;
+
+    app.path()
+        .home_dir()
+        .ok()
+        .map(|home| home.to_string_lossy().into_owned())
 }
 
 /// What this platform is, for the UI to branch on.

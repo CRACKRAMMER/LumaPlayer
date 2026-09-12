@@ -72,6 +72,25 @@ impl MediaTool {
     }
 }
 
+/// The argument list that makes either program say what version it is.
+///
+/// A free function rather than a method because the answer is the same for both
+/// binaries — `ffprobe -version` and `ffmpeg -version` differ only in the name
+/// they print — and a method would have to take a `self` it does not read.
+///
+/// It lives in this file rather than at the call site because this file is the
+/// one place argument lists are built, and an argument list assembled elsewhere
+/// is one that has not been through that rule. It is two fixed strings and takes
+/// no input, so there is nothing here to validate: a caller that wants a version
+/// has nothing to pass in.
+///
+/// `-hide_banner` because ffmpeg prints its build configuration above the
+/// version line, and that banner is several hundred bytes about libraries nobody
+/// asked about.
+pub fn version_argv() -> Vec<OsString> {
+    strings(&["-hide_banner", "-version"])
+}
+
 /// Which protocols ffmpeg may use, and for what.
 ///
 /// Note what is absent: `concat`, `subfile`, `data`, `pipe`, `udp`, `rtmp` and
