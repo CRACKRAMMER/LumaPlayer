@@ -1,7 +1,12 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "types": ["vitest/globals"]
+    // `@testing-library/jest-dom/vitest`, not the package root: the root's types
+    // augment Jest's `expect`, which is a different global from Vitest's. Without
+    // the `/vitest` entry every `toBeInTheDocument` is a type error while the
+    // tests themselves pass — the types and the runtime registering the matchers
+    // are two separate steps, and `scripts/test-setup.ts` only does the second.
+    "types": ["vitest/globals", "@testing-library/jest-dom/vitest"]
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

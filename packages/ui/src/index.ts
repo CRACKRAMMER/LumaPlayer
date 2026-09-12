@@ -39,3 +39,8 @@
  */
 
 export { cn } from "./lib/cn";
+
+export { Button, buttonVariants } from "./components/button/button";
+export type { ButtonProps, ButtonSize, ButtonVariant } from "./components/button/button";
+export { IconButton } from "./components/button/icon-button";
+export type { IconButtonProps, IconButtonSize } from "./components/button/icon-button";
