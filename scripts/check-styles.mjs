@@ -2,19 +2,17 @@
 /**
  * Compile the design system's stylesheet with the real Tailwind compiler.
  *
- * `packages/ui/src/styles.test.ts` checks that the Tailwind bridge in
- * `styles.css` agrees with the token schema. It cannot check the thing that
- * actually matters: whether Tailwind *accepts* the bridge. A stylesheet can name
- * every token correctly and still produce no utilities at all, and nothing in
- * the TypeScript suite would notice — Tailwind does not warn about a class it
- * never generated, so an unbridged token renders as an unstyled element and
- * looks like a component bug.
+ * Nothing else can check the thing that actually matters here: whether Tailwind
+ * *accepts* what the stylesheet says. A stylesheet can name every token correctly
+ * and still produce no utilities at all, and no TypeScript test would notice —
+ * Tailwind does not warn about a class it never generated, so an unbridged token
+ * renders as an unstyled element and looks like a component bug.
  *
  * So this runs the compiler. It builds a probe document containing one utility
  * per bridged token, compiles the real `styles.css` against it, and asserts the
  * utilities came out the other side pointing at the right custom property.
  *
- * Two failure modes are worth the whole script:
+ * Three failure modes are worth the whole script:
  *
  *  - **A missing utility.** The bridge stopped registering something — usually a
  *    token renamed in the schema and not in the stylesheet.
@@ -25,6 +23,11 @@
  *    into a layer and every colour in the product silently becomes invalid at
  *    computed-value time. The check below is the only thing standing between
  *    that one-word regression and a very confusing afternoon.
+ *  - **The design system going unscanned.** Deleting `@source "./"` from
+ *    `styles.css` takes a compiled app from ~31 kB of stylesheet to ~9 kB, with
+ *    every class a Luma component uses missing from it — and a successful build,
+ *    because a missing utility is not an error. The page loads, and every button
+ *    is unstyled. See the check near the bottom.
  *
  * ## Why the probe needs its own entry stylesheet
  *
@@ -102,7 +105,16 @@ writeFileSync(
 
 try {
   execFileSync(tailwindBin, ["-i", entryPath, "-o", outPath], {
-    cwd: root,
+    // The probe directory, not the repository root — and that is load-bearing.
+    //
+    // Tailwind's automatic source detection starts from the working directory, so
+    // a compile run from the repository root quietly scans every package,
+    // including the design system, and finds all of its class names on its own.
+    // That hides the failure this check exists for: an app compiles with its own
+    // working directory, and `node_modules` — through which every workspace
+    // package is reached — is ignored, so the design system is invisible to it.
+    // Running from the probe directory puts the compiler in an app's position.
+    cwd: workDir,
     stdio: ["ignore", "ignore", "pipe"],
   });
 } catch (error) {
@@ -152,6 +164,26 @@ if (source.match(/@import\s+"@luma\/tokens\/css"/g)?.length !== 1) {
 // because the rule would still be exactly the shape it is looking for.
 if (!/--color-background:\s*#[0-9a-f]{3,8}/i.test(compiled)) {
   problems.push("tokens.css did not reach the output — @import may not have resolved");
+}
+
+// The design system has to have been scanned for its own class names.
+//
+// This probe's entry stylesheet lives in a temporary directory, so Tailwind's
+// automatic detection — which starts from the CSS file it was given, and ignores
+// `node_modules`, through which every workspace package is reached — sees the
+// temp directory and nothing else. Every class a Luma component uses arrives
+// only because `styles.css` declares `@source "./"` for its own tree.
+//
+// `transition-colors` is not one of the probe's utilities and appears in
+// `components/button/button.tsx`, so its presence in this output can only have
+// come from scanning that file. Measured cost of losing it: an app's stylesheet
+// drops from ~31 kB to ~9 kB, silently, and every Luma component renders bare.
+const COMPONENT_CLASS = "transition-colors";
+if (!new RegExp(`\\.${COMPONENT_CLASS}\\s*[,{]`).test(compiled)) {
+  problems.push(
+    `${COMPONENT_CLASS} is used by Button but was not compiled — is \`@source "./"\` ` +
+      `still in packages/ui/src/styles.css?`,
+  );
 }
 
 if (problems.length > 0) {

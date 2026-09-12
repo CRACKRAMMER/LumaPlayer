@@ -50,27 +50,39 @@
  *
  * ## Sources
  *
- * Tailwind scans for class names starting from the CSS file it was given. This
- * file lives in the design system, so it scans the design system — correct, and
- * not sufficient: an app's own components also use these classes and must be
- * scanned too. The app adds one line to its own entry stylesheet:
+ * Tailwind finds class names by scanning the directory the build runs in, and it
+ * ignores `node_modules` — through which, in a pnpm workspace, every package
+ * here is reached. So when an app compiles this file, the design system is
+ * invisible to it: nothing in the app's source says `bg-accent`, and the file
+ * that does is behind a symlink into an ignored directory.
  *
- *     @import "@luma/ui/styles.css";
- *     @source "../src";
+ * The consequence is silent, which is why it is worth stating twice. Without the
+ * line below, an app's stylesheet compiles from ~31 kB to ~9 kB with every class
+ * a Luma component uses missing from it — and the build still succeeds, because
+ * Tailwind does not warn about a utility it never generated. The page loads and
+ * every button is unstyled. `scripts/check-styles.mjs` fails if this line goes,
+ * and its comment explains how it reproduces an app's situation to do so.
  *
- * The `@source` path is relative to the file containing it, so each app states
- * its own tree rather than the design system guessing at it.
+ * `@source` is relative to the file containing it, so this states the design
+ * system's own tree and no app has to know where the design system lives. An app
+ * needs no `@source` for its own components: those are in the directory the
+ * build runs from, which is scanned automatically.
  *
- * That scan is text-based and has no idea what a test is: pointed at a
- * directory, it harvests class names out of `.test.tsx` literals and comments
- * as readily as out of components. The cost is a few dead rules in the
- * stylesheet — not a bug, but not free either, and worth knowing before you
- * spend an afternoon wondering why `bg-red-500` is in the production CSS. Scope
- * the `@source` globs to what an app actually ships.
+ * The scan is text-based and has no idea what a test is — pointed at a
+ * directory, it harvests class names out of `.test.tsx` literals and comments as
+ * readily as out of components, and every one becomes a rule in the production
+ * stylesheet. The `not` line is the fix for the design system's own tests: its
+ * suite passes class names through `className="px-10"` and asserts on them, and
+ * none of that belongs in what ships. Deleting it is not a correctness bug, only
+ * a few kB of dead CSS — so if the output grows and nobody changed a component,
+ * this is the first place to look.
  */
 
 @import "tailwindcss";
 @import "@luma/tokens/css";
+
+@source "./";
+@source not "./**/*.test.{ts,tsx}";
 
 @theme reference inline {
   /* Surfaces */
