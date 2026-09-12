@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Luma</title>
+    <script>
+      /*
+       * Set the theme before the first paint.
+       *
+       * Identical to `apps/web/index.html`'s, and duplicated rather than shared
+       * because there is nothing to share it with: HTML entry points are not
+       * modules, and a script that had to be fetched would run after the paint
+       * this exists to prevent.
+       *
+       * The two copies are kept honest by `tests/architecture/theme-boot.test.ts`,
+       * which reads both files and asserts each one agrees with
+       * `THEME_ATTRIBUTE` (@luma/tokens) and `THEME_STORAGE_KEY`
+       * (`apps/web/src/lib/theme-store.ts`) — three spellings of two strings, and
+       * the test is the only thing that holds them together.
+       */
+      (function () {
+        try {
+          var stored = localStorage.getItem("luma.theme");
+          if (stored === "light" || stored === "dark" || stored === "system") {
+            document.documentElement.setAttribute("data-theme", stored);
+          }
+        } catch (error) {
+          /* Storage is blocked; the OS preference is a fine answer. */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

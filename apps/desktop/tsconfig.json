@@ -1,0 +1,10 @@
+{
+  // The same shared app config `apps/web` uses, and deliberately not a project
+  // *reference* to it. `tsc -b` over a reference would emit declarations for the
+  // shared application, which is a build artifact nothing consumes — the
+  // desktop app imports `@luma/web` as TypeScript source, exactly as every
+  // package in this repository exports its source, and Vite is what turns it
+  // into a bundle.
+  "extends": "../../tsconfig.app.json",
+  "include": ["src", "vite.config.ts"]
+}

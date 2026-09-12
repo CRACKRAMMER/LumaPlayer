@@ -23,6 +23,7 @@
     "@luma/subtitles": "workspace:*",
     "@luma/tokens": "workspace:*",
     "@luma/ui": "workspace:*",
+    "@luma/web": "workspace:*",
     "@tauri-apps/api": "catalog:",
     "@tauri-apps/plugin-dialog": "catalog:",
     "@tauri-apps/plugin-fs": "catalog:",

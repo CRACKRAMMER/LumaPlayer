@@ -1,0 +1,26 @@
+/*
+ * The desktop app's entry stylesheet.
+ *
+ * ## Why this file exists at all, next to `apps/web/src/styles.css`
+ *
+ * The design system's `@source` lines are relative to the file that contains
+ * them, and the one that matters here is not. Tailwind v4 finds class names by
+ * scanning the *build's working directory* and ignoring `node_modules` — which
+ * is `apps/desktop` when Tauri builds, and the components this app renders are
+ * in `apps/web/src`, reached through a workspace link.
+ *
+ * Nothing about that is discoverable from a build log. Tailwind does not warn
+ * about a class it never generated; the app compiles, ships, and every button
+ * arrives unstyled. `packages/ui/src/styles.css` documents the same failure for
+ * the same reason, one directory further away.
+ *
+ * So the import is the design system's, and the extra `@source` is the shared
+ * application's. The second line is the whole reason this file is not a copy of
+ * the web one.
+ */
+
+@import "@luma/media-ui/styles.css";
+
+/* The shared application, which the build's working directory does not contain. */
+@source "../../web/src";
+@source not "../../web/src/**/*.test.{ts,tsx}";
