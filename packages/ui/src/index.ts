@@ -133,3 +133,51 @@ export {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "./components/overlays/context-menu";
+
+// --- forms ---
+//
+// `sliderPartClasses` and `inputControlClasses` are exported for the same reason
+// `buttonVariants` is: the sibling components that build on them must share one
+// definition of what a track or a field looks like, and an export is the only
+// way to share it that a compiler can check. Whether a caller ever uses them is
+// their business.
+export { Slider, sliderPartClasses } from "./components/slider/slider";
+export { RangeSlider } from "./components/slider/range-slider";
+
+export { Switch } from "./components/toggle/switch";
+export type { SwitchProps } from "./components/toggle/switch";
+export { Checkbox } from "./components/toggle/checkbox";
+export type { CheckboxProps } from "./components/toggle/checkbox";
+export { Radio, RadioGroup } from "./components/toggle/radio";
+export type { RadioGroupProps, RadioProps } from "./components/toggle/radio";
+export { Toggle } from "./components/toggle/toggle";
+export type { ToggleSize } from "./components/toggle/toggle";
+
+export { TextField, inputControlClasses } from "./components/input/text-field";
+export type { TextFieldProps } from "./components/input/text-field";
+export { SearchField } from "./components/input/search-field";
+
+// --- feedback ---
+//
+// `ToastProvider` renders its own viewport rather than portalling one, so there
+// is one element to mount and no assumption about `document.body`. The queue is
+// per-provider and not a module-level singleton: this package has to be liftable
+// into an unrelated React app, and importing it must not create global state.
+// `DEFAULT_TOAST_LIMIT` and `DEFAULT_TOAST_DURATION` are exported because a
+// caller that disagrees with either should be able to say so by name.
+export { EmptyState } from "./components/feedback/empty-state";
+export { Progress } from "./components/feedback/progress";
+export type { ProgressVariant } from "./components/feedback/progress";
+export { Skeleton } from "./components/feedback/skeleton";
+export type { SkeletonShape } from "./components/feedback/skeleton";
+export { StatusIndicator } from "./components/feedback/status-indicator";
+export type { StatusState } from "./components/feedback/status-indicator";
+export {
+  DEFAULT_TOAST_DURATION,
+  DEFAULT_TOAST_LIMIT,
+  Toast,
+  ToastProvider,
+  ToastViewport,
+  useToast,
+} from "./components/feedback/toast";
+export type { ToastVariant, ToastViewportProps } from "./components/feedback/toast";
