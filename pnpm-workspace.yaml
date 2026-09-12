@@ -64,6 +64,11 @@ catalog:
   "@testing-library/dom": ^10.4.1
   "@testing-library/jest-dom": ^7.0.1
   "@playwright/test": ^1.63.0
+  # ESLint's TypeScript parser chain. Babel rather than typescript-eslint
+  # because TypeScript 7 is the native port and ships no compiler API for the
+  # parser to drive; see docs/DEVELOPMENT.md.
+  "@babel/core": ^8.0.5
+  "@babel/eslint-parser": ^8.0.5
 
 minimumReleaseAgeExclude:
   - hls.js@1.7.3

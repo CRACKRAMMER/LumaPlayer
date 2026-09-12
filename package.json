@@ -2,7 +2,7 @@
   "name": "luma",
   "version": "0.1.0",
   "private": true,
-  "description": "Luma — a web-first, desktop-enhanced cross-platform local media player and library.",
+  "description": "Luma \u2014 a web-first, desktop-enhanced cross-platform local media player and library.",
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@12.4.1",
@@ -32,6 +32,8 @@
     "clean": "node scripts/clean.mjs"
   },
   "devDependencies": {
+    "@babel/core": "catalog:",
+    "@babel/eslint-parser": "catalog:",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "catalog:",
     "@testing-library/dom": "catalog:",

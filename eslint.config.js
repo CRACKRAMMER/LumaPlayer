@@ -1,21 +1,74 @@
 import js from "@eslint/js";
 import globals from "globals";
 import reactHooks from "eslint-plugin-react-hooks";
+import babelParser from "@babel/eslint-parser";
 
 /**
  * Luma lint configuration.
  *
- * Scope note: the toolchain runs TypeScript 7, which `typescript-eslint`
- * (8.x) cannot parse yet — its peer range stops at `<6.1.0`. Rather than pin
- * the compiler to an older major, ESLint owns only what it can do without a
- * type-aware parser (syntax, React rules, import boundaries), and `tsc
- * --strict` owns type correctness. Type-aware lint rules are deliberately not
- * configured here; see docs/DEVELOPMENT.md § Toolchain.
+ * ## Why Babel parses TypeScript here
  *
- * The `no-restricted-imports` blocks below are load-bearing: they enforce the
- * dependency direction documented in docs/ARCHITECTURE.md § Dependency Rules,
- * so layering cannot rot silently.
+ * The toolchain runs TypeScript 7, which is the native (Go) port: its package
+ * exports `lib/version.cjs` as the main entry and ships no compiler API at all.
+ * `typescript-eslint` drives that API, so it cannot run against it — its peer
+ * range stopping at `<6.1.0` is a symptom, not the cause, and no version bump
+ * fixes it. `@babel/eslint-parser` strips the type syntax and yields an AST
+ * good enough for every rule below, none of which needs type information.
+ *
+ * The tradeoff is explicit: rules that need the type checker
+ * (`no-floating-promises`, `no-misused-promises`, `consistent-type-imports`,
+ * …) are not available. `tsc --strict` covers type *correctness*; this file
+ * covers syntax, React, and — most importantly — the import boundaries below.
+ *
+ * ## The boundaries are load-bearing
+ *
+ * The `no-restricted-imports` blocks enforce the dependency direction in
+ * docs/ARCHITECTURE.md § Dependency Rules. They are the only automated defence
+ * against the layering rotting, so if this file stops parsing TypeScript the
+ * *entire* architecture guarantee silently disappears — which is exactly what
+ * happened once already. `pnpm lint` must therefore never be run with a
+ * parser that cannot read the files it is pointed at.
  */
+
+/**
+ * Babel parser options for TypeScript.
+ *
+ * The type syntax is enabled through `parserOpts.plugins`, not through
+ * `@babel/preset-typescript`. That is not a style choice: when `babelrc` and
+ * `configFile` are both false, `@babel/eslint-parser` skips `@babel/core`
+ * entirely and calls `@babel/parser` directly with exactly
+ * `getParserPlugins(babelOptions)` — which reads `parserOpts.plugins` and
+ * nothing else. Presets passed here would be silently ignored and every
+ * TypeScript file would fail to parse.
+ *
+ * `.ts` and `.tsx` need different plugin options (`isTSX` decides whether `<`
+ * opens a type argument or a JSX element), so they get separate config blocks.
+ * The `estree` plugin ESLint requires is prepended by the parser itself.
+ */
+const babelParserOptions = (isTSX) => ({
+  babelrc: false,
+  configFile: false,
+  sourceType: "module",
+  parserOpts: {
+    plugins: [
+      ["typescript", { isTSX, disallowAmbiguousJSXLike: isTSX }],
+      "jsx",
+    ],
+  },
+});
+
+/**
+ * Shared rule overrides for TypeScript.
+ *
+ * `no-undef` and `no-unused-vars` cannot work on TypeScript: the parser strips
+ * the types, so type-only globals look undefined and Babel emits no scope
+ * binding for a `declare`d name. `tsc --strict` owns both.
+ */
+const typescriptRules = {
+  "no-undef": "off",
+  "no-unused-vars": "off",
+  "no-useless-constructor": "off",
+};
 export default [
   {
     ignores: [
@@ -47,9 +100,33 @@ export default [
       eqeqeq: ["error", "always", { null: "ignore" }],
       "prefer-const": "error",
       "no-var": "error",
-      "no-undef": "off", // TypeScript handles this; the base parser cannot see type-only globals.
-      "no-unused-vars": "off", // ditto — `tsc --noUnusedLocals` covers it.
     },
+  },
+
+  // TypeScript files get the Babel parser and a TS-aware rule set.
+  {
+    files: ["**/*.ts"],
+    languageOptions: {
+      parser: babelParser,
+      parserOptions: {
+        requireConfigFile: false,
+        ecmaFeatures: { jsx: true },
+        babelOptions: babelParserOptions(false),
+      },
+    },
+    rules: typescriptRules,
+  },
+  {
+    files: ["**/*.tsx"],
+    languageOptions: {
+      parser: babelParser,
+      parserOptions: {
+        requireConfigFile: false,
+        ecmaFeatures: { jsx: true },
+        babelOptions: babelParserOptions(true),
+      },
+    },
+    rules: typescriptRules,
   },
 
   // React packages

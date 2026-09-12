@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "//": "Base config for workspace packages. Packages expose TypeScript source through their `exports` map (see ARCHITECTURE.md § Build Strategy), so `tsc` is used for type checking rather than for producing the runtime artifact. Vite and Vitest transpile the same source directly.",
+  "//": "Base config for workspace packages. Each package extends this file and overrides `include` with its own `src`. Packages expose TypeScript source through their `exports` map (see ARCHITECTURE.md \u00a7 Build Strategy), so `tsc` is used for type checking rather than for producing the runtime artifact. Vite and Vitest transpile the same source directly. `pnpm typecheck` runs each package's own config; the `include` below exists so a root-level `tsc -p .` also works.",
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "composite": false,
@@ -8,5 +8,13 @@
     "declarationMap": false,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/*/src/**/*.tsx",
+    "apps/*/src/**/*.ts",
+    "apps/*/src/**/*.tsx",
+    "tests/**/*.ts",
+    "tests/**/*.tsx",
+    "e2e/**/*.ts"
+  ]
 }
