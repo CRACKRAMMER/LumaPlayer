@@ -418,6 +418,9 @@ importers:
       '@luma/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@luma/web':
+        specifier: workspace:*
+        version: link:../web
       '@tauri-apps/api':
         specifier: 'catalog:'
         version: 2.11.1
@@ -494,6 +497,9 @@ importers:
       '@luma/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      lucide-react:
+        specifier: 'catalog:'
+        version: 1.45.0(react@19.3.0)
       react:
         specifier: 'catalog:'
         version: 19.3.0

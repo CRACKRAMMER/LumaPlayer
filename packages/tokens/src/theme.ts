@@ -51,6 +51,19 @@ export type ResolvedTheme = (typeof RESOLVED_THEMES)[number];
  */
 export const THEME_ATTRIBUTE = "data-theme";
 
+/**
+ * The `localStorage` key an application remembers the chosen mode under.
+ *
+ * Here for the same reason as `THEME_ATTRIBUTE`, and it is the same drift with
+ * one more copy: every app shell inlines a pre-paint script that reads this key
+ * before any module can run, and there is now one such script per application.
+ * The *mechanism* stays out of this package — no storage is touched here, and
+ * persisting a mode is still the application's job — but the string is a fact
+ * about the product rather than about any one shell, and three copies of it in
+ * three HTML files is how they drift apart.
+ */
+export const THEME_STORAGE_KEY = "luma.theme";
+
 /** Detaches whatever `applyTheme` subscribed. Safe to call more than once. */
 export type ThemeCleanup = () => void;
 

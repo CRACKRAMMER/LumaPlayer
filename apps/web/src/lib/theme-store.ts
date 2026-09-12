@@ -1,3 +1,4 @@
+import { THEME_STORAGE_KEY } from "@luma/tokens";
 import type { ThemeMode } from "@luma/tokens";
 import type { ThemeStore } from "@luma/ui/theme";
 
@@ -8,10 +9,17 @@ import type { ThemeStore } from "@luma/ui/theme";
  * the whole adapter, which is the point of the port being structural rather than
  * an interface both sides import.
  *
- * The key is duplicated in `index.html`'s pre-paint script, which runs before any
- * module and so cannot import it. `theme-boot.test.ts` asserts the two agree.
+ * ## Why the key comes from `@luma/tokens` and the adapter does not
+ *
+ * The key is duplicated by `index.html`'s pre-paint script, which runs before any
+ * module and so cannot import it; `theme-boot.test.ts` asserts the two agree. The
+ * adapter is not duplicated by anything — it *is* the thing that would be shared
+ * if sharing it were right, and both `@luma/tokens` and `@luma/ui` say in their
+ * own headers that persistence is the application's job, not theirs. An
+ * application's persistence is one object literal; a package that owned it would
+ * be a package that had decided what storage is.
  */
-export const THEME_STORAGE_KEY = "luma.theme";
+export { THEME_STORAGE_KEY };
 
 /**
  * Reading and writing both throw in a browser with storage blocked, and

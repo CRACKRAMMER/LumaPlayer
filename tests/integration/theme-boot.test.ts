@@ -1,14 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { THEME_ATTRIBUTE, THEME_MODES } from "@luma/tokens";
+import { THEME_ATTRIBUTE, THEME_MODES, THEME_STORAGE_KEY } from "@luma/tokens";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-// A test reaching into an app, which is allowed in this direction: the rule that
-// matters is that no *package* imports an application. The constant is imported
-// rather than repeated so that this file tests the duplication rather than
-// adding a third copy of it.
-import { THEME_STORAGE_KEY } from "../../apps/web/src/lib/theme-store";
 
 /**
  * The theme is applied twice, by design, and the two have to agree.
@@ -16,13 +10,18 @@ import { THEME_STORAGE_KEY } from "../../apps/web/src/lib/theme-store";
  * `index.html` sets the attribute in an inline script before any module runs —
  * `useTheme` cannot, because by the time React mounts the browser has painted,
  * and a user who chose dark on a light desktop sees a white flash. The script is
- * therefore the one place in the app that cannot import `THEME_ATTRIBUTE` or
- * `THEME_STORAGE_KEY`, so both strings exist twice.
+ * therefore the one place in the application that cannot import
+ * `THEME_ATTRIBUTE` or `THEME_STORAGE_KEY`, so both strings exist twice: once in
+ * `@luma/tokens`, once as a literal inside the HTML.
  *
  * Nothing else checks that. A compiler cannot: they are strings in different
- * languages. The failure is silent and narrow — rename the key in the app and the
- * script finds nothing, sets nothing, and the flash comes back for exactly the
- * users it was written for.
+ * languages. The failure is silent and narrow — rename the key in the package and
+ * the script finds nothing, sets nothing, and the flash comes back for exactly
+ * the users it was written for.
+ *
+ * This file imports the constants from `@luma/tokens` rather than through an
+ * application's module, which is also what the architecture tests require: the
+ * repository root is not allowed to depend on an application.
  *
  * So this runs the script. Not a regex over its text, which would pass against
  * `setAttribute("data-themeeee", ...)`, but `new Function(script)` against the

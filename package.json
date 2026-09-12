@@ -28,6 +28,7 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "styles:check": "node scripts/check-styles.mjs",
+    "icons": "node scripts/generate-icons.mjs",
     "fixtures": "node scripts/generate-fixtures.mjs",
     "verify": "pnpm lint && pnpm typecheck && pnpm styles:check && pnpm test",
     "clean": "node scripts/clean.mjs"

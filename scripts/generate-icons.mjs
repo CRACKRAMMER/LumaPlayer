@@ -1,16 +1,40 @@
 /**
- * Draw Luma's application icon, and write it as a 1024×1024 PNG.
+ * Draw Luma's application icon, at every size the two shells ask for.
  *
  * ## Why this draws pixels instead of shipping a PNG
  *
  * A committed binary is a thing nobody can review and nobody can change: the
  * only way to alter it is to open an image editor, and the only way to know what
- * it contains is to look at it. This is forty lines of arithmetic that produce a
- * deterministic file, so the icon is code like everything else — the shape is
- * legible in the diff, and adjusting the accent colour is a one-line change.
+ * it contains is to look at it. This is a few dozen lines of arithmetic that
+ * produce deterministic files, so the icon is code like everything else — the
+ * shape is legible in the diff, and the palette comes from the design tokens
+ * rather than from a colour picker (see `readPalette`).
  *
- * `pnpm tauri icon` then derives every size and format the bundles need
- * (`.icns`, `.ico`, the PNG set, the Windows Store logos) from this one file.
+ * ## Who consumes what
+ *
+ *  - `src-tauri/icons/source.png` (1024) is the master. `pnpm tauri icon`
+ *    derives every size and format the desktop bundles need — `.icns`, `.ico`,
+ *    the PNG set, the Windows Store logos — from that one file.
+ *  - `apps/web/public/icon-192.png`, `icon-512.png` and `maskable-512.png` are
+ *    what `manifest.webmanifest` names, and what a browser paints on a home
+ *    screen or an install prompt. `apple-touch-icon.png` is what iOS reads,
+ *    which looks for that exact filename and ignores the manifest.
+ *
+ * ## Why every size is rendered rather than downscaled
+ *
+ * Rendering is a signed-distance field, so each size is evaluated at its own
+ * resolution and the edges are antialiased against *that* pixel grid. A 512
+ * downsampled from 1024 is a resampled photograph of a shape; this is the shape.
+ * It costs one pass per target and removes a resampling step nobody would ever
+ * have checked.
+ *
+ * ## The maskable icon is a different drawing
+ *
+ * A maskable icon is cropped by the launcher to whatever shape the platform
+ * wants — a circle, a squircle, a teardrop — and only the middle 80% is
+ * guaranteed to survive. The same plate that fills the frame nicely at 1024
+ * would lose its corners, so the maskable target draws the plate inset inside
+ * that safe area instead of at the edge.
  *
  * ## Why there is no PNG encoder here
  *
@@ -20,29 +44,91 @@
  * makes this a straight transcription rather than an encoder.
  */
 
-import { deflateSync } from 'node:zlib';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { deflateSync } from "node:zlib";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const SIZE = 1024;
-const OUTPUT = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  '../src-tauri/icons/source.png',
-);
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
- * The palette, read from the design tokens' own values rather than retyped.
+ * Every icon this script writes.
  *
- * These are `@luma/tokens`' dark-surface and accent colours. Duplicated as
- * numbers because tokens are CSS custom properties and a PNG encoder cannot
- * read CSS; `check-styles.mjs` is where drift between the two would surface, and
- * an icon whose accent no longer matches the app is a thing a person notices.
+ * `extent` is how much of the half-width the plate fills. 0.94 is a plate that
+ * nearly touches the frame — right for a launcher that shows the whole square.
+ * 0.72 is the safe area a maskable icon is cropped to, and is what Android
+ * needs to not cut the corners off.
  */
-const BACKGROUND = [0x0b, 0x0d, 0x12];
-const RIM = [0x2a, 0x2f, 0x3d];
-const ACCENT = [0xf5, 0x9e, 0x0b];
-const ACCENT_HI = [0xff, 0xd0, 0x66];
+const TARGETS = [
+  { file: "src-tauri/icons/source.png", size: 1024, extent: 0.94 },
+  { file: "apps/web/public/icon-192.png", size: 192, extent: 0.94 },
+  { file: "apps/web/public/icon-512.png", size: 512, extent: 0.94 },
+  { file: "apps/web/public/maskable-512.png", size: 512, extent: 0.72 },
+  { file: "apps/web/public/apple-touch-icon.png", size: 180, extent: 0.94 },
+];
+
+/**
+ * The palette, read out of the design tokens rather than retyped.
+ *
+ * An icon is the one piece of the product that is *only* colour: there is no
+ * layout, no type, no interaction to say what it belongs to, so an accent that
+ * has drifted from the app's is not a detail — it is the whole mark being wrong.
+ * Retyping four hex values here would compile, ship, and be noticed by nobody
+ * until someone put the icon next to the app.
+ *
+ * It reads `tokens.css` rather than importing `schema.ts`, because this script
+ * is plain Node with no build step and no TypeScript loader; `tokens.css` is the
+ * committed rendering of the schema (`css.test.ts` fails the moment the two
+ * disagree), and `check-styles.mjs` reads the same file the same way.
+ *
+ * Dark rather than light, because an application icon is not themed: it is one
+ * image, shown against whatever the launcher paints, and dark is the palette the
+ * player is in whenever it is playing something — which is the moment the icon
+ * is on screen.
+ */
+function readPalette() {
+  const css = readFileSync(resolve(ROOT, "packages/tokens/src/tokens.css"), "utf8")
+    // Comments first: the file's own header shows `[data-theme="dark"] { … }` as
+    // an example of how to override a token, and that example is the first thing
+    // a naive search finds. `check-styles.mjs` strips them for the same reason.
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+
+  // The attribute block, not the `prefers-color-scheme` one. Both hold the same
+  // declarations, and the first is the one this reaches.
+  const block = /\[data-theme="dark"\]\s*\{([\s\S]*?)\}/.exec(css);
+  if (block === null) {
+    throw new Error('tokens.css has no [data-theme="dark"] block to take the icon palette from');
+  }
+
+  const declared = new Map();
+  for (const declaration of block[1].split(";")) {
+    const colon = declaration.indexOf(":");
+    if (colon < 0) continue;
+    declared.set(declaration.slice(0, colon).trim(), declaration.slice(colon + 1).trim());
+  }
+
+  return (name) => {
+    const value = declared.get(name);
+    if (value === undefined) {
+      throw new Error(`tokens.css's dark theme declares no ${name}`);
+    }
+    const hex = /^#([0-9a-f]{6})$/.exec(value);
+    if (hex === null) {
+      throw new Error(`${name} is ${value}, which is not a #rrggbb colour an icon can blend`);
+    }
+    const digits = hex[1];
+    return [0, 2, 4].map((at) => Number.parseInt(digits.slice(at, at + 2), 16));
+  };
+}
+
+const palette = readPalette();
+const BACKGROUND = palette("--color-background");
+const SURFACE = palette("--color-surface");
+const RIM = palette("--color-border");
+const ACCENT = palette("--color-accent");
+/** The glyph's highlight: the accent lifted toward white, so it reads as metal
+ * rather than as flat colour. Derived, so any accent gets a lit edge. */
+const ACCENT_HI = blend(ACCENT, [255, 255, 255], 0.45);
 
 /** A rounded square's signed distance, negative inside. */
 function roundedSquareDistance(x, y, half, radius) {
@@ -118,35 +204,53 @@ function blend(base, top, alpha) {
   ];
 }
 
-const GLYPH = buildTriangle(SIZE * 0.42);
+/**
+ * One drawing, at one size.
+ *
+ * Everything geometric is expressed as a fraction of `size`, so the shape is
+ * identical at 180 and at 1024 and only the sampling changes. The glyph is built
+ * per size because its own edges have to land on that size's pixel grid.
+ */
+function draw(size, extent) {
+  const half = size / 2;
+  const glyph = buildTriangle(size * 0.42);
+  const pixels = new Array(size * size);
 
-/** One pixel of the icon, as `[r, g, b, a]`. */
-function pixel(px, py) {
-  const half = SIZE / 2;
-  // Sample at the pixel centre, so the shape is not offset by half a pixel.
-  const x = px - half + 0.5;
-  const y = py - half + 0.5;
+  for (let py = 0; py < size; py += 1) {
+    for (let px = 0; px < size; px += 1) {
+      // Sample at the pixel centre, so the shape is not offset by half a pixel.
+      const x = px - half + 0.5;
+      const y = py - half + 0.5;
 
-  const plate = roundedSquareDistance(x, y, half * 0.94, SIZE * 0.2);
-  const plateCoverage = coverage(plate);
-  if (plateCoverage <= 0) return [0, 0, 0, 0];
+      const plate = roundedSquareDistance(x, y, half * extent, size * 0.2);
+      const plateCoverage = coverage(plate);
+      if (plateCoverage <= 0) {
+        pixels[py * size + px] = [0, 0, 0, 0];
+        continue;
+      }
 
-  // The plate: a vertical gradient of the surface colour, with a rim one pixel
-  // wide so the icon reads as an object rather than as a hole in the launcher.
-  const t = (y + half) / SIZE;
-  let colour = blend(BACKGROUND, [0x16, 0x1a, 0x24], t);
-  const rim = Math.abs(plate) - SIZE * 0.004;
-  colour = blend(colour, RIM, coverage(rim));
+      // The plate: a vertical gradient from the page colour to the panel colour,
+      // with a rim one pixel wide so the icon reads as an object rather than as
+      // a hole in the launcher. The rim is a fraction of the *size*, so it stays
+      // visually one pixel-ish at every target rather than vanishing at 180.
+      const t = (y + half) / size;
+      let colour = blend(BACKGROUND, SURFACE, t);
+      const rim = Math.abs(plate) - size * 0.004;
+      colour = blend(colour, RIM, coverage(rim));
 
-  // The glyph: a play triangle with a soft highlight along its upper edge, so
-  // it reads as warm metal rather than as flat orange.
-  const glyphCoverage = coverage(triangleDistance(GLYPH, x, y));
-  if (glyphCoverage > 0) {
-    const highlight = Math.min(Math.max(0.5 - (y + SIZE * 0.1) / (SIZE * 0.5), 0), 1);
-    colour = blend(colour, blend(ACCENT, ACCENT_HI, highlight * 0.7), glyphCoverage);
+      // The glyph: a play triangle with a soft highlight along its upper edge,
+      // so it reads as warm metal rather than as flat orange.
+      const glyphCoverage = coverage(triangleDistance(glyph, x, y));
+      if (glyphCoverage > 0) {
+        const highlight = Math.min(Math.max(0.5 - (y + size * 0.1) / (size * 0.5), 0), 1);
+        colour = blend(colour, blend(ACCENT, ACCENT_HI, highlight * 0.7), glyphCoverage);
+      }
+
+      pixels[py * size + px] = [colour[0], colour[1], colour[2], Math.round(plateCoverage * 255)];
+    }
   }
 
-  return [colour[0], colour[1], colour[2], Math.round(plateCoverage * 255)];
+  return pixels;
 }
 
 /** Encode RGBA rows as a PNG. */
@@ -169,7 +273,7 @@ function encodePng(pixels, size) {
   const chunk = (type, data) => {
     const length = Buffer.alloc(4);
     length.writeUInt32BE(data.length);
-    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
     const crc = Buffer.alloc(4);
     crc.writeUInt32BE(crc32(body) >>> 0);
     return Buffer.concat([length, body, crc]);
@@ -186,9 +290,9 @@ function encodePng(pixels, size) {
 
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(raw, { level: 9 })),
-    chunk('IEND', Buffer.alloc(0)),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw, { level: 9 })),
+    chunk("IEND", Buffer.alloc(0)),
   ]);
 }
 
@@ -217,34 +321,48 @@ function crc32(buffer) {
  * Assert the glyph is a solid, and not the outline of one.
  *
  * This exists because the first version of the shape arithmetic produced
- * exactly that — a hollow triangle with a warm one-pixel border, which looks
- * intentional in a 64-pixel preview and is obviously wrong at 1024. A check
- * that the middle of the glyph is the accent colour is three lines, and it is
- * the difference between noticing and shipping it.
+ * exactly that — a hollow triangle with a one-pixel border, which looks
+ * intentional in a 64-pixel preview and is obviously wrong at 1024.
+ *
+ * The property asserted is *which* colour the centre is, not what that colour
+ * is: the first draft of this checked "red above green above blue", which was
+ * true of the amber glyph it was written against and false of every violet one.
+ * A test that only passes for the palette it was written beside is not a test of
+ * the shape. So the centre has to be nearer the accent than either plate colour,
+ * which is exactly the difference between a filled glyph and a hollow one and
+ * holds whatever the accent happens to be.
  */
-function assertGlyphIsSolid(pixels) {
-  const centre = pixels[Math.floor(SIZE / 2) * SIZE + Math.floor(SIZE / 2)];
+function assertGlyphIsSolid(pixels, size) {
+  const centre = pixels[Math.floor(size / 2) * size + Math.floor(size / 2)];
   const [r, g, b, a] = centre;
   if (a !== 255) {
     throw new Error(`the icon's centre must be opaque, got alpha ${a}`);
   }
-  // Warm: red above green above blue, which no shade of the plate colour is.
-  if (!(r > g && g > b && r > 0x80)) {
+
+  const distanceTo = (colour) => Math.hypot(r - colour[0], g - colour[1], b - colour[2]);
+  // The glyph carries a highlight, so the centre is the accent lit slightly —
+  // never exactly it. Nearest-of-three is the comparison that does not care.
+  const glyph = distanceTo(ACCENT);
+  const plate = Math.min(distanceTo(BACKGROUND), distanceTo(SURFACE));
+  if (glyph >= plate) {
     throw new Error(
-      `the glyph's centre must be the accent colour, got rgb(${r}, ${g}, ${b}) — ` +
-        'a hollow glyph would read as the plate here',
+      `the icon's centre must be the glyph, got rgb(${r}, ${g}, ${b}) — ` +
+        `${glyph.toFixed(0)} from the accent against ${plate.toFixed(0)} from the plate, ` +
+        "which is what a hollow glyph looks like",
     );
   }
 }
 
-const pixels = new Array(SIZE * SIZE);
-for (let y = 0; y < SIZE; y += 1) {
-  for (let x = 0; x < SIZE; x += 1) {
-    pixels[y * SIZE + x] = pixel(x, y);
-  }
-}
-assertGlyphIsSolid(pixels);
+for (const target of TARGETS) {
+  const pixels = draw(target.size, target.extent);
+  // Every target, not just the master: the check is three comparisons, and the
+  // failure it catches — a hollow glyph — renders at 180 as a coloured blob
+  // that looks fine at a glance. It was caught at 1024, once, which is exactly
+  // the size nobody looks at.
+  assertGlyphIsSolid(pixels, target.size);
 
-mkdirSync(dirname(OUTPUT), { recursive: true });
-writeFileSync(OUTPUT, encodePng(pixels, SIZE));
-process.stdout.write(`Wrote ${OUTPUT}\n`);
+  const output = resolve(ROOT, target.file);
+  mkdirSync(dirname(output), { recursive: true });
+  writeFileSync(output, encodePng(pixels, target.size));
+  process.stdout.write(`Wrote ${target.file} (${String(target.size)}px)\n`);
+}
