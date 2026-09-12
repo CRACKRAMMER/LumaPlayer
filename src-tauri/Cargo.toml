@@ -1,21 +1,23 @@
-# The Rust workspace behind Luma's desktop build.
+# The Rust side of Luma's desktop build.
 #
-# Two crates, and the split is the point. `luma-media` holds everything that
-# decides *what to run and what to allow* — argv construction, path guards, URL
-# scheme rules, size caps — and depends on nothing but serde. `luma-desktop`,
-# added at the workspace root, is the Tauri shell that exposes those decisions
-# over IPC.
+# This manifest is both the workspace root and the Tauri application package,
+# which is what the Tauri CLI expects to find at `src-tauri/Cargo.toml`. The
+# three crates below it are the split that matters:
 #
-# Why not one crate: the Tauri shell cannot be built or tested without
-# webkit2gtk, GTK and a running display stack. The security-critical logic
-# happens to be exactly the part that does not need any of them, so putting it
-# behind the Tauri dependency would mean the guards could only be tested on a
-# machine that can already link a GUI — and never in the CI container § 109
-# describes. `cargo test -p luma-media` needs no system libraries at all.
+#   luma-media   argv construction, path guards, URL scheme rules, size caps
+#   luma-stream  the opaque-id registry and byte-range logic
+#   luma-desktop this package — the IPC boundary and nothing else
 #
-# The cost is one extra Cargo.toml. The benefit is that the argv builder and the
-# traversal guard have real, runnable tests rather than a `#[cfg(test)]` module
-# nobody can execute.
+# Why the split: the Tauri shell cannot be built or tested without webkit2gtk,
+# GTK and a running display stack. The security-critical logic happens to be
+# exactly the part that does not need any of them, so putting it behind the
+# Tauri dependency would mean the guards could only be tested on a machine that
+# can already link a GUI — and never in the CI container § 109 describes.
+# `cargo test -p luma-media` needs no system libraries at all.
+#
+# The cost is two extra Cargo.toml files. The benefit is that the argv builder
+# and the traversal guard have real, runnable tests rather than a `#[cfg(test)]`
+# module nobody can execute.
 
 [workspace]
 resolver = "2"
@@ -31,3 +33,68 @@ repository = "https://github.com/luma-player/luma"
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+luma-media = { path = "crates/luma-media" }
+luma-stream = { path = "crates/luma-stream" }
+
+[package]
+name = "luma-desktop"
+description = "Luma for the desktop: the web application, hosted by Tauri 2."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# The Tauri CLI and the bundler read this; the frontend never does.
+default-run = "luma-desktop"
+
+# `staticlib` and `cdylib` are for mobile targets, which Luma does not build
+# yet. They are listed because Tauri's own template lists them and a missing
+# crate-type is a confusing failure to diagnose on the day someone tries.
+[lib]
+name = "luma_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+# File and folder pickers. The dialog is native, so the path it returns is one
+# the user chose with their own hands — which is what makes it the *only* thing
+# Luma grants the media registry access to.
+tauri-plugin-dialog = "2"
+# OS integration: media keys, the app's own file associations, "Open With".
+tauri-plugin-opener = "2"
+
+luma-media.workspace = true
+luma-stream.workspace = true
+
+serde.workspace = true
+serde_json.workspace = true
+
+# Subprocess handling for the media tools. `tokio::process` rather than
+# `std::process` for one reason: a timeout. § 54 and § 66 both require that a
+# run-away ffmpeg is killed rather than waited on, and `std::process::Child` has
+# no way to express a deadline — the hand-rolled version is a poll loop that has
+# to get zombie reaping right. `kill_on_drop` plus `tokio::time::timeout` is the
+# whole of it.
+# `macros` is not optional: `tokio::select!` is what expresses "whichever of
+# these four things happens first", and without it the cancellation and the
+# deadline in `tool_run` would have to be written as nested `timeout`s and a
+# poll loop — which is the thing that module exists to avoid.
+tokio = { version = "1", features = ["process", "sync", "time", "rt", "io-util", "macros"] }
+
+[features]
+# Tauri's `custom-protocol` feature serves the frontend from the binary instead
+# of a dev server. Enabled by `tauri build`, never by `tauri dev`.
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+# A desktop player is a long-running interactive app, not a batch tool: compile
+# time and binary size are cheap next to a stutter during playback.
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

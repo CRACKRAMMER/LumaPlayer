@@ -196,21 +196,47 @@ pub enum AudioCodec {
 // Requests
 // ---------------------------------------------------------------------------
 
+/// What to inspect: a file on this machine, or a URL the user opened.
+///
+/// An enum rather than a string with a `is_url` test at the call site, because
+/// the two are validated by different rules and are *allowed* different
+/// protocols. A single `String` field would invite one check that is wrong for
+/// one of them — and the wrong one is the URL, which is the case § 67 is about.
+#[derive(Debug, Clone)]
+pub enum ProbeInput {
+    /// Absolute path to a file on this machine. A relative path is refused.
+    File(PathBuf),
+    /// An `http` or `https` URL. Any other scheme is refused by
+    /// [`crate::url::assert_fetchable_source`], and a URL is always probed with
+    /// [`NetworkAccess::Remote`] whatever the caller asked for.
+    Url(String),
+}
+
 /// Parameters for one ffprobe run.
 #[derive(Debug, Clone)]
 pub struct ProbeRequest {
-    /// Absolute path to the file to inspect. A relative path is refused.
-    pub input: PathBuf,
-    /// Whether the tools may reach the network for this input.
+    /// The file or URL to inspect.
+    pub input: ProbeInput,
+    /// Whether the tools may reach the network. Ignored for a URL, which always
+    /// may — a URL that could not be fetched is not a thing to probe.
     pub network: NetworkAccess,
 }
 
 impl ProbeRequest {
     /// The argument list for one `ffprobe` run. Never includes a shell.
     pub fn argv(&self) -> Result<Vec<OsString>, MediaError> {
-        self.input_checked()?;
+        let input = match &self.input {
+            ProbeInput::File(path) => {
+                assert_safe_input(path)?;
+                path.clone().into_os_string()
+            }
+            ProbeInput::Url(url) => {
+                crate::url::assert_fetchable_source(url)?;
+                OsString::from(url)
+            }
+        };
 
-        let mut argv = self.base();
+        let mut argv = self.base(self.effective_network());
         // `-show_error` makes a failure produce JSON on stdout rather than only
         // text on stderr, so the caller parses one format for both outcomes.
         argv.extend(strings(&[
@@ -223,20 +249,31 @@ impl ProbeRequest {
             "-show_chapters",
             "-show_error",
         ]));
-        argv.push(self.input.clone().into_os_string());
+        argv.push(input);
         Ok(argv)
     }
 
-    fn input_checked(&self) -> Result<(), MediaError> {
-        assert_safe_input(&self.input)
+    /// The network access this run actually gets.
+    ///
+    /// Not simply [`ProbeRequest::network`]: a URL is unreachable without the
+    /// web protocols, so honouring a caller that asked for `LocalOnly` would
+    /// produce a guaranteed failure rather than a safer run. Widening here is
+    /// safe in the direction that matters — the whitelist still excludes
+    /// `concat`, `subfile` and the rest — and it removes a way for the two
+    /// fields to disagree.
+    fn effective_network(&self) -> NetworkAccess {
+        match self.input {
+            ProbeInput::Url(_) => NetworkAccess::Remote,
+            ProbeInput::File(_) => self.network,
+        }
     }
 
-    fn base(&self) -> Vec<OsString> {
+    fn base(&self, network: NetworkAccess) -> Vec<OsString> {
         // `-nostdin` first, on every invocation: without it ffmpeg reads the
         // parent's stdin, which in a desktop app is either nothing or a
         // terminal the user is typing into.
         let mut argv = strings(&["-nostdin", "-hide_banner", "-protocol_whitelist"]);
-        argv.push(OsString::from(self.network.whitelist()));
+        argv.push(OsString::from(network.whitelist()));
         argv
     }
 }
@@ -634,7 +671,7 @@ mod tests {
 
     fn probe() -> ProbeRequest {
         ProbeRequest {
-            input: PathBuf::from("/media/Videos/Movie.mkv"),
+            input: ProbeInput::File(PathBuf::from("/media/Videos/Movie.mkv")),
             network: NetworkAccess::LocalOnly,
         }
     }
@@ -733,7 +770,7 @@ mod tests {
         let hostile = "/media/; rm -rf ~ #.mkv";
         let argv = render(
             &ProbeRequest {
-                input: PathBuf::from(hostile),
+                input: ProbeInput::File(PathBuf::from(hostile)),
                 network: NetworkAccess::LocalOnly,
             }
             .argv()
@@ -751,12 +788,92 @@ mod tests {
         );
     }
 
+    /// A URL is not a path and must not be checked like one. `https://…` is not
+    /// absolute as a filesystem path, so a `ProbeInput` that fell through to the
+    /// path checks would refuse every stream Luma can play.
+    #[test]
+    fn a_url_is_probed_with_the_web_protocols() {
+        let argv = render(
+            &ProbeRequest {
+                input: ProbeInput::Url("https://example.com/live/index.m3u8".to_string()),
+                network: NetworkAccess::LocalOnly,
+            }
+            .argv()
+            .unwrap(),
+        );
+
+        assert_eq!(argv.last().unwrap(), "https://example.com/live/index.m3u8");
+        let whitelist = &argv[argv
+            .iter()
+            .position(|a| a == "-protocol_whitelist")
+            .unwrap()
+            + 1];
+        assert!(whitelist.contains("https"), "{whitelist}");
+        // …and widening for the URL must not widen past the risk § 69 names.
+        for forbidden in ["concat", "subfile", "data", "pipe"] {
+            assert!(
+                !whitelist.split(',').any(|protocol| protocol == forbidden),
+                "{forbidden} reached the whitelist: {whitelist}"
+            );
+        }
+    }
+
+    /// The schemes § 67 says Luma must never act on, refused at the point where
+    /// the URL would otherwise become an ffprobe argument.
+    #[test]
+    fn a_dangerous_url_scheme_is_refused() {
+        for url in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<script>alert(1)</script>",
+            "ftp://example.com/x.mkv",
+            "concat:/etc/passwd",
+        ] {
+            let err = ProbeRequest {
+                input: ProbeInput::Url(url.to_string()),
+                network: NetworkAccess::Remote,
+            }
+            .argv()
+            .unwrap_err();
+            assert_eq!(err.kind, RefusalKind::Scheme, "{url} must be refused");
+            assert!(!err.kind.is_retryable(), "{url} is a permanent refusal");
+        }
+    }
+
+    /// A refusal must not quote the URL back: a stream URL routinely carries a
+    /// session token in its query, and an error message is the one string that
+    /// reaches a log and a bug report (§ 53, § 88).
+    #[test]
+    fn a_refused_url_is_not_echoed() {
+        let err = ProbeRequest {
+            input: ProbeInput::Url("rtmp://example.com/live?token=supersecret".to_string()),
+            network: NetworkAccess::Remote,
+        }
+        .argv()
+        .unwrap_err();
+        let rendered = err.to_string();
+        assert!(!rendered.contains("supersecret"), "{rendered}");
+    }
+
+    /// A local file keeps the network access its caller asked for. The URL path
+    /// widens; the file path must not.
+    #[test]
+    fn a_local_file_keeps_its_caller_chosen_network_access() {
+        let argv = render(&probe().argv().unwrap());
+        let whitelist = &argv[argv
+            .iter()
+            .position(|a| a == "-protocol_whitelist")
+            .unwrap()
+            + 1];
+        assert_eq!(whitelist, "file,crypto");
+    }
+
     #[test]
     fn a_path_that_would_be_read_as_an_option_is_refused() {
         // Only reachable with a relative path, which is itself refused — so this
         // asserts the outer rule fires.
         let err = ProbeRequest {
-            input: PathBuf::from("-i"),
+            input: ProbeInput::File(PathBuf::from("-i")),
             network: NetworkAccess::LocalOnly,
         }
         .argv()
@@ -768,7 +885,7 @@ mod tests {
     fn a_relative_path_is_refused() {
         for relative in ["movie.mkv", "./movie.mkv", "../movie.mkv"] {
             let err = ProbeRequest {
-                input: PathBuf::from(relative),
+                input: ProbeInput::File(PathBuf::from(relative)),
                 network: NetworkAccess::LocalOnly,
             }
             .argv()
@@ -784,7 +901,7 @@ mod tests {
     #[test]
     fn a_nul_byte_is_refused() {
         let err = ProbeRequest {
-            input: PathBuf::from("/media/a\0b.mkv"),
+            input: ProbeInput::File(PathBuf::from("/media/a\0b.mkv")),
             network: NetworkAccess::LocalOnly,
         }
         .argv()
@@ -796,7 +913,7 @@ mod tests {
     fn an_overlong_path_is_refused() {
         let long = format!("/media/{}", "a".repeat(MAX_ARGUMENT_CHARS + 1));
         let err = ProbeRequest {
-            input: PathBuf::from(long),
+            input: ProbeInput::File(PathBuf::from(long)),
             network: NetworkAccess::LocalOnly,
         }
         .argv()

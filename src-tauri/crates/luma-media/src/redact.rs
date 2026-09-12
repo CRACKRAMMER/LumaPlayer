@@ -67,6 +67,63 @@ pub fn redact_url(url: &str) -> String {
     }
 }
 
+/// Replace every occurrence of each `from` in `text` with its `to`.
+///
+/// The general form of [`redact_occurrences`], for the case where the value that
+/// must go is not a filesystem path and the pseudonym is not [`redact_path`]'s.
+/// A URL is that case: `redact_path` keeps whatever follows the last `.`, and a
+/// stream URL's query string follows the last `.` whenever the path ends in a
+/// media extension — so `https://host/live.m3u8?token=s3cret` would be
+/// "redacted" to a pseudonym with the token still attached. [`redact_url`] is
+/// what a URL needs, and this is how it reaches a block of text.
+///
+/// An empty `from` is skipped rather than matched, because every string contains
+/// the empty string and the result would be a pseudonym between every character.
+pub fn replace_all(text: &str, replacements: &[(String, String)]) -> String {
+    let mut result = text.to_string();
+    for (from, to) in replacements {
+        if from.is_empty() || !result.contains(from.as_str()) {
+            continue;
+        }
+        result = result.replace(from.as_str(), to);
+    }
+    result
+}
+
+/// Replace every occurrence of each path in `secrets` with its pseudonym.
+///
+/// ## Why this exists
+///
+/// [`redact_path`] handles a value Luma itself chooses to report. This handles a
+/// value Luma does not choose: the stderr of a media tool. ffmpeg's `-loglevel
+/// error` output is short and useful — "No such file or directory", "Invalid
+/// data found when processing input" — and it opens with the path it was given:
+///
+/// ```text
+/// /home/ana/Private/holiday.mkv: Invalid data found when processing input
+/// ```
+///
+/// That string is the single most useful thing to keep for diagnosing a failed
+/// job (§ 85) and the single most likely thing to reach a log, a toast or a bug
+/// report with a user's path in it (§ 53, § 88). Dropping the line loses the
+/// diagnosis; keeping it verbatim leaks the path. So the paths Luma *knows* it
+/// passed in are swapped for their pseudonyms and everything else is kept.
+///
+/// ## What it is not
+///
+/// It is not a sanitiser for arbitrary text. It removes exactly the strings it is
+/// given, so a path ffmpeg derived on its own — a segment file it wrote, a
+/// redirect target it followed — survives. That is the correct scope: this is a
+/// whitelist of things to remove, and the caller owns it.
+pub fn redact_occurrences(text: &str, secrets: &[&str]) -> String {
+    let pairs: Vec<(String, String)> = secrets
+        .iter()
+        .filter(|secret| !secret.is_empty())
+        .map(|secret| ((*secret).to_string(), redact_path(secret)))
+        .collect();
+    replace_all(text, &pairs)
+}
+
 /// The smallest URL split this needs: scheme, authority, path.
 ///
 /// Hand-rolled rather than pulled from the `url` crate because the only caller
@@ -206,5 +263,103 @@ mod tests {
     fn an_unparseable_url_is_not_echoed_back() {
         assert_eq!(redact_url("/home/ana/private.mkv"), "invalid-url");
         assert_eq!(redact_url(""), "invalid-url");
+    }
+
+    /// The real shape of the thing: ffmpeg's stderr with the diagnosis kept and
+    /// the path gone.
+    #[test]
+    fn occurrences_are_replaced_but_the_diagnosis_survives() {
+        let stderr = "/home/ana/Private/holiday.mkv: Invalid data found when processing input";
+        let redacted = redact_occurrences(stderr, &["/home/ana/Private/holiday.mkv"]);
+
+        assert!(!redacted.contains("ana"), "{redacted}");
+        assert!(!redacted.contains("holiday"), "{redacted}");
+        assert!(
+            redacted.contains("Invalid data found when processing input"),
+            "the reason must survive redaction, or the log is useless: {redacted}"
+        );
+        assert!(redacted.starts_with("media#"), "{redacted}");
+    }
+
+    /// A path that appears more than once — ffmpeg names the input in the error
+    /// and again in the summary — must be replaced every time, not just the first.
+    #[test]
+    fn every_occurrence_is_replaced() {
+        let stderr = "/a/movie.mkv: error\nfailed to open /a/movie.mkv\n";
+        let redacted = redact_occurrences(stderr, &["/a/movie.mkv"]);
+        assert!(!redacted.contains("/a/movie.mkv"), "{redacted}");
+        assert_eq!(
+            redacted.matches("media#").count(),
+            2,
+            "both mentions must be redacted: {redacted}"
+        );
+    }
+
+    #[test]
+    fn several_secrets_are_all_removed() {
+        let text = "input /a/in.mkv output /b/out.mp4";
+        let redacted = redact_occurrences(text, &["/a/in.mkv", "/b/out.mp4"]);
+        assert!(!redacted.contains("/a/in.mkv"), "{redacted}");
+        assert!(!redacted.contains("/b/out.mp4"), "{redacted}");
+    }
+
+    /// The empty string is a substring of everything, so matching it would put a
+    /// pseudonym between every character. Skipped rather than guarded against at
+    /// the call site, because the call site is where a missing path becomes `""`.
+    #[test]
+    fn an_empty_secret_is_skipped() {
+        assert_eq!(redact_occurrences("hello", &[""]), "hello");
+        // …and the non-empty secret beside it is still honoured.
+        let both = redact_occurrences("hello", &["", "hello"]);
+        assert!(both.starts_with("media#"), "{both}");
+        assert!(!both.contains("hello"), "{both}");
+    }
+
+    #[test]
+    fn text_with_no_secret_in_it_is_returned_unchanged() {
+        assert_eq!(
+            redact_occurrences("Conversion failed!", &["/a/movie.mkv"]),
+            "Conversion failed!"
+        );
+    }
+
+    /// Why [`replace_all`] exists rather than everything going through
+    /// [`redact_occurrences`]: a URL passed to `redact_path` keeps the text
+    /// after its last dot, and a stream URL's query string sits exactly there.
+    /// The token would survive its own redaction.
+    #[test]
+    fn a_url_needs_redact_url_and_not_redact_path() {
+        let url = "https://example.com/live/index.m3u8?token=supersecret";
+
+        let wrong = redact_occurrences(url, &[url]);
+        assert!(
+            wrong.contains("supersecret"),
+            "this is the leak the general form exists to avoid: {wrong}"
+        );
+
+        let right = replace_all(
+            &format!("{url}: Server returned 403 Forbidden"),
+            &[(url.to_string(), redact_url(url))],
+        );
+        assert!(!right.contains("supersecret"), "{right}");
+        assert!(right.contains("403 Forbidden"), "{right}");
+        assert!(
+            right.starts_with("https://example.com/live/index.m3u8"),
+            "{right}"
+        );
+    }
+
+    #[test]
+    fn replace_all_leaves_bystanders_alone() {
+        let text = "a b c";
+        assert_eq!(
+            replace_all(text, &[("b".to_string(), "X".to_string())]),
+            "a X c"
+        );
+        assert_eq!(
+            replace_all(text, &[("".to_string(), "X".to_string())]),
+            "a b c",
+            "an empty pattern is skipped"
+        );
     }
 }

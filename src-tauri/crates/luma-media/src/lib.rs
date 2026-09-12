@@ -39,6 +39,7 @@ pub mod error;
 pub mod limits;
 pub mod path;
 pub mod redact;
+pub mod tool;
 pub mod url;
 
 pub use error::{MediaError, RefusalKind};

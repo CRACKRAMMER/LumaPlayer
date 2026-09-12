@@ -1,0 +1,206 @@
+//! The two commands that hand something to the operating system.
+//!
+//! Both are ways for the renderer to make the machine *do* something outside the
+//! window — launch a browser, open a file manager — and both are therefore the
+//! kind of command that ends up in a CVE if it takes its argument on trust. § 66
+//! names "file URL exposure" and "arbitrary command execution" as the risks, and
+//! these are where the two would live.
+//!
+//! ## Why neither takes a command
+//!
+//! There is no `shell_open(program, args)` here and there must not be. A command
+//! that takes a program name is a command that runs one, and the guard against
+//! that is not a blocklist of dangerous programs — it is not having the command.
+//! [`open_external`] opens a URL in the user's browser through the opener plugin,
+//! which is a fixed operation on a validated scheme; [`reveal_in_file_manager`]
+//! shows a file the user already opened, in a file manager that was chosen by
+//! the desktop environment rather than by the request.
+//!
+//! ## Why the plugin's own JS API is turned off
+//!
+//! `tauri-plugin-opener` can inject a script that intercepts `<a target="_blank">`
+//! and hands the href to the OS. That would be a path from page content to an OS
+//! launch that never passes through this file. Luma disables it
+//! (`open_js_links_on_click(false)` in `lib.rs`) so that every external launch is
+//! one of the two functions below, each with its guard visible above the call.
+
+use std::path::PathBuf;
+
+use serde::Deserialize;
+
+use luma_media::error::{MediaError, RefusalKind};
+use luma_media::path::assert_revealable_path;
+use luma_media::url::assert_openable_external;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::state::AppState;
+
+/// Open a URL in the user's browser.
+///
+/// The URL comes from Luma's own UI — a link in an about box, a "watch on the
+/// web" affordance, an error message offering the codec's documentation — and it
+/// is still validated, because "it comes from our own UI" is an assumption that
+/// stops being true the first time a URL is built from media metadata.
+///
+/// [`assert_openable_external`] is the shared guard: `http` and `https` only, so
+/// `javascript:`, `file:`, `data:` and every platform's own scheme are refused
+/// before the operating system sees them.
+#[tauri::command]
+pub fn open_external(app: tauri::AppHandle, request: OpenExternalArgs) -> Result<(), MediaError> {
+    assert_openable_external(&request.url)?;
+    app.opener()
+        .open_url(request.url, None::<&str>)
+        .map_err(|_| MediaError::new(RefusalKind::Tool, "The browser could not be opened."))
+}
+
+/// Show a file in the desktop's file manager.
+///
+/// ## The two checks, and why both
+///
+/// [`assert_revealable_path`] is the portable one: an absolute path, no `..`, no
+/// scheme. It is the same guard `@luma/platform` applies in the web build, where
+/// it exists to stop a library entry that arrived from an untrusted playlist from
+/// becoming a navigation.
+///
+/// [`AppState::is_within_granted_root`] is the desktop-only one, and it is the
+/// stronger of the two: a reveal is an OS-level action on a real file, and the
+/// only files that should get one are the files the user opened. A path that
+/// passes the lexical check but sits outside every folder the user chose is
+/// refused — which is what stops the renderer from popping a file manager open at
+/// an arbitrary location and calling it a feature.
+///
+/// Revealing is not reading, so this is not an information disclosure in the way
+/// streaming a file would be. It is still an action taken on the user's desktop
+/// at the renderer's request, and the gate is the same one everything else uses
+/// because that is the gate that has been thought about.
+#[tauri::command]
+pub fn reveal_in_file_manager(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    request: RevealArgs,
+) -> Result<(), MediaError> {
+    let location = assert_revealable_path(&request.path)?;
+
+    if !state.is_within_granted_root(&PathBuf::from(location)) {
+        return Err(MediaError::new(
+            RefusalKind::Scope,
+            "That file is not in a folder this session has open.",
+        )
+        .with_subject(luma_media::redact::redact_path(location)));
+    }
+
+    app.opener().reveal_item_in_dir(location).map_err(|_| {
+        MediaError::new(RefusalKind::Tool, "The file manager could not be opened.")
+            .with_subject(luma_media::redact::redact_path(location))
+    })
+}
+
+/// Arguments for [`open_external`].
+#[derive(Debug, Deserialize)]
+pub struct OpenExternalArgs {
+    /// An `http` or `https` URL.
+    pub url: String,
+}
+
+/// Arguments for [`reveal_in_file_manager`].
+#[derive(Debug, Deserialize)]
+pub struct RevealArgs {
+    /// An absolute path inside a folder the user opened.
+    pub path: String,
+}
+
+/// What this platform is, for the UI to branch on.
+///
+/// Returned from Rust rather than read in JavaScript from
+/// `navigator.userAgent`, because the user agent in a WebView is a string a
+/// platform lies about and the compile-time `cfg!` is not. The
+/// `@luma/platform` adapter has the same information; this command exists so the
+/// two can be checked against each other rather than assumed to agree.
+#[tauri::command]
+pub fn platform_info() -> PlatformInfo {
+    PlatformInfo {
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+        family: std::env::consts::FAMILY,
+    }
+}
+
+/// The compiled-in platform, as `std::env::consts` reports it.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformInfo {
+    /// `linux`, `macos`, `windows`, …
+    pub os: &'static str,
+    /// `x86_64`, `aarch64`, …
+    pub arch: &'static str,
+    /// `unix` or `windows`.
+    pub family: &'static str,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The guard is what makes these commands safe, so the property worth
+    /// asserting is that a URL which is not `http`/`https` never reaches the
+    /// opener — asserted against the shared guard, which is the thing both the
+    /// desktop command and the web adapter call.
+    #[test]
+    fn a_non_web_url_is_refused_before_reaching_the_opener() {
+        for url in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<script>",
+            "vbscript:msgbox",
+            "ms-msdt:/id",
+            "smb://host/share",
+            "not a url at all",
+            "",
+        ] {
+            assert!(
+                assert_openable_external(url).is_err(),
+                "{url:?} must not reach the operating system"
+            );
+        }
+    }
+
+    #[test]
+    fn a_web_url_is_allowed() {
+        assert!(assert_openable_external("https://example.com/docs").is_ok());
+        assert!(assert_openable_external("http://localhost:5173").is_ok());
+    }
+
+    /// A relative path is not something that can be revealed, and neither is a
+    /// path that climbs out of wherever it started.
+    #[test]
+    fn a_non_absolute_or_climbing_path_is_refused() {
+        for path in [
+            "relative/file.mkv",
+            "../escape.mkv",
+            "file:///etc/passwd",
+            "",
+        ] {
+            assert!(
+                assert_revealable_path(path).is_err(),
+                "{path:?} must not be revealed"
+            );
+        }
+    }
+
+    #[test]
+    fn an_absolute_path_is_allowed_through_the_lexical_check() {
+        assert!(assert_revealable_path("/media/Videos/movie.mkv").is_ok());
+    }
+
+    /// The compiled-in platform is the one the binary was built for. Asserted
+    /// rather than assumed because the value is returned to the UI and a UI that
+    /// branched on a wrong answer would hide the wrong controls.
+    #[test]
+    fn the_reported_platform_matches_the_build() {
+        let info = platform_info();
+        assert_eq!(info.os, std::env::consts::OS);
+        assert!(!info.os.is_empty());
+        assert!(!info.arch.is_empty());
+        assert!(matches!(info.family, "unix" | "windows"));
+    }
+}

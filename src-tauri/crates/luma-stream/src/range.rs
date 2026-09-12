@@ -20,6 +20,31 @@
 //! responds to that by re-reading the length and retrying — which is exactly the
 //! recovery a clamped `200` would prevent.
 
+/// The most bytes Luma will hand to the WebView in one response body.
+///
+/// ## Why there is a cap at all
+///
+/// Tauri's custom-protocol API takes a **materialised** body — the handler
+/// returns `Response<Cow<'static, [u8]>>`, not a stream — so "send the file" on
+/// a 40 GB remux means allocating 40 GB. A renderer that asks for `bytes=0-`,
+/// which is what a media element asks for once it knows the length, would take
+/// the whole application down. The cap is what makes that impossible rather than
+/// unlikely (§ 71).
+///
+/// ## Why 8 MiB, and why answering less than was asked for is correct
+///
+/// A `206` may carry a smaller range than the request named: the response
+/// states exactly which bytes it contains in `Content-Range`, and a client that
+/// wants more asks again from where it stopped. That is how every CDN with a
+/// chunk limit serves media, and it is the only response that tells the truth
+/// when the body cannot be the whole representation.
+///
+/// The size is a trade, not a measurement. 8 MiB is roughly eight seconds of
+/// 8 Mbps video, so the next request is issued long before the buffer drains;
+/// and it is small enough that a handful of concurrent requests — a second video
+/// element, a waveform job — cannot exhaust memory.
+pub const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
+
 /// A resolved, inclusive byte range within a file of known length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ByteRange {
@@ -38,6 +63,19 @@ impl ByteRange {
     /// The `Content-Range` header value for a `206` over a file of `total` bytes.
     pub fn content_range(self, total: u64) -> String {
         format!("bytes {}-{}/{}", self.start, self.end, total)
+    }
+
+    /// The largest prefix of this range that fits in one response body.
+    ///
+    /// A prefix and not a sample: the client resumes from `end + 1`, so anything
+    /// other than a prefix of the untouched byte stream would produce a file
+    /// that is subtly wrong rather than obviously broken.
+    pub fn capped(self) -> Self {
+        let end = self.start.saturating_add(MAX_RESPONSE_BYTES - 1);
+        Self {
+            end: end.min(self.end),
+            ..self
+        }
     }
 }
 
@@ -342,6 +380,74 @@ mod tests {
                 end: LEN - 1
             }
         );
+    }
+
+    /// A range under the cap must come back untouched, or every small file pays
+    /// for a limit that only large ones need.
+    #[test]
+    fn a_range_under_the_cap_is_not_altered() {
+        let range = ByteRange { start: 0, end: 999 };
+        assert_eq!(range.capped(), range);
+    }
+
+    #[test]
+    fn a_range_over_the_cap_is_cut_to_the_cap() {
+        let range = ByteRange {
+            start: 0,
+            end: u64::MAX,
+        };
+        let capped = range.capped();
+        assert_eq!(capped.start, 0);
+        assert_eq!(capped.length(), MAX_RESPONSE_BYTES);
+        assert!(capped.end < u64::MAX, "the end must actually move");
+    }
+
+    /// `start + MAX - 1` overflows for a start near `u64::MAX`. A wrapped end
+    /// would be *below* the start, which is a backwards range and an
+    /// out-of-bounds slice at the far end of a `u64`-length file.
+    #[test]
+    fn capping_near_the_top_of_the_type_does_not_wrap() {
+        let capped = ByteRange {
+            start: u64::MAX - 1,
+            end: u64::MAX,
+        }
+        .capped();
+        assert_eq!(capped.start, u64::MAX - 1);
+        assert_eq!(capped.end, u64::MAX);
+        assert!(capped.start <= capped.end);
+    }
+
+    /// The property that makes capping safe rather than merely bounded: walking
+    /// a file by asking for `bytes=(previous end + 1)-` must cover every byte
+    /// exactly once. An off-by-one here duplicates or skips a byte, and a
+    /// duplicated byte in the middle of a video is corruption that looks like a
+    /// decoder bug.
+    #[test]
+    fn walking_a_file_in_capped_chunks_covers_it_exactly_once() {
+        let total = MAX_RESPONSE_BYTES * 2 + 12345;
+        let mut cursor = 0u64;
+        let mut seen = 0u64;
+        let mut requests = 0;
+
+        while cursor < total {
+            let request = parse_range(Some(&format!("bytes={cursor}-")), total);
+            let RangeRequest::Partial(range) = request else {
+                panic!("bytes={cursor}- on a {total}-byte file should be satisfiable");
+            };
+            let capped = range.capped();
+            assert_eq!(
+                capped.start, cursor,
+                "a chunk must resume where the last ended"
+            );
+            assert!(capped.length() <= MAX_RESPONSE_BYTES);
+
+            seen += capped.length();
+            cursor = capped.end + 1;
+            requests += 1;
+        }
+
+        assert_eq!(seen, total, "every byte must be sent exactly once");
+        assert_eq!(requests, 3, "and in as few requests as the cap allows");
     }
 
     #[test]
