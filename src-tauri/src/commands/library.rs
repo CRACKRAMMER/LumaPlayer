@@ -102,6 +102,19 @@ pub struct WalkResult {
     pub unreadable: Vec<String>,
 }
 
+/// Arguments for [`pick_and_grant_folder`].
+#[derive(Debug, Default, Deserialize)]
+pub struct PickFolderArgs {
+    /// The dialog's window title, e.g. `"Add a folder to the library"`.
+    ///
+    /// Optional because the native picker has a sensible default and a caller
+    /// that does not care about the wording should not have to invent one. It is
+    /// a courtesy to the user and never a rule: nothing about the grant depends
+    /// on it.
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
 /// Ask the user for a folder, and grant it.
 ///
 /// Returns `None` when the user closed the dialog without choosing, which is not
@@ -110,8 +123,9 @@ pub struct WalkResult {
 pub async fn pick_and_grant_folder(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+    request: PickFolderArgs,
 ) -> Result<Option<GrantedFolder>, MediaError> {
-    let picked = blocking_folder_pick(&app).await?;
+    let picked = blocking_folder_pick(&app, request.title).await?;
     let Some(path) = picked else {
         return Ok(None);
     };
@@ -134,16 +148,102 @@ pub async fn pick_and_grant_folder(
 ///
 /// Each file is registered individually, so the ids are stable handles the
 /// player can use immediately rather than ids that appear after a folder grant.
+///
+/// ## Why the extensions travel in
+///
+/// Same reason as [`WalkArgs::extensions`]: the authoritative list of what Luma
+/// can play is `@luma/media-core`'s and is shared with the web build, so a copy
+/// here would be a second answer that drifts. It is used for one thing — the
+/// dialog's own filter — and an empty `filters` means "no filter" rather than
+/// "match nothing", because a renderer that sent nothing is asking for the
+/// picker it would have got before this parameter existed.
+///
+/// The filter is a courtesy, not a boundary: every picked path still goes
+/// through [`open_paths`] and its containment check, so a user who overrides the
+/// filter in their file manager gets exactly the same treatment as one who does
+/// not.
 #[tauri::command]
 pub async fn pick_and_open_files(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+    request: OpenFilesArgs,
 ) -> Result<Vec<OpenedMedia>, MediaError> {
-    let picked = blocking_file_pick(&app).await?;
+    let filters = request
+        .filters
+        .iter()
+        .filter_map(FilterArg::canonical)
+        .collect::<Vec<_>>();
+    let picked = blocking_file_pick(&app, filters, request.multiple).await?;
     let Some(paths) = picked else {
         return Ok(Vec::new());
     };
     Ok(open_paths(&state, paths))
+}
+
+/// Arguments for [`pick_and_open_files`].
+///
+/// No `Default`, deliberately: the derived one would set `multiple` to `false`
+/// while the wire default is `true`, and two defaults that disagree is how a
+/// caller ends up with the one it did not read.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenFilesArgs {
+    /// One entry per filter the dialog should offer, in order.
+    ///
+    /// A list rather than one flat extension list because the two are not the
+    /// same request: several filters put a chooser in the native dialog — "Video
+    /// files / Audio files / All supported" — and merging them into one leaves
+    /// the user scrolling past every audio extension to find a film. A caller
+    /// that wants one merged list sends one filter containing everything, which
+    /// is what `@luma/platform`'s desktop adapter does when the app gave it no
+    /// preferences of its own.
+    #[serde(default)]
+    pub filters: Vec<FilterArg>,
+    /// Whether more than one file may be chosen.
+    ///
+    /// Defaults to `true` — what this command did before the field existed, so a
+    /// caller that does not send it is not silently downgraded to single
+    /// selection. The renderer always sends it, because the contract's own
+    /// default is the opposite (`PickFilesOptions.multiple`, `false`) and a
+    /// Rust-side default that disagreed with the contract would be a trap for
+    /// the next caller.
+    #[serde(default = "default_true")]
+    pub multiple: bool,
+}
+
+/// One filter as the renderer describes it.
+#[derive(Debug, Default, Deserialize)]
+pub struct FilterArg {
+    /// What the chooser calls it, e.g. `"Video files"`.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Extensions, with or without a leading dot, in any case.
+    #[serde(default)]
+    pub extensions: Vec<String>,
+}
+
+impl FilterArg {
+    /// Normalise, or drop a filter that names no usable extension.
+    ///
+    /// A filter with no extensions is not "match everything" — the plugin would
+    /// build a pattern that matches nothing, and the user would see an empty
+    /// folder. Dropping it leaves the others intact, and a request whose filters
+    /// all dropped becomes an unfiltered picker, which is the behaviour of a
+    /// caller that sent none.
+    fn canonical(&self) -> Option<(String, Vec<String>)> {
+        let extensions = canonical_extensions(&self.extensions);
+        if extensions.is_empty() {
+            return None;
+        }
+        let description = self
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("Files")
+            .to_string();
+        Some((description, extensions))
+    }
 }
 
 /// The event the shell sends when files are dropped on the window.
@@ -335,6 +435,12 @@ pub struct WalkArgs {
     pub recursive: bool,
 }
 
+/// For any boolean whose absence should mean "yes".
+///
+/// Shared by [`WalkArgs::recursive`] and [`OpenFilesArgs::multiple`], which are
+/// the two flags in this module where a caller that stays silent is asking for
+/// the broader behaviour. `serde`'s `default = "…"` wants the path of a function
+/// rather than a closure, which is why a one-line function exists at all.
 fn default_true() -> bool {
     true
 }
@@ -372,15 +478,27 @@ pub fn list_media_files(
     })
 }
 
-/// The accepted extensions, normalised and bounded.
+/// The accepted extensions, normalised, de-duplicated and bounded.
 ///
 /// Lower-cased, stripped of a leading dot, and dropped unless they are purely
 /// alphanumeric. The list arrives from the renderer, so it is treated as input
 /// rather than as configuration: an extension is compared against a file's own
 /// suffix and never joined into a path, but bounding it here means the
 /// comparison cannot be handed something pathological.
+///
+/// ## Why duplicates are removed
+///
+/// Two callers union lists that overlap: `@luma/media-core` has a video list and
+/// an audio list and the app concatenates them, and `canonical_extensions`
+/// lower-cases, so `MKV` and `mkv` from two sources are one extension. The
+/// consequence of not removing them is visible in two places at once — the
+/// native filter menu lists `mkv` twice, and `has_extension` compares the same
+/// suffix twice for every file in a walk. Removing them here means every caller
+/// gets the property without having to remember it, and the first one is what a
+/// user would report.
 fn canonical_extensions(requested: &[String]) -> Vec<String> {
     const MAX_EXTENSION_CHARS: usize = 12;
+    let mut seen = std::collections::HashSet::new();
     requested
         .iter()
         .map(|extension| extension.trim_start_matches('.').to_ascii_lowercase())
@@ -389,6 +507,8 @@ fn canonical_extensions(requested: &[String]) -> Vec<String> {
                 && extension.len() <= MAX_EXTENSION_CHARS
                 && extension.chars().all(|c| c.is_ascii_alphanumeric())
         })
+        // Order preserved: the renderer's order is the order the dialog shows.
+        .filter(|extension| seen.insert(extension.clone()))
         .collect()
 }
 
@@ -524,13 +644,20 @@ fn file_name_of(path: &Path) -> String {
 /// the async runtime's worker — a blocked worker is one fewer thread for every
 /// other command. The plugin dispatches the dialog itself to the main thread,
 /// which is where GTK requires it, and this only waits.
-async fn blocking_folder_pick(app: &tauri::AppHandle) -> Result<Option<PathBuf>, MediaError> {
+async fn blocking_folder_pick(
+    app: &tauri::AppHandle,
+    title: Option<String>,
+) -> Result<Option<PathBuf>, MediaError> {
     use tauri_plugin_dialog::DialogExt;
 
     let (tx, rx) = tokio::sync::oneshot::channel();
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let picked = app.dialog().file().blocking_pick_folder();
+        let mut builder = app.dialog().file();
+        if let Some(title) = title.as_deref().filter(|value| !value.trim().is_empty()) {
+            builder = builder.set_title(title);
+        }
+        let picked = builder.blocking_pick_folder();
         let _ = tx.send(picked.and_then(|path| path.into_path().ok()));
     });
 
@@ -539,13 +666,44 @@ async fn blocking_folder_pick(app: &tauri::AppHandle) -> Result<Option<PathBuf>,
 }
 
 /// Run the file picker on a blocking thread. See [`blocking_folder_pick`].
-async fn blocking_file_pick(app: &tauri::AppHandle) -> Result<Option<Vec<PathBuf>>, MediaError> {
+///
+/// The filter list is owned rather than borrowed because the closure below must
+/// be `'static`: `spawn_blocking` moves it to another thread, so anything it
+/// captures has to outlive this call. The `Vec<&str>` the plugin's `add_filter`
+/// wants is therefore built *inside* the closure, from the owned list — which is
+/// the same shape `commands::documents` uses for its own picker, and for the
+/// same reason.
+///
+/// ## Why `multiple` is a branch and not a flag passed down
+///
+/// `tauri-plugin-dialog` has no "allow more than one" setting; the choice of
+/// method *is* the choice, and the two return different types. So the branch is
+/// here, at the only place that can make it, and both arms produce the same
+/// `Vec<PathBuf>` so the caller does not have to know which one ran.
+async fn blocking_file_pick(
+    app: &tauri::AppHandle,
+    filters: Vec<(String, Vec<String>)>,
+    multiple: bool,
+) -> Result<Option<Vec<PathBuf>>, MediaError> {
     use tauri_plugin_dialog::DialogExt;
 
     let (tx, rx) = tokio::sync::oneshot::channel();
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let picked = app.dialog().file().blocking_pick_files();
+        let mut builder = app.dialog().file();
+        for (description, extensions) in &filters {
+            let patterns: Vec<&str> = extensions.iter().map(String::as_str).collect();
+            builder = builder.add_filter(description, &patterns);
+        }
+        let picked = if multiple {
+            builder.blocking_pick_files()
+        } else {
+            // `Some(vec![one])` rather than a second code path: the two arms
+            // differ in how many the user may choose and in nothing else, and a
+            // single-file pick that produced a different shape would push the
+            // distinction up into `open_paths`, which has no opinion about it.
+            builder.blocking_pick_file().map(|file| vec![file])
+        };
         let paths = picked.map(|files| {
             files
                 .into_iter()
@@ -593,6 +751,91 @@ mod tests {
                 "{requested:?} must be dropped"
             );
         }
+    }
+
+    /// A filter keeps its own name, so the native dialog can offer a chooser
+    /// rather than one merged list.
+    #[test]
+    fn a_filter_keeps_its_name_and_its_extensions() {
+        let filter = FilterArg {
+            description: Some("  Video files  ".to_string()),
+            extensions: strings(&[".MKV", "Mp4", "mkv"]),
+        };
+        let (description, extensions) = filter.canonical().expect("a usable filter");
+        // Trimmed, because a padding space in a native menu is visible.
+        assert_eq!(description, "Video files");
+        // De-duplicated after normalisation: `.MKV` and `mkv` are one pattern,
+        // and passing the same extension twice is a dialog that lists it twice.
+        assert_eq!(extensions, strings(&["mkv", "mp4"]));
+    }
+
+    #[test]
+    fn a_filter_with_no_usable_extension_is_dropped() {
+        for extensions in [vec![], strings(&["", ".", "..", "a b"])] {
+            assert!(
+                FilterArg {
+                    description: Some("Anything".to_string()),
+                    extensions,
+                }
+                .canonical()
+                .is_none(),
+                "an extensionless filter would build a pattern that matches nothing"
+            );
+        }
+    }
+
+    /// A caller that names its filter gets its name; one that does not gets a
+    /// generic label rather than an empty menu entry.
+    #[test]
+    fn an_unnamed_filter_gets_a_readable_label() {
+        for description in [None, Some(String::new()), Some("   ".to_string())] {
+            let (description, _) = FilterArg {
+                description,
+                extensions: strings(&["mkv"]),
+            }
+            .canonical()
+            .expect("a usable filter");
+            assert_eq!(description, "Files");
+        }
+    }
+
+    /// Silence means "yes" for the two flags where the broader behaviour is the
+    /// one this command has always had.
+    #[test]
+    fn an_absent_boolean_flag_means_yes() {
+        assert!(default_true());
+
+        let walk: WalkArgs =
+            serde_json::from_str(r#"{"root": "id:x", "extensions": []}"#).expect("a walk");
+        assert!(walk.recursive);
+
+        let open: OpenFilesArgs = serde_json::from_str("{}").expect("an open with no fields");
+        assert!(open.multiple);
+        assert!(open.filters.is_empty());
+    }
+
+    /// `canonical_extensions` is the one place the renderer's list is bounded,
+    /// so the de-duplication has to happen there rather than in `FilterArg`.
+    #[test]
+    fn a_repeated_extension_appears_once() {
+        assert_eq!(
+            canonical_extensions(&strings(&["MKV", "mkv", ".Mkv", "mp4"])),
+            strings(&["mkv", "mp4"])
+        );
+        // The renderer's order is the dialog's order, so the first occurrence
+        // wins rather than the list being sorted.
+        assert_eq!(
+            canonical_extensions(&strings(&["webm", "mkv", "webm"])),
+            strings(&["webm", "mkv"])
+        );
+    }
+
+    /// The renderer always sends `multiple`, and what it sends is what is used.
+    #[test]
+    fn an_explicit_multiple_flag_beats_the_default() {
+        let single: OpenFilesArgs =
+            serde_json::from_str(r#"{"multiple":false}"#).expect("a single-file open");
+        assert!(!single.multiple);
     }
 
     #[test]
