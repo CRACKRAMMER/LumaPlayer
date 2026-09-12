@@ -48,7 +48,12 @@ import {
 } from "@luma/media-core";
 import { Emitter, createLogger, type Unsubscribe } from "@luma/shared";
 
-import { DEFAULT_RATE_RANGE, type EngineCapabilities, type PlaybackEngine } from "../engine";
+import {
+  DEFAULT_RATE_RANGE,
+  type EngineCapabilities,
+  type EngineQuality,
+  type PlaybackEngine,
+} from "../engine";
 import {
   PLAYER_EVENT_NAMES,
   playerEvent,
@@ -148,6 +153,8 @@ export interface PlayerSnapshot {
   readonly tracks: MediaTracks;
   readonly buffered: readonly BufferedRange[];
   readonly capabilities: EngineCapabilities;
+  /** The quality ladder. Empty for a source with only one quality. */
+  readonly qualities: readonly EngineQuality[];
   readonly history: HistorySnapshot;
   readonly abRepeat: AbRepeat;
   readonly rate: number;
@@ -175,14 +182,20 @@ interface PendingResume {
 }
 
 export class PlayerController {
-  private readonly engine: PlaybackEngine;
+  /**
+   * Mutable rather than `readonly`, because the engine is chosen per *source*
+   * and everything else here is chosen per *session*: a queue is one list of
+   * things to play, and two entries in it can need two different engines. See
+   * `replaceEngine` for why the swap belongs here.
+   */
+  private engine: PlaybackEngine;
   private readonly store: ProgressStore | undefined;
   private readonly now: () => number;
   private readonly capacity: number;
   private readonly autoplayEnabled: boolean;
 
   private readonly emitter = new Emitter<PlayerEvents>();
-  private readonly engineOff: Unsubscribe;
+  private engineOff: Unsubscribe;
 
   private queue: PlaybackQueue = EMPTY_QUEUE;
   private history: HistorySnapshot = EMPTY_HISTORY;
@@ -241,6 +254,17 @@ export class PlayerController {
     return this.engine.getCapabilities();
   }
 
+  /**
+   * The quality ladder, for a quality menu.
+   *
+   * Delegated rather than cached for the same reason as `getTracks`: the answer
+   * belongs to whatever is loaded right now, and a cached copy is a copy that
+   * can disagree.
+   */
+  getQualities(): readonly EngineQuality[] {
+    return this.engine.getQualities();
+  }
+
   getHistory(): HistorySnapshot {
     return this.history;
   }
@@ -265,6 +289,7 @@ export class PlayerController {
       tracks: this.getTracks(),
       buffered: this.getBuffered(),
       capabilities: this.getCapabilities(),
+      qualities: this.getQualities(),
       history: this.history,
       abRepeat: this.abRepeat,
       rate: this.rate,
@@ -744,6 +769,66 @@ export class PlayerController {
   }
 
   // --- Lifecycle -----------------------------------------------------------
+
+  /**
+   * Swap the playback engine, keeping everything else.
+   *
+   * The engine is chosen per *source* — hls.js for a manifest, the media element
+   * for a file — while a queue is one list that can hold both. Without this, an
+   * app that reached that boundary would have to destroy the controller, which
+   * discards the queue, the history, the resume position, the volume, the rate
+   * and the A-B section: everything this class exists to own, thrown away to
+   * change one reference it holds.
+   *
+   * `build` is a factory rather than an engine so that the lifetime stays in one
+   * place. A caller that handed over an engine it had also kept would be able to
+   * destroy it while this class was still driving it, or hand over one already
+   * destroyed; neither is expressible here.
+   *
+   * The old engine is destroyed *before* the new one is built, not after. Both
+   * drive the same media element, so an overlap would leave two engines
+   * answering one element's events — and the retiring one answering events the
+   * other caused.
+   *
+   * Nothing is loaded. A swap happens because a different *kind* of source is
+   * about to be opened, so restoring the previous one first would fetch a
+   * manifest only to discard it, which on a slow connection is a visible stall
+   * before the thing the user actually asked for.
+   */
+  async replaceEngine(build: () => Promise<PlaybackEngine>): Promise<void> {
+    this.assertAlive();
+
+    const previous = this.getState();
+    this.engineOff();
+    await this.engine.destroy();
+
+    const engine = await build();
+    // This class can be destroyed while `build` resolves: on the web it is a
+    // dynamic `import()` of a streaming library, which is not instant, and the
+    // user may have navigated away in the meantime. Adopting it then would leave
+    // a live engine attached to an element nothing will release. `destroy()`
+    // already ran, so the engine is the only thing left to clean up.
+    if (this.destroyed) {
+      await engine.destroy();
+      return;
+    }
+
+    this.engine = engine;
+    this.engineOff = engine.subscribe((event) => this.onEngineEvent(event));
+
+    // Announced rather than assumed, because the state machine lives on the
+    // engine and the new one starts `idle` where the old one may have been
+    // playing. Without this the UI would keep rendering the state the retired
+    // engine left behind until something else happened to move it.
+    //
+    // `reason` is not a `reducePlayback` slug here — that reducer never saw this
+    // — so it names the cause instead.
+    this.emitter.emit("state-changed", {
+      state: engine.getState(),
+      previous,
+      reason: "engine-replaced",
+    });
+  }
 
   /**
    * Release everything. Idempotent, and safe to call from inside a listener.

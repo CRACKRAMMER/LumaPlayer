@@ -227,7 +227,17 @@ class FakeEngine implements PlaybackEngine {
     this.calls.push("pip:off");
   }
 
+  /**
+   * How many times `subscribe` has been called, ever.
+   *
+   * Counted rather than read off `listeners`, which `destroy` clears: a test
+   * asking "was this engine ever adopted?" needs an answer that survives the
+   * teardown it is asking about.
+   */
+  subscribeCount = 0;
+
   subscribe(listener: PlaybackListener): () => void {
+    this.subscribeCount += 1;
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
@@ -1400,5 +1410,129 @@ describe("lifecycle", () => {
     await settle();
 
     expect(seen).toHaveLength(0);
+  });
+});
+
+describe("replacing the engine", () => {
+  it("keeps everything the controller owns", async () => {
+    const { engine, controller } = setup();
+    await controller.loadQueue([entry("a"), entry("b")]);
+    await controller.next();
+    await controller.seek(30);
+    await controller.setVolume(0.4);
+    await controller.setRate(1.5);
+    await controller.markAbStart();
+
+    const replacement = new FakeEngine();
+    await controller.replaceEngine(() => Promise.resolve(replacement));
+
+    expect(controller.getQueue().entries.map((e) => e.id)).toEqual(["a", "b"]);
+    expect(controller.getQueue().currentId).toBe("b");
+    expect(controller.canGoBack()).toBe(true);
+    expect(controller.getSnapshot().volume).toBe(0.4);
+    expect(controller.getSnapshot().rate).toBe(1.5);
+    expect(controller.getAbRepeat().a).toBe(30);
+    expect(engine.calls).toContain("destroy");
+  });
+
+  it("reads through to the new engine", async () => {
+    const { controller } = setup();
+    await controller.loadQueue([entry("a")]);
+
+    const replacement = new FakeEngine();
+    replacement.qualities = [{ id: "1080", label: "1080p" }];
+    await controller.replaceEngine(() => Promise.resolve(replacement));
+
+    // The old engine still held a loaded, playing source; the new one is idle
+    // and empty, and every read has to say so rather than report what the
+    // retired engine last knew.
+    expect(controller.getState().status).toBe("idle");
+    expect(controller.getQualities().map((q) => q.id)).toEqual(["1080"]);
+    expect(controller.getTracks().video).toEqual([]);
+  });
+
+  it("delivers the old engine's events no more", async () => {
+    const { engine, controller } = setup();
+    await controller.loadQueue([entry("a")]);
+
+    const replacement = new FakeEngine();
+    await controller.replaceEngine(() => Promise.resolve(replacement));
+
+    const seen: string[] = [];
+    controller.subscribe((event) => seen.push(event.type));
+    engine.timeUpdate(50);
+    await settle();
+
+    expect(seen).toEqual([]);
+  });
+
+  it("announces the state the new engine is actually in", async () => {
+    const { controller } = setup();
+    await controller.loadQueue([entry("a")]);
+    expect(controller.getState().status).toBe("playing");
+
+    const reasons: string[] = [];
+    const statuses: string[] = [];
+    controller.on("state-changed", (payload) => {
+      reasons.push(payload.reason);
+      statuses.push(payload.state.status);
+    });
+
+    await controller.replaceEngine(() => Promise.resolve(new FakeEngine()));
+
+    // Without this the UI keeps rendering "playing" over an element that is not
+    // doing anything, until the next load happens to correct it.
+    expect(reasons).toEqual(["engine-replaced"]);
+    expect(statuses).toEqual(["idle"]);
+  });
+
+  it("loads nothing, and the next open uses the new engine", async () => {
+    const { engine, controller } = setup();
+    await controller.loadQueue([entry("a")]);
+
+    const replacement = new FakeEngine();
+    await controller.replaceEngine(() => Promise.resolve(replacement));
+
+    // Loading the previous source into the new engine would fetch it only to
+    // have the caller's own `openSource` replace it a moment later.
+    expect(replacement.loads).toHaveLength(0);
+    expect(engine.loads).toHaveLength(1);
+
+    await controller.openSource(source("b"));
+    expect(replacement.loads.map((l) => l.source.id)).toEqual([source("b").id]);
+  });
+
+  it("destroys an engine built after the controller died", async () => {
+    const { controller } = setup();
+    await controller.loadQueue([entry("a")]);
+
+    const replacement = new FakeEngine();
+    let release = (_: PlaybackEngine): void => {};
+    const replacing = controller.replaceEngine(
+      () =>
+        new Promise<PlaybackEngine>((resolve) => {
+          release = resolve;
+        }),
+    );
+
+    // A dynamic `import()` of a streaming library is not instant, and the user
+    // can navigate away while it resolves.
+    await controller.destroy();
+    release(replacement);
+    await replacing;
+
+    // Destroyed, not adopted: the controller stayed on the engine it had
+    // already released rather than taking one that nothing would release.
+    expect(replacement.calls).toEqual(["destroy"]);
+    expect(replacement.subscribeCount).toBe(0);
+  });
+
+  it("refuses once destroyed", async () => {
+    const { controller } = setup();
+    await controller.destroy();
+
+    await expect(controller.replaceEngine(() => Promise.resolve(new FakeEngine()))).rejects.toThrow(
+      /destroyed/,
+    );
   });
 });
