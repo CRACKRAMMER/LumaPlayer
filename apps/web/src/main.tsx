@@ -1,27 +1,19 @@
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
-
-import "./styles.css";
-
-import { App } from "./app";
-
 /**
- * The app's entry, and nothing else.
+ * The web entry point.
  *
- * There is deliberately no theme boot here: `index.html` has already written the
- * attribute by the time this module runs, and writing it again would only risk
- * disagreeing with it. `useTheme` takes over from there.
+ * Two decisions, both made here and nowhere else: which `PlatformAdapter` the
+ * app runs on, and what a local file means. On the web the second one is
+ * "nothing" — a browser will not open a path, and there is no shell to ask — so
+ * no resolver is passed and the engine refuses a `file:` source with a message
+ * that says why. That is the honest outcome, not a missing feature: the desktop
+ * entry point is the same file with one extra line.
+ *
+ * Everything else is `mount`, which is shared with the desktop.
  */
-const container = document.getElementById("root");
 
-if (container === null) {
-  // A missing mount point is a broken build, not a runtime condition to recover
-  // from: rendering an error into nothing is not a fallback.
-  throw new Error("index.html has no #root element for the app to mount into.");
-}
+import { createWebPlatformAdapter } from "@luma/platform/web";
 
-createRoot(container).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+import { createSession } from "./lib/session";
+import { mount } from "./mount";
+
+mount(createSession({ platform: createWebPlatformAdapter() }));
