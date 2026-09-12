@@ -1,0 +1,46 @@
+{
+  "name": "@luma/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Luma for the desktop: the same web application, hosted by Tauri 2 with native filesystem, media-tooling and OS-integration adapters.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
+  },
+  "dependencies": {
+    "@luma/library-core": "workspace:*",
+    "@luma/media-core": "workspace:*",
+    "@luma/media-ui": "workspace:*",
+    "@luma/platform": "workspace:*",
+    "@luma/player-core": "workspace:*",
+    "@luma/shared": "workspace:*",
+    "@luma/subtitles": "workspace:*",
+    "@luma/tokens": "workspace:*",
+    "@luma/ui": "workspace:*",
+    "@tauri-apps/api": "catalog:",
+    "@tauri-apps/plugin-dialog": "catalog:",
+    "@tauri-apps/plugin-fs": "catalog:",
+    "@tauri-apps/plugin-os": "catalog:",
+    "dashjs": "catalog:",
+    "hls.js": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "zustand": "catalog:"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "catalog:",
+    "@tauri-apps/cli": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

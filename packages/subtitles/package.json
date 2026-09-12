@@ -1,0 +1,37 @@
+{
+  "name": "@luma/subtitles",
+  "version": "0.1.0",
+  "description": "Standalone subtitle engine: SRT, WebVTT, ASS/SSA and LRC parsing, cue timeline, delay, styling, dual-subtitle composition and safe rendering.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": { "types": "./src/index.ts", "import": "./src/index.ts", "default": "./src/index.ts" },
+    "./format": { "types": "./src/format.ts", "import": "./src/format.ts", "default": "./src/format.ts" },
+    "./parsers/srt": { "types": "./src/parsers/srt.ts", "import": "./src/parsers/srt.ts", "default": "./src/parsers/srt.ts" },
+    "./parsers/vtt": { "types": "./src/parsers/vtt.ts", "import": "./src/parsers/vtt.ts", "default": "./src/parsers/vtt.ts" },
+    "./parsers/ass": { "types": "./src/parsers/ass.ts", "import": "./src/parsers/ass.ts", "default": "./src/parsers/ass.ts" },
+    "./parsers/lrc": { "types": "./src/parsers/lrc.ts", "import": "./src/parsers/lrc.ts", "default": "./src/parsers/lrc.ts" },
+    "./parsers/vtt-embedded": { "types": "./src/parsers/vtt-embedded.ts", "import": "./src/parsers/vtt-embedded.ts", "default": "./src/parsers/vtt-embedded.ts" },
+    "./cue": { "types": "./src/cue.ts", "import": "./src/cue.ts", "default": "./src/cue.ts" },
+    "./timeline": { "types": "./src/timeline.ts", "import": "./src/timeline.ts", "default": "./src/timeline.ts" },
+    "./sanitize": { "types": "./src/sanitize.ts", "import": "./src/sanitize.ts", "default": "./src/sanitize.ts" },
+    "./style": { "types": "./src/style.ts", "import": "./src/style.ts", "default": "./src/style.ts" }
+  },
+  "files": ["src", "dist"],
+  "publishConfig": { "main": "./dist/index.js", "types": "./dist/index.d.ts" },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@luma/media-core": "workspace:*",
+    "@luma/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

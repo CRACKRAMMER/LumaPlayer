@@ -1,0 +1,47 @@
+{
+  "name": "@luma/platform",
+  "version": "0.1.0",
+  "description": "Platform adapters: the only layer that knows whether Luma is running in a browser or inside Tauri. Wires storage, dialogs, drag/drop, media tools and system integration behind one contract.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": { "types": "./src/index.ts", "import": "./src/index.ts", "default": "./src/index.ts" },
+    "./adapter": { "types": "./src/adapter.ts", "import": "./src/adapter.ts", "default": "./src/adapter.ts" },
+    "./web": { "types": "./src/web/index.ts", "import": "./src/web/index.ts", "default": "./src/web/index.ts" },
+    "./desktop": { "types": "./src/desktop/index.ts", "import": "./src/desktop/index.ts", "default": "./src/desktop/index.ts" },
+    "./memory": { "types": "./src/memory/index.ts", "import": "./src/memory/index.ts", "default": "./src/memory/index.ts" },
+    "./contracts/*": { "types": "./src/contracts/*.ts", "import": "./src/contracts/*.ts", "default": "./src/contracts/*.ts" }
+  },
+  "files": ["src", "dist"],
+  "publishConfig": { "main": "./dist/index.js", "types": "./dist/index.d.ts" },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@luma/library-core": "workspace:*",
+    "@luma/media-core": "workspace:*",
+    "@luma/player-core": "workspace:*",
+    "@luma/shared": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/plugin-dialog": "^2.0.0",
+    "@tauri-apps/plugin-fs": "^2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@tauri-apps/api": { "optional": true },
+    "@tauri-apps/plugin-dialog": { "optional": true },
+    "@tauri-apps/plugin-fs": { "optional": true }
+  },
+  "devDependencies": {
+    "@tauri-apps/api": "catalog:",
+    "@tauri-apps/plugin-dialog": "catalog:",
+    "@tauri-apps/plugin-fs": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

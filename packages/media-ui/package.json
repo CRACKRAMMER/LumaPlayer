@@ -1,0 +1,58 @@
+{
+  "name": "@luma/media-ui",
+  "version": "0.1.0",
+  "description": "Media-aware React components: player surface, controls, timeline, subtitle overlay, playlist, music mode, visualisers. Never touches Tauri, storage or app routes.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": ["*.css"],
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": { "types": "./src/index.ts", "import": "./src/index.ts", "default": "./src/index.ts" },
+    "./styles.css": "./src/styles.css",
+    "./player/root": { "types": "./src/player/player-root.tsx", "import": "./src/player/player-root.tsx", "default": "./src/player/player-root.tsx" },
+    "./player/viewport": { "types": "./src/player/player-viewport.tsx", "import": "./src/player/player-viewport.tsx", "default": "./src/player/player-viewport.tsx" },
+    "./player/controls": { "types": "./src/player/player-controls.tsx", "import": "./src/player/player-controls.tsx", "default": "./src/player/player-controls.tsx" },
+    "./player/buttons": { "types": "./src/player/buttons.tsx", "import": "./src/player/buttons.tsx", "default": "./src/player/buttons.tsx" },
+    "./timeline": { "types": "./src/timeline/media-timeline.tsx", "import": "./src/timeline/media-timeline.tsx", "default": "./src/timeline/media-timeline.tsx" },
+    "./timeline/*": { "types": "./src/timeline/*.tsx", "import": "./src/timeline/*.tsx", "default": "./src/timeline/*.tsx" },
+    "./subtitles/overlay": { "types": "./src/subtitles/subtitle-overlay.tsx", "import": "./src/subtitles/subtitle-overlay.tsx", "default": "./src/subtitles/subtitle-overlay.tsx" },
+    "./subtitles/menu": { "types": "./src/subtitles/subtitle-menu.tsx", "import": "./src/subtitles/subtitle-menu.tsx", "default": "./src/subtitles/subtitle-menu.tsx" },
+    "./menus/*": { "types": "./src/menus/*.tsx", "import": "./src/menus/*.tsx", "default": "./src/menus/*.tsx" },
+    "./library/*": { "types": "./src/library/*.tsx", "import": "./src/library/*.tsx", "default": "./src/library/*.tsx" },
+    "./audio/*": { "types": "./src/audio/*.tsx", "import": "./src/audio/*.tsx", "default": "./src/audio/*.tsx" },
+    "./music/*": { "types": "./src/music/*.tsx", "import": "./src/music/*.tsx", "default": "./src/music/*.tsx" },
+    "./hooks/*": { "types": "./src/hooks/*.ts", "import": "./src/hooks/*.ts", "default": "./src/hooks/*.ts" },
+    "./lib/*": { "types": "./src/lib/*.ts", "import": "./src/lib/*.ts", "default": "./src/lib/*.ts" }
+  },
+  "files": ["src", "dist"],
+  "publishConfig": { "main": "./dist/index.js", "types": "./dist/index.d.ts" },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@luma/media-core": "workspace:*",
+    "@luma/player-core": "workspace:*",
+    "@luma/shared": "workspace:*",
+    "@luma/subtitles": "workspace:*",
+    "@luma/tokens": "workspace:*",
+    "@luma/ui": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "catalog:",
+    "@testing-library/jest-dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@testing-library/user-event": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,0 +1,48 @@
+import { defineConfig } from "vitest/config";
+
+/**
+ * Vitest 5 root config.
+ *
+ * The work is split into explicit projects (rather than one globbed config) so
+ * that React component tests opt into jsdom while the pure-logic core packages
+ * keep the faster `node` environment. Adding a package means adding it to the
+ * project it belongs to — the layout is intentional, not incidental.
+ *
+ * Run one project with:  vitest run --project ui
+ */
+export default defineConfig({
+  test: {
+    projects: [
+      {
+        test: {
+          name: "core",
+          environment: "node",
+          include: [
+            "packages/shared/src/**/*.test.ts",
+            "packages/media-core/src/**/*.test.ts",
+            "packages/player-core/src/**/*.test.ts",
+            "packages/subtitles/src/**/*.test.ts",
+            "packages/library-core/src/**/*.test.ts",
+            "packages/platform/src/**/*.test.ts",
+          ],
+        },
+      },
+      {
+        test: {
+          name: "ui",
+          environment: "jsdom",
+          setupFiles: ["./scripts/test-setup.ts"],
+          include: ["packages/ui/src/**/*.test.tsx", "packages/media-ui/src/**/*.test.tsx"],
+        },
+      },
+      {
+        test: {
+          name: "integration",
+          environment: "jsdom",
+          setupFiles: ["./scripts/test-setup.ts"],
+          include: ["tests/integration/**/*.test.{ts,tsx}"],
+        },
+      },
+    ],
+  },
+});

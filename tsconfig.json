@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "//": "Base config for workspace packages. Packages expose TypeScript source through their `exports` map (see ARCHITECTURE.md § Build Strategy), so `tsc` is used for type checking rather than for producing the runtime artifact. Vite and Vitest transpile the same source directly.",
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
+}
