@@ -131,7 +131,15 @@ export function systemThemeSource(): SystemThemeSource {
   if (query === null) return { prefersDark: false, subscribe: () => noop };
 
   return {
-    prefersDark: query.matches,
+    // A getter, not `prefersDark: query.matches`. The property means "the
+    // preference *right now*", and reading it once at construction gives a source
+    // that reports the preference as it was when the page loaded, forever. It is
+    // read again after every change notification by anything using this port as an
+    // external store — `useSyncExternalStore` in `@luma/ui` is — and a snapshot
+    // that never changes is a UI that never repaints.
+    get prefersDark(): boolean {
+      return query.matches;
+    },
     subscribe: (listener) => {
       const onChange = (event: MediaQueryListEvent): void => listener(event.matches);
       query.addEventListener("change", onChange);

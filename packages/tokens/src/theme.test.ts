@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   RESOLVED_THEMES,
   THEME_ATTRIBUTE,
@@ -213,6 +213,96 @@ describe("systemThemeSource", () => {
     expect(() => cleanup()).not.toThrow();
   });
 });
+
+/**
+ * The other half of `systemThemeSource`: the branch that runs in every actual
+ * browser, and that nothing here was covering.
+ *
+ * The `core` project runs in Node, where the function sees no `window` and
+ * returns the fallback before reaching any of this. That is why the tests above
+ * can only assert the no-browser answer — and why the fake source in this file
+ * was free to be *more* capable than the real one for as long as it liked: it
+ * reported the preference through a getter, the real implementation captured it
+ * once, and no test compared the two.
+ */
+describe("systemThemeSource with a browser", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reports the preference as it is now, not as it was at construction", () => {
+    const media = installMatchMedia(false);
+    const source = systemThemeSource();
+
+    expect(media.queries).toEqual(["(prefers-color-scheme: dark)"]);
+    expect(source.prefersDark).toBe(false);
+
+    media.set(true);
+    expect(source.prefersDark).toBe(true);
+  });
+
+  it("fires on change, and stops once the cleanup detaches it", () => {
+    const media = installMatchMedia(false);
+    const source = systemThemeSource();
+    const seen: boolean[] = [];
+
+    const detach = source.subscribe((prefersDark) => seen.push(prefersDark));
+
+    media.set(true);
+    expect(seen).toEqual([true]);
+
+    // A listener that outlives its subscription is a leak that keeps calling
+    // `onResolve` — and, in `@luma/ui`, a React update on an unmounted tree.
+    detach();
+    media.set(false);
+    expect(seen).toEqual([true]);
+  });
+});
+
+/**
+ * Put a `window` in place, since this project's environment has none.
+ *
+ * A `MediaQueryList` whose `matches` is a getter over mutable state, because the
+ * whole question is whether the preference is read live.
+ */
+function installMatchMedia(initial: boolean): {
+  set: (matches: boolean) => void;
+  queries: string[];
+} {
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  const state = { matches: initial };
+  const queries: string[] = [];
+
+  const query = {
+    get matches() {
+      return state.matches;
+    },
+    media: "",
+    onchange: null,
+    addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+      listeners.add(listener);
+    },
+    removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+      listeners.delete(listener);
+    },
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  };
+
+  vi.stubGlobal("window", {
+    matchMedia: (query_: string) => {
+      queries.push(query_);
+      return query;
+    },
+  });
+
+  return {
+    queries,
+    set(matches: boolean) {
+      state.matches = matches;
+      for (const listener of listeners) listener({ matches } as MediaQueryListEvent);
+    },
+  };
+}
 
 describe("the theme root", () => {
   /**
