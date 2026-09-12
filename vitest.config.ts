@@ -24,7 +24,6 @@ export default defineConfig({
             "packages/player-core/src/**/*.test.ts",
             "packages/subtitles/src/**/*.test.ts",
             "packages/library-core/src/**/*.test.ts",
-            "packages/platform/src/**/*.test.ts",
           ],
         },
       },
@@ -46,6 +45,21 @@ export default defineConfig({
         },
       },
       {
+        /**
+         * `@luma/platform` gets its own project rather than sitting in `core`,
+         * because the package's whole job is the browser an adapter runs in.
+         * jsdom, not node: the web adapter is the default one, and it is written
+         * against IndexedDB, the File System Access API and `matchMedia`, none of
+         * which exist in node. Its own setup file adds the one that jsdom lacks.
+         */
+        test: {
+          name: "platform",
+          environment: "jsdom",
+          setupFiles: ["./scripts/test-setup.ts", "./scripts/platform-test-setup.ts"],
+          include: ["packages/platform/src/**/*.test.{ts,tsx}"],
+        },
+      },
+      {
         test: {
           name: "ui",
           environment: "jsdom",
@@ -53,7 +67,10 @@ export default defineConfig({
           // `.ts` as well as `.tsx`: hooks, the class-name helper and the
           // stylesheet bridge are all tested without rendering anything, and
           // they belong to the same package and the same environment.
-          include: ["packages/ui/src/**/*.test.{ts,tsx}", "packages/media-ui/src/**/*.test.{ts,tsx}"],
+          include: [
+            "packages/ui/src/**/*.test.{ts,tsx}",
+            "packages/media-ui/src/**/*.test.{ts,tsx}",
+          ],
         },
       },
       {

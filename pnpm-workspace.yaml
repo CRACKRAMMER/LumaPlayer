@@ -11,7 +11,7 @@ packages:
 # repository — `pnpm styles:check` compiles once and exits — so the script buys
 # nothing and the default is no.
 allowBuilds:
-  '@parcel/watcher': false
+  "@parcel/watcher": false
 
 catalog:
   # --- runtime ---
@@ -71,6 +71,12 @@ catalog:
   vitest: ^5.0.0
   "@vitest/coverage-v8": ^5.0.0
   jsdom: ^30.0.1
+  # jsdom has no IndexedDB, and the web library repository is built on it. The
+  # in-memory implementation is a real IndexedDB — same transaction semantics,
+  # same auto-commit when the microtask queue drains — which is the only reason
+  # those tests are worth having: the behaviour that makes this repository hard
+  # to write is exactly the behaviour they exercise.
+  fake-indexeddb: ^6.2.5
   "@testing-library/react": ^16.3.3
   "@testing-library/user-event": ^14.6.7
   "@testing-library/dom": ^10.4.1
