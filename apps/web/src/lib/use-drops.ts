@@ -165,11 +165,11 @@ export interface UseDropsOptions {
 /**
  * Subscribe to the platform's drops for as long as the app is mounted.
  *
- * Returns the notices to render. Acting on the outcome is left to the caller
- * rather than done here, and the reason is ordering: `enqueue` starts playing
- * when nothing is current, so a drop of three files has to open the first one
- * *before* the other two are queued — and the open is the player screen's, which
- * does not exist yet at the moment this handler runs.
+ * Returns the notices to render. Acting on the outcome is left to the caller,
+ * because the outcome is a description of a change and the caller is what holds
+ * the state being changed — nothing here can open a source, queue a file, or
+ * put a subtitle in a slot, and a hook that reached for the session to do those
+ * things would be a second place the player's lifecycle lives.
  */
 export function useDrops(session: LumaSession, options: UseDropsOptions): readonly DropNotice[] {
   const [notices, setNotices] = useState<readonly DropNotice[]>([]);
