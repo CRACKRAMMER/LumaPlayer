@@ -61,6 +61,12 @@ import { DesktopMediaTools } from "./media-tools";
 import { DesktopProber } from "./prober";
 import { DesktopSystemAdapter, readPlatformInfo } from "./system";
 
+// The one thing a desktop app needs that is not on `PlatformAdapter`, because it
+// is a `player-core` seam rather than a platform capability. `protocol.rs`'s
+// `SCHEME` doc points at this export by name; the pair is what makes a
+// `luma://media/<id>` URL mean the same thing on both sides of the boundary.
+export { MEDIA_SCHEME, createLocalSourceResolver, mediaUrl } from "./media-url";
+
 export interface DesktopPlatformOptions extends BridgeOptions {
   /** Overridden in tests. Defaults to `indexedDB in globalThis`. */
   readonly hasIndexedDb?: boolean;

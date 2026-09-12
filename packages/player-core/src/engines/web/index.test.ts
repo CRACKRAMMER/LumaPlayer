@@ -1,15 +1,20 @@
 import {
+  type FileSystemFileHandleLike,
   type MediaTracks,
+  type ResolvedSource,
+  MediaError,
   blobSource,
+  fileHandleSource,
   filePathSource,
   memorySource,
+  playlistEntrySource,
   urlSource,
 } from "@luma/media-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PlayerEvent, PlayerEventName, PlayerEvents } from "../../events";
 import { LIVE_DURATION, isLive, playbackDuration, playbackPosition } from "../../state";
 import { CAPTURE_FAILURE_MESSAGES } from "../../engine";
-import { WebPlaybackEngine, createWebEngine } from ".";
+import { WebPlaybackEngine, type LocalSourceResolver, createWebEngine } from ".";
 import type { HTMLCanvasElementLike, HTMLMediaElementLike, TextTrackLike } from "./element";
 import {
   FakeCanvas,
@@ -55,7 +60,12 @@ interface Harness {
 
 /** A video engine with a canvas and a subscriber that records everything. */
 function harness(
-  options: { readonly canvas?: boolean; readonly playable?: readonly string[] } = {},
+  options: {
+    readonly canvas?: boolean;
+    readonly playable?: readonly string[];
+    /** The platform's answer for local files. Absent means "the web". */
+    readonly resolveLocalSource?: LocalSourceResolver;
+  } = {},
 ): Harness {
   const element = fakeVideoElement(
     options.playable === undefined ? {} : { playableTypes: options.playable },
@@ -64,6 +74,9 @@ function harness(
   const engine = createWebEngine({
     element,
     ...(options.canvas === false ? {} : { createCanvas: () => canvas }),
+    ...(options.resolveLocalSource === undefined
+      ? {}
+      : { resolveLocalSource: options.resolveLocalSource }),
   });
   const events: PlayerEvent[] = [];
   engine.subscribe((event) => {
@@ -318,6 +331,173 @@ describe("WebPlaybackEngine loading", () => {
     // Nothing was loaded yet, so the machine stays in `loading` — an autoplay
     // refusal is not a media failure.
     expect(h.engine.getState().status).toBe("loading");
+  });
+});
+
+// --- The platform seam -----------------------------------------------------
+//
+// A filesystem path is the one source the web engine cannot resolve alone, and
+// the desktop app can. These tests pin both halves of that: that the web build's
+// refusal is unchanged (it is what a browser user sees, and it is the only
+// explanation they get), and that a resolver is asked in exactly the right
+// places — `file` and `handle`, never a URL, never a blob.
+
+describe("the local source resolver", () => {
+  const PATH = filePathSource("/movies/film.mkv", { origin: "picker" });
+
+  /**
+   * The minimum of `FileSystemFileHandle` that media-core's seam names.
+   *
+   * Hand-built rather than `structuredClone`d from a real one because jsdom has
+   * no File System Access API at all, and `kind: "file"` as a literal is what
+   * makes it a *handle* rather than a directory.
+   */
+  function fakeHandle(name = "film.mkv"): FileSystemFileHandleLike {
+    return {
+      kind: "file",
+      name,
+      getFile: () => Promise.resolve(new File(["x"], name)),
+    };
+  }
+
+  /** The resolver a desktop build supplies, recording what it was asked about. */
+  function recording(answer: string | undefined): {
+    readonly asked: ResolvedSource[];
+    readonly resolver: LocalSourceResolver;
+  } {
+    const asked: ResolvedSource[] = [];
+    return {
+      asked,
+      resolver: (source) => {
+        asked.push(source);
+        return answer;
+      },
+    };
+  }
+
+  it("is not consulted at all when no resolver was supplied", async () => {
+    const h = harness();
+
+    await expect(h.engine.load(PATH)).rejects.toThrow(/desktop app/);
+    await expect(
+      h.engine.load(fileHandleSource(fakeHandle(), { origin: "picker" })),
+    ).rejects.toThrow(/file handle/);
+  });
+
+  it("points the element at the URL the platform named", async () => {
+    const { asked, resolver } = recording("luma://media/abc");
+    const h = harness({ resolveLocalSource: resolver });
+
+    await h.engine.load(PATH);
+    h.element.fire("loadedmetadata");
+
+    expect(h.element.src).toBe("luma://media/abc");
+    // The source the resolver saw is the *resolved* one: a playlist entry is
+    // unwrapped before the question is asked, because the shell registers files
+    // and `entry:...` is not a file.
+    expect(asked).toEqual([PATH]);
+    expect(h.engine.getState().status).toBe("ready");
+  });
+
+  it("unwraps a playlist entry before asking, so the shell sees the file", async () => {
+    const { asked, resolver } = recording("luma://media/abc");
+    const h = harness({ resolveLocalSource: resolver });
+
+    await h.engine.load(playlistEntrySource(PATH, 0, { title: "Film" }));
+
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.kind).toBe("file");
+    expect(h.element.src).toBe("luma://media/abc");
+    // The queue row kept its own identity; only the question was unwrapped.
+    expect(h.engine.getState().status).not.toBe("idle");
+  });
+
+  it("falls through to the same refusal when the platform declines", async () => {
+    const { resolver } = recording(undefined);
+    const h = harness({ resolveLocalSource: resolver });
+
+    // Word for word the message of a build with no resolver: a user on a web
+    // build and a user whose one file was refused should not be told two
+    // different stories about why.
+    await expect(h.engine.load(PATH)).rejects.toThrow(
+      /Luma cannot open a local file path without the desktop app/,
+    );
+    expect(h.engine.getState().status).toBe("error");
+  });
+
+  it("asks about a handle too, and accepts the URL it gets", async () => {
+    const { asked, resolver } = recording("luma://media/handle-1");
+    const h = harness({ resolveLocalSource: resolver });
+
+    await h.engine.load(fileHandleSource(fakeHandle("clip.webm"), { origin: "picker" }));
+
+    expect(asked[0]?.kind).toBe("handle");
+    expect(h.element.src).toBe("luma://media/handle-1");
+  });
+
+  it("keeps a rejection's own classification rather than re-labelling it", async () => {
+    const refusal = new MediaError("permission", "That folder is no longer shared.", {
+      details: { reason: "grant-revoked" },
+    });
+    const h = harness({
+      resolveLocalSource: () => Promise.reject(refusal),
+    });
+
+    await expect(h.engine.load(PATH)).rejects.toBe(refusal);
+
+    const state = h.engine.getState();
+    expect(state.status).toBe("error");
+    if (state.status !== "error") throw new Error("unreachable");
+    // The shell's reason survives to the UI. `asMediaError` wraps a non-MediaError
+    // into "This source could not be opened", which would tell the user nothing
+    // and hide a fixable permission problem behind a generic failure.
+    expect(state.error).toBe(refusal);
+    expect(state.error.message).toMatch(/no longer shared/);
+    expect(payloadOf(h.events, "error")?.retryable).toBe(false);
+  });
+
+  it("is never asked about a source it has no business resolving", async () => {
+    const asked: ResolvedSource[] = [];
+    const h = harness({
+      resolveLocalSource: (source) => {
+        asked.push(source);
+        return "luma://media/should-not-be-used";
+      },
+    });
+
+    await h.engine.load(urlSource(FILM, { origin: "url" }));
+    await h.engine.load(blobSource(new Blob(["x"]), { origin: "drop" }));
+    await h.engine.load(
+      memorySource(new Uint8Array([1]), { origin: "drop", displayName: "tone.wav" }),
+    );
+
+    // A resolver that answered for a URL or a blob would be a second definition
+    // of how a source becomes a URL, and the two would disagree the first time
+    // the engine changed its mind about object URL lifetimes.
+    expect(asked).toEqual([]);
+    expect(h.element.src).not.toBe("luma://media/should-not-be-used");
+  });
+
+  it("does not touch a released element when the engine dies mid-resolution", async () => {
+    let release = (_: string): void => {};
+    const h = harness({
+      resolveLocalSource: () =>
+        new Promise<string>((resolve) => {
+          release = resolve;
+        }),
+    });
+
+    const loading = h.engine.load(PATH);
+    await h.engine.destroy();
+    release("luma://media/abc");
+
+    // Registering a file with the shell is IPC, so this is the one suspension
+    // point in the engine — and therefore the one place `destroy()` can land
+    // mid-call. Applying the source afterwards would point an element the UI has
+    // already detached at a registration the shell may have dropped.
+    await expect(loading).rejects.toThrow(/destroyed/);
+    expect(h.element.src).toBe("");
+    expect(h.element.loadCalls).toBe(1); // `releaseElement`'s, and nothing since
   });
 });
 

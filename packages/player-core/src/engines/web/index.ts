@@ -37,6 +37,8 @@
 import {
   EMPTY_TRACKS,
   MediaError,
+  type FileHandleSource,
+  type FilePathSource,
   type MediaSource,
   type MediaTracks,
   type ProbeResult,
@@ -120,6 +122,36 @@ export const NATIVE_HLS_TYPES: readonly string[] = [
   "application/x-mpegurl",
 ];
 
+/**
+ * The engine's one question for the platform: "what URL is this local file?".
+ *
+ * A browser cannot be pointed at a `file:` path, and cannot re-read a handle
+ * without the user having just picked it — so a filesystem path is unplayable on
+ * the web unless something behind the page can serve the bytes. That is what
+ * this callback's absence means, and the refusal two arms down says so in words
+ * the user can act on. The desktop app has a shell behind it and answers with a
+ * `luma://media/<id>` URL that the Rust side serves over a custom protocol. That
+ * implementation lives in `@luma/platform/desktop` rather than here, because
+ * minting the URL means registering the file with the shell over IPC, and a
+ * `player-core` that knew about IPC would not be a headless core.
+ *
+ * Consulted for `file` and `handle` sources and for nothing else. A `url` needs
+ * no help, and a `blob` and a `memory` source become object URLs this engine owns
+ * and revokes — a resolver that answered for those would be a second, quieter
+ * definition of how a source becomes a URL, and the two would disagree the first
+ * time the engine changed its mind about object URL lifetimes.
+ *
+ * Returning `undefined` means "no help here" and falls through to the existing
+ * refusal, so a web build with no resolver and a desktop build that declines one
+ * particular path reach the user with the same message. A *rejection* is a real
+ * failure and becomes the `load-failed` error: that is how "the shell refused to
+ * register this file" arrives at the UI instead of an unexplained black
+ * rectangle.
+ */
+export type LocalSourceResolver = (
+  source: FilePathSource | FileHandleSource,
+) => string | undefined | Promise<string | undefined>;
+
 export interface WebEngineOptions {
   /** An element the caller owns and mounts. */
   readonly element?: HTMLMediaElementLike;
@@ -133,6 +165,11 @@ export interface WebEngineOptions {
   readonly imageType?: CaptureImageType;
   /** Rate range accepted by `setRate`. Defaults to `DEFAULT_RATE_RANGE`. */
   readonly rateRange?: { readonly min: number; readonly max: number };
+  /**
+   * How a local file becomes a URL. Absent on the web, supplied by the desktop
+   * adapter. See `LocalSourceResolver`.
+   */
+  readonly resolveLocalSource?: LocalSourceResolver;
 }
 
 /** Build a web engine. The only DOM-aware entry point in the package. */
@@ -156,6 +193,8 @@ export class WebPlaybackEngine implements PlaybackEngine {
   protected trackOverride: MediaTracks | undefined;
 
   private readonly rateRange: { readonly min: number; readonly max: number };
+  /** Absent on the web, where a local path is unplayable by construction. */
+  protected readonly resolveLocalSource: LocalSourceResolver | undefined;
   private readonly canvasFactory: CanvasFactory | undefined;
   private readonly imageType: CaptureImageType;
   private readonly emitter: Emitter<PlayerEvents>;
@@ -187,6 +226,7 @@ export class WebPlaybackEngine implements PlaybackEngine {
 
   constructor(options: WebEngineOptions = {}) {
     this.rateRange = options.rateRange ?? DEFAULT_RATE_RANGE;
+    this.resolveLocalSource = options.resolveLocalSource;
     this.imageType = options.imageType ?? "image/png";
     this.canvasFactory =
       options.createCanvas ??
@@ -338,7 +378,16 @@ export class WebPlaybackEngine implements PlaybackEngine {
     this.drive({ type: "load", source });
 
     try {
-      const url = this.resolveUrl(source);
+      // Awaited, because a desktop resolver registers the file with the shell
+      // over IPC before it can name a URL.
+      const url = await this.resolveUrl(source);
+      // Which makes this a suspension point, and therefore the one place in
+      // this engine where `destroy()` can land mid-call. `drive` and `emit`
+      // refuse on their own once destroyed, so this guard is not about the
+      // state machine — it is about `applySource`, which would otherwise point
+      // a released element at a URL whose registration the shell may already
+      // have dropped.
+      throwIfDestroyed(this.destroyed, this.engineId);
       this.applySource(url);
     } catch (error) {
       const mediaError = asMediaError(error, "This source could not be opened");
@@ -871,8 +920,13 @@ export class WebPlaybackEngine implements PlaybackEngine {
    * blob and for a source that needs a platform adapter alike, and those two
    * cases need opposite handling: one becomes an object URL the engine creates
    * and revokes, the other is refused with an explanation.
+   *
+   * Async only for the local arms, which have to ask the platform. The other
+   * three return before any `await` is reached, so on the web — where
+   * `resolveLocalSource` is undefined — this still runs start to finish in one
+   * turn, and `load`'s suspension point is never actually reached.
    */
-  private resolveUrl(source: MediaSource): string {
+  private async resolveUrl(source: MediaSource): Promise<string> {
     const resolved = resolveTarget(source);
     switch (resolved.kind) {
       case "url":
@@ -883,16 +937,22 @@ export class WebPlaybackEngine implements PlaybackEngine {
         return this.createObjectUrl(
           new Blob([blobPart(resolved.data)], resolved.mimeType ? { type: resolved.mimeType } : {}),
         );
-      case "file":
+      case "file": {
+        const url = await this.resolveLocalSource?.(resolved);
+        if (url !== undefined) return url;
         throw unsupportedOperation(
           "Luma cannot open a local file path without the desktop app. Drag the file in, or open it in the desktop app.",
           { sourceKind: "file" },
         );
-      case "handle":
+      }
+      case "handle": {
+        const url = await this.resolveLocalSource?.(resolved);
+        if (url !== undefined) return url;
         throw unsupportedOperation(
           "Luma cannot read a file handle here. Open the file through the picker instead.",
           { sourceKind: "handle" },
         );
+      }
     }
   }
 
