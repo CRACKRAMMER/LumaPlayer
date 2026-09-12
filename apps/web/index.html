@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Luma</title>
+    <meta name="description" content="A local media player and library." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      /*
+       * Set the theme before the first paint.
+       *
+       * This is the one piece of theming that cannot live in a module: by the
+       * time any import runs, the browser has already painted. A user who chose
+       * dark on a light desktop would see a white flash, so the attribute is
+       * written here, from a script small enough to be inline and synchronous.
+       *
+       * It duplicates two strings that exist as constants elsewhere — the
+       * attribute name (`THEME_ATTRIBUTE` in @luma/tokens) and the storage key
+       * (`THEME_STORAGE_KEY` in src/lib/theme-store.ts). It cannot import them,
+       * and inlining the whole module would defeat the point. `theme-boot.test.ts`
+       * reads this file and asserts all three agree, which is the only thing that
+       * keeps three copies honest.
+       *
+       * Anything unrecognised — a mode from a future version, a value a user
+       * typed by hand — leaves the attribute off, which is what "system" means
+       * to the stylesheet.
+       */
+      (function () {
+        try {
+          var stored = localStorage.getItem("luma.theme");
+          if (stored === "light" || stored === "dark" || stored === "system") {
+            document.documentElement.setAttribute("data-theme", stored);
+          }
+        } catch (error) {
+          /* Storage is blocked; the OS preference is a fine answer. */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

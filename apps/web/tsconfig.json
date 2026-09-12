@@ -1,0 +1,7 @@
+{
+  // The shared app config, not the package one: this project is type-checked but
+  // never emitted — Vite produces the runtime artifact, and `tsc` only answers
+  // whether the types are right.
+  "extends": "../../tsconfig.app.json",
+  "include": ["src", "vite.config.ts"]
+}
