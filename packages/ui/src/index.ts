@@ -51,3 +51,60 @@ export { Button, buttonVariants } from "./components/button/button";
 export type { ButtonProps, ButtonSize, ButtonVariant } from "./components/button/button";
 export { IconButton } from "./components/button/icon-button";
 export type { IconButtonProps, IconButtonSize } from "./components/button/icon-button";
+
+// --- overlays ---
+//
+// Dialog, Drawer and BottomSheet are one component with three presentations, and
+// the names below are honest about that rather than hiding it: `DrawerTitle` *is*
+// `DialogTitle`, so a drawer's heading is still `dialog-title` to a query, while
+// its panel is `drawer-content` because the panel is the part that actually
+// differs. Exported under both prefixes so a caller writes the name matching what
+// they rendered and never has to know they are the same thing.
+export { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./components/overlays/dialog";
+export type { DialogContentProps } from "./components/overlays/dialog";
+export { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerTitle, DrawerTrigger } from "./components/overlays/drawer";
+export type { DrawerSide } from "./components/overlays/drawer";
+export {
+  BottomSheet,
+  BottomSheetClose,
+  BottomSheetContent,
+  BottomSheetDescription,
+  BottomSheetTitle,
+  BottomSheetTrigger,
+} from "./components/overlays/bottom-sheet";
+export type { BottomSheetContentProps } from "./components/overlays/bottom-sheet";
+
+export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/overlays/tooltip";
+export type { TooltipProps, TooltipProviderProps } from "./components/overlays/tooltip";
+export { Popover, PopoverAnchor, PopoverClose, PopoverContent, PopoverTrigger } from "./components/overlays/popover";
+
+export {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "./components/overlays/dropdown-menu";
+export {
+  ContextMenu,
+  ContextMenuCheckboxItem,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "./components/overlays/context-menu";
