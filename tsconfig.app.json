@@ -7,6 +7,15 @@
     "declarationMap": false,
     "noEmit": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"]
+    // `@testing-library/jest-dom/vitest`, not the package root, and for the
+    // reason `packages/ui/tsconfig.json` spells out: the root's types augment
+    // Jest's `expect`, which is a different global from Vitest's. The `/vitest`
+    // entry is what makes `toBeInTheDocument` a matcher rather than a property
+    // that does not exist.
+    //
+    // It is here rather than in one app's config because both apps have tests
+    // beside their source and both are covered by the one `apps` project —
+    // `apps/web` simply has not needed a DOM matcher yet.
+    "types": ["vite/client", "@testing-library/jest-dom/vitest"]
   }
 }

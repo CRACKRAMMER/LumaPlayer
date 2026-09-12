@@ -74,6 +74,27 @@ export default defineConfig({
         },
       },
       {
+        /**
+         * The applications.
+         *
+         * jsdom, because every file under an app's `src` above the entry point
+         * is either a hook or a component. The entry points themselves are not
+         * covered here — they need a real browser, and that is what
+         * `pnpm test:e2e` is for.
+         *
+         * Tests live beside the code they cover rather than in `tests/`, which
+         * is the opposite of the convention above and is deliberate: what is
+         * tested here is one app's own wiring, and a test in a shared directory
+         * invites the next person to import it from the other app.
+         */
+        test: {
+          name: "apps",
+          environment: "jsdom",
+          setupFiles: ["./scripts/test-setup.ts"],
+          include: ["apps/*/src/**/*.test.{ts,tsx}"],
+        },
+      },
+      {
         test: {
           name: "integration",
           environment: "jsdom",
