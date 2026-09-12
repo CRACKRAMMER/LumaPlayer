@@ -1,0 +1,11 @@
+[package]
+name = "luma-stream"
+description = "The opaque-id media registry and byte-range logic behind Luma's desktop playback."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+luma-media = { path = "../luma-media" }
+serde = { workspace = true }
