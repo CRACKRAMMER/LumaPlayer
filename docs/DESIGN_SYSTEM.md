@@ -4,7 +4,7 @@
 
 > `@luma/tokens` and `@luma/ui`. The design system knows nothing about media, players, storage or
 > platforms, and that is a build-time guarantee rather than an intention — see
-> [§ The boundary](#the-boundary).
+> [ARCHITECTURE.md § 2](ARCHITECTURE.md#2-dependency-rules), where the boundary is written down.
 
 ---
 
@@ -205,6 +205,10 @@ and fails AA fails `pnpm test`.
 Text and fills are each checked against **six backdrops per theme** — the three elevation levels, and
 the same three with the hover fill composited over them. Compositing matters: `--color-surface-hover`
 is itself capped, because a heavier fill spends the margin the dimmest text needs.
+
+Status fills are held to two bars, not one. The 4.5:1 above is the label that sits *on* the fill;
+the fill itself must additionally clear **3:1 against every one of the six backdrops** (§ 1.4.11),
+because a status whose fill matches the surface behind it marks nothing at all.
 
 The hierarchy was chosen with margin, not to the line:
 

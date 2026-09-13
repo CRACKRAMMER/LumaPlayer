@@ -206,7 +206,7 @@ packages ship TypeScript source: there is no per-package compile step feeding it
 
 ### The chunk warning, in both builds
 
-`pnpm build:web` and `pnpm desktop:build` each report two chunks over Vite's 500 kB warning
+`pnpm build:web` and `pnpm desktop:build` each report three chunks over Vite's 500 kB warning
 threshold:
 
 ```
@@ -221,8 +221,8 @@ fetched only when a source actually needs it. A user playing an MP4 downloads th
 and neither library.
 
 The warning is left in place rather than silenced. A `chunkSizeWarningLimit` bump would hide the
-number, and the number is the useful part: if a *third* chunk appears, or if one of these grows
-without the other, that is information.
+number, and the number is the useful part: if a *fourth* chunk appears, or if one of these grows
+without the others, that is information.
 
 ---
 
@@ -236,7 +236,7 @@ cd src-tauri && cargo build --release
 
 | Claim                     | How it was checked                                                         |
 | ------------------------- | --------------------------------------------------------------------------- |
-| The web build works        | `pnpm test:e2e` serves `apps/web/dist` and drives it in Chromium. 17 tests.  |
+| The web build works        | `pnpm test:e2e` serves `apps/web/dist` and drives it in Chromium — 4 of the suite's 17 tests. |
 | The showcase build works   | The same suite serves it on 4174 and drives it.                             |
 | The desktop frontend works | It builds; 2 164 modules, with hls and dash split into their own chunks.     |
 | The Rust workspace compiles | `cargo build` — exit 0.                                                    |

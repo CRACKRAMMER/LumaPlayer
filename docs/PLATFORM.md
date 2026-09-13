@@ -33,7 +33,8 @@ The four entry points are `.`, `./web`, `./memory` and `./desktop`.
 
 The two factories differ in one way that matters: the web one is **synchronous** and the desktop one
 is **async**, because two of the desktop adapter's fields are facts about this machine that only Rust
-knows — whether ffprobe was found, and whether the shell can reach a window.
+knows — whether ffprobe was found, and what the operating system is (`info`, which decides how `~` is
+expanded and whether a folder is case-insensitive).
 
 ### The memory adapter
 

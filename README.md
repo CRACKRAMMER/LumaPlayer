@@ -30,7 +30,7 @@ Honest, as of 2026-09-12. See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) for the r
 | ---------------------- | --------------------------------------------------------------------------- |
 | `pnpm verify`          | ✅ lint, typecheck, styles, **145 files / 3 209 tests**                      |
 | `pnpm test:e2e`        | ✅ **17 tests** in a real Chromium, including real H.264 playback            |
-| `cargo test`           | ✅ **66 tests**, no Tauri dependency, no GUI needed to run them              |
+| `cargo test --workspace` | ✅ **173 tests** (66 + 71 + 36), no Tauri dependency, no GUI needed to run them |
 | Web build              | ✅ production build served and driven by Playwright                          |
 | Desktop build          | ✅ frontend builds and the Rust workspace compiles; **the bundle is NOT VERIFIED** |
 | Windows / macOS        | ⚠️ **NOT VERIFIED** — no machine to test on                                  |
@@ -193,8 +193,10 @@ Luma opens files it did not create and documents it did not write. The full acco
 - **Subtitles are parsed, never injected.** A `.ass` file is untrusted input; its tags become
   structured runs and are rendered as elements. No subtitle content reaches `innerHTML`.
 - **Everything an attacker controls has a limit.** Subtitle size, playlist size, drop size, sniff
-  length, redirect count, fetch timeout — each is a named constant with a stated reason rather than
-  a number that seemed large enough.
+  length, fetch timeout — each is a named constant with a stated reason rather than a number that
+  seemed large enough. (Redirect count is not one of them: Luma never performs the fetch, so that
+  bound belongs to the browser or media element that does. `SECURITY.md` § 3 says so rather than
+  implying otherwise.)
 - **No telemetry, and no path ever leaves the machine.** Not in a request, not in a log line, not in
   a job-failure diagnostic.
 

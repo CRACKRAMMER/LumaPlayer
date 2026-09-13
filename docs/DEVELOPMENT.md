@@ -117,9 +117,11 @@ something, use the app; if you want to report something, use `@luma/shared`'s lo
 
 ### Lint
 
-`eslint .` with `--max-warnings=0`. **Do not add an eslint-disable.** If a rule is wrong, the rule
-is what changes, with a reason; if a `@ts-expect-error` is genuinely needed, it carries the reason on
-the same line.
+`eslint .`, and the output is clean — no errors, no warnings. The script does not pass
+`--max-warnings=0`, so a warning would not fail the run by itself; the bar is still zero, and the
+tree currently meets it. **Do not add an eslint-disable.** If a rule is wrong, the rule is what
+changes, with a reason; if a `@ts-expect-error` is genuinely needed, it carries the reason on the
+same line.
 
 ### Commits
 

@@ -34,7 +34,7 @@
                                                              └────────────────┘
 ```
 
-Read it as **three independent spines** that meet only in an application:
+Read it as **four independent spines** that meet only in an application:
 
 - **Design spine** — `tokens → ui → media-ui → apps`
 - **Playback spine** — `shared/media-core → player-core → platform adapters → apps`
@@ -42,7 +42,7 @@ Read it as **three independent spines** that meet only in an application:
 - **Text spine** — `@luma/subtitles` stands alone; it is imported by `media-ui` and by apps, and
   imports nothing but `shared`.
 
-The point of three spines rather than one stack is that **none of them can reach the others**. A
+The point of four spines rather than one stack is that **none of them can reach the others**. A
 change to the design system cannot break playback; a change to the media domain cannot break the
 library; and neither can reach a platform SDK.
 
@@ -56,7 +56,7 @@ is violated.
 
 | File set                                        | May **not** import                                                                                                              |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| **Every** package (9)                           | `@luma/web`, `@luma/desktop`, `@luma/showcase` — no package reaches into an application.                                          |
+| **Every** package (9)                           | `@luma/web`, `@luma/desktop`, `@luma/showcase` — and the relative spelling `../../../apps/*` — no package reaches into an application. |
 | `player-core`, `media-core`, `subtitles`, `library-core` | `react`, `react-dom`, `react/*`, `@luma/ui`, `@luma/media-ui`, `@luma/platform`, `@tauri-apps/*`, `zustand`, `hls.js`, `dashjs` |
 | `media-ui`                                      | `@tauri-apps/*`, `@luma/platform`, `@luma/library-core`, `react-router*`, `@tanstack/react-router`                                |
 | `ui`                                            | `@luma/media-ui`, `@luma/player-core`, `@luma/media-core`, `@luma/platform`, `@luma/library-core`, `@luma/subtitles`, `@tauri-apps/*`, `zustand`, `hls.js`, `dashjs` |
@@ -96,7 +96,7 @@ made every rule below it vacuous.
 It has 29 components: buttons, fields, toggles, overlays, layout, feedback. None of them takes a
 `MediaSource`, a cue, or a track. It is a design system that a React project which has never heard
 of Luma can install and use — see
-[DESIGN_SYSTEM.md § 8](DESIGN_SYSTEM.md#8-using-luma-ui-in-a-project-that-has-never-heard-of-luma).
+[DESIGN_SYSTEM.md § 8](DESIGN_SYSTEM.md#8-using-lumaui-in-a-project-that-has-never-heard-of-luma).
 
 ### `@luma/media-ui` does not know about platforms
 
@@ -109,8 +109,9 @@ make.
 ### `@luma/player-core` does not know about React
 
 The state machine is a reducer over plain data. The controller is a class with a `subscribe`. Both
-are testable in Node with no DOM, which is why 1 700 of the repository's tests run without a jsdom
-in sight. UI and playback are decoupled at the *type* level, not by convention.
+are testable in Node with no DOM, which is why 1 978 of the repository's tests — the `core` and
+`architecture` Vitest projects, the only two configured with `environment: "node"` — run without a
+jsdom in sight. UI and playback are decoupled at the *type* level, not by convention.
 
 ### `@luma/platform` is the only layer that knows which build it is in
 
@@ -145,7 +146,7 @@ path in the request to modify. See [SECURITY.md](SECURITY.md) and [MEDIA_PIPELIN
 `@luma/shared` imports nothing. That is what lets `player-core` and `library-core` be used in a
 worker, in Node, and in a test without a DOM.
 
-### The three standalone packages
+### The four standalone packages
 
 `@luma/ui`, `@luma/player-core`, `@luma/subtitles` and `@luma/library-core` are each usable by a
 project that has never heard of Luma. That is a requirement of the brief, and each is structured for
@@ -172,7 +173,7 @@ export interface LumaSession {
   readonly scanner: LibraryScanner;
   readonly scanStatus: …;
   readonly player: PlayerFrame;
-  dispose(): void;
+  dispose(): Promise<void>;
 }
 ```
 

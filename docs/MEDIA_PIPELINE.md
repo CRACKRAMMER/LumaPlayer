@@ -62,13 +62,15 @@ they are resolved.
 **A source's id is deliberately not just its location.** `BlobSource`'s id folds in
 `name:size:lastModified`, so replacing a file with a different file of the same name invalidates the
 resume point rather than silently resuming into the wrong film. `PlaylistEntrySource` keeps its own
-id (`entry:${target.id}:${index}`), so the same file at two playlist positions is **two queue rows
-and one history entry** — which is what a user means by both.
+id (an `entry:` prefix over a hash of the target's own id and its index), so the same file at two
+playlist positions is **two queue rows and one history entry** — which is what a user means by both.
 
-**`urlSource()` throws for anything that is not `http:` or `https:`.** Not "classifies it as
-unknown" — throws. The reason is specific: a classifier that fell back to "probably a URL" would let
-`javascript:` be sorted into the `http` bucket by a caller that forgot to check, and § 67 exists
-precisely because that is the mistake that gets made.
+**`urlSource()` throws for anything that carries a scheme other than `http:` or `https:`.** Not
+"classifies it as unknown" — throws. A URL with no scheme at all is allowed, and deliberately so: it
+has no scheme to lie about, and it resolves against the application's own origin. The reason for the
+strictness is specific: a classifier that fell back to "probably a URL" would let `javascript:` be
+sorted into the `http` bucket by a caller that forgot to check, and § 67 exists precisely because
+that is the mistake that gets made.
 
 `isLoadableInBrowser(source)` is `false` for `file` and `handle`. That single predicate is why the
 web build and the desktop build behave differently, and it is deliberately in `media-core` rather
@@ -402,9 +404,9 @@ in Rust's `luma-media::limits` and mirrored in `packages/platform/src/security/l
 `DualSubtitleTimeline` returns a `DualSubtitleState { primary, secondary }`, and each side is a
 `SubtitleLine = { role, cues, style, cssVariables }`. The two are separate cue lists with separate
 style objects, rendered as two separate layers with their own size, position and style — **not two
-strings concatenated**. That is what § the design brief asks for and it is structural here: there is
-no code path that could concatenate them, because there is no function that takes two lines and
-returns one.
+strings concatenated**. That is what the design brief asks for and it is structural here: there is no
+code path that could concatenate them, because there is no function that takes two lines and returns
+one.
 
 ---
 

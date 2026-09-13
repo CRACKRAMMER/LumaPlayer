@@ -30,7 +30,7 @@ into. § 88 is enforced by rule 4.
 
 ## 2. The desktop boundary (§ 66)
 
-The brief names eleven concerns for the desktop. Each is answered here, and
+The brief names twelve concerns for the desktop. Each is answered here, and
 [`src-tauri/`](../src-tauri) is where the answers live.
 
 ### 2.1 Arbitrary command execution — there is no such API
@@ -231,8 +231,15 @@ from outside enters."** A URL source is refused by every command that takes a pa
 (`a_url_source_is_refused_by_the_path_taking_commands`), so the two input kinds cannot be confused
 for one another.
 
-Redirect bounds and fetch timeouts are on `UrlSource` (`timeoutMs`) and in the media-tools layer
-(`PROBE_TIMEOUT_SECS = 30`). There is no unbounded fetch anywhere.
+Fetch timeouts are enforced in the media-tools layer — `PROBE_TIMEOUT_SECS = 30` for a probe and
+`CONVERSION_TIMEOUT_SECS = 7 200` for a conversion — so no ffmpeg or ffprobe invocation is unbounded.
+
+**Redirect bounds are not implemented on the Rust side, and the code says so.** `assert_fetchable_source`
+validates the *string*, and its doc comment records that bounding redirects and applying a timeout
+"are properties of the fetch, not of the string, and they belong to whoever performs it". Luma is not
+that party: the desktop does not proxy the network (`proxiedNetwork: false`), so a remote URL goes to
+the browser or to the media element and inherits whatever redirect policy that engine applies.
+`UrlSource` carries an optional `timeoutMs` field for a future fetch owner; nothing reads it today.
 
 ---
 

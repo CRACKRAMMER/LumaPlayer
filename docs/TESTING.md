@@ -7,7 +7,7 @@
 
 ---
 
-## 1. The four layers
+## 1. The six layers
 
 ```
   unit            packages/*/src/**/*.test.ts              no DOM, no browser, fast
@@ -81,7 +81,7 @@ that quietly permitted that would let exactly the bug the repository must not ha
 
 Four files, and they are the ones that guard the guarantees nothing else can.
 
-### `boundaries.test.ts` — 81 tests, running the real config
+### `boundaries.test.ts` — 56 tests, running the real config
 
 It imports the **real** `eslint.config.js`, runs `ESLint.lintText` over synthetic snippets (never
 written to disk), and asserts each refusal:
@@ -91,7 +91,7 @@ written to disk), and asserts each refusal:
 | `@luma/ui` reusability       | `@tauri-apps/*`, `@luma/media-core`, `@luma/player-core`, `@luma/media-ui`, `@luma/platform`, `@luma/library-core`, `@luma/subtitles`, `@luma/web`, `@luma/desktop`, `zustand`, `hls.js`, `dashjs` | `react`, `react-dom`, `@luma/tokens`                   |
 | `@luma/media-ui`             | `@tauri-apps/*`, `@luma/platform`, `@luma/library-core`, `react-router-dom`, `@tanstack/react-router`, `@luma/web` | `react`, `@luma/ui`, `@luma/tokens`, `@luma/media-core`, `@luma/player-core` |
 | Headless cores               | `react`, `@luma/ui`, `@luma/media-ui`, `@luma/platform`, `@tauri-apps/*`, `zustand`                            | `@luma/shared`, `@luma/media-core`                     |
-| Every package                | `@luma/web`, `@luma/desktop`, `@luma/showcase`                                                                 | —                                                       |
+| Every package                | `@luma/web`, `@luma/desktop`, `@luma/showcase`, `../../../apps/*`                                              | —                                                       |
 
 Two assertions exist because of **things that actually went wrong**:
 
@@ -140,7 +140,7 @@ Nothing in either package's own suite can check that they agree.
 
 ## 5. End to end
 
-`pnpm test:e2e` — Playwright 1.63, one Chromium project, 17 tests in about 22 seconds.
+`pnpm test:e2e` — Playwright 1.63, one Chromium project, 17 tests in about 24 seconds.
 
 ```bash
 pnpm fixtures     # first: the media is generated, not committed
@@ -289,4 +289,7 @@ recurses rather than merely happens.
 | Desktop build        | `pnpm desktop:build` + `cargo build` | ✅ frontend and Rust compile; **the bundle is NOT VERIFIED** |
 | Clean git tree       | `git status`         | ✅                                      |
 
-`pnpm verify` runs the first four in that order.
+`pnpm verify` is `lint && typecheck && styles:check && test`, in that order. It is the Lint and
+Typecheck rows above, then the stylesheet bridge of § 7 — which this table does not list — and then
+`pnpm test`, which runs every Vitest project, so the Component tests row is covered inside it rather
+than by a gate of its own.
