@@ -1,3 +1,5 @@
+> English | [简体中文](MEDIA_PIPELINE.zh-CN.md)
+
 # Luma — Media Pipeline
 
 > From a file the user chose to a picture on screen, and from a `.srt` on disk to two independently

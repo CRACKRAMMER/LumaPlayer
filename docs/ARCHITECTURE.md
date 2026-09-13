@@ -1,3 +1,5 @@
+> English | [简体中文](ARCHITECTURE.zh-CN.md)
+
 # Luma — Architecture
 
 > The layers, the dependency rules, and why each boundary is where it is.

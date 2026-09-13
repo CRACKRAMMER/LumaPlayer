@@ -1,3 +1,5 @@
+> English | [简体中文](PLATFORM.zh-CN.md)
+
 # Luma — Platform
 
 > What a browser can do, what only the desktop can, and why the difference is a fact about the

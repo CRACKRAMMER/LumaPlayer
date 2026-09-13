@@ -1,3 +1,5 @@
+> English | [简体中文](DESIGN_SYSTEM.zh-CN.md)
+
 # Luma — Design System
 
 > `@luma/tokens` and `@luma/ui`. The design system knows nothing about media, players, storage or

@@ -1,3 +1,5 @@
+> English | [简体中文](TESTING.zh-CN.md)
+
 # Luma — Testing
 
 > Six Vitest projects, an architecture suite that runs the real lint config, 17 Playwright tests

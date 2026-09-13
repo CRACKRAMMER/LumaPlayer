@@ -1,3 +1,5 @@
+> English | [简体中文](SECURITY.zh-CN.md)
+
 # Luma — Security
 
 > Every boundary, every limit, and — in § 10 — what is **not** defended.

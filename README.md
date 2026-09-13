@@ -1,3 +1,5 @@
+English | [简体中文](README.zh-CN.md)
+
 # Luma
 
 A local audio/video player and media library that runs **in a browser as an installable PWA**, and

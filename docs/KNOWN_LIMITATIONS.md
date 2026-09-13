@@ -1,3 +1,5 @@
+> English | [简体中文](KNOWN_LIMITATIONS.zh-CN.md)
+
 # Luma — Known Limitations
 
 > What is missing, what is unverified, and what was left out on purpose.
