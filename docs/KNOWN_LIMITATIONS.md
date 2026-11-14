@@ -44,105 +44,67 @@ workflow file.
 
 ---
 
-## 2. Built but not connected
+## 2. Built but not connected (and recently closed gaps)
 
-These are the most important entries in this document, because each is a place where the repository
-looks more complete from the outside than it is.
+Historically, several core modules were built and tested before any application screen rendered or
+invoked them. Most of those gaps were closed during the unified workbench overhaul; the remaining
+unwired items are listed alongside them for transparency:
 
-### 2.1 The playback planner is not wired — **the largest gap**
+### 2.1 Playback planner & media inspector — **Closed**
 
-`planPlayback` in `packages/media-core/src/playback-plan.ts` is **complete and tested**. It decides
-between Direct Play, Remux and Transcode and produces `requiresDesktop`, a reason, a blocker and a
-list of alternatives. `explainUnsupported` turns the result into user-facing copy.
+`planPlayback` and `explainUnsupported` in `packages/media-core/src/playback-plan.ts` are now wired
+through `apps/web/src/lib/playback-plan-runner.ts` (`inspectAndPlan`) and surfaced in
+`PlayerScreen` and `MediaInspectorDrawer`. Users can inspect container/codec compatibility, review
+the chosen strategy (`Direct`, `Remux`, `Transcode`), and see actionable fallback explanations.
 
-**Nothing in the application calls it.** A repository-wide search for `planPlayback` and
-`explainUnsupported` outside the module and its own test returns **zero hits**.
+### 2.2 Rust `media_tools` commands — **Mostly closed**
 
-What actually chooses the engine is a much simpler function,
-`engineKindFor(source)` in `apps/web/src/lib/playback-engine.ts`:
+`probe`, `start_remux`, `start_transcode`, and `generate_thumbnail` are now exposed through
+`MediaToolsContract` (`packages/platform/src/contracts/media-tools.ts`), implemented in
+`packages/platform/src/desktop/media-tools.ts`, and called by `inspectAndPlan`,
+`MediaInspectorDrawer`, and `useThumbnails`.
 
-```ts
-resolveTarget(source).stream ?? "progressive"   // "progressive" | "hls" | "dash"
-```
+*Remaining gap:* `generate_waveform` is still implemented in Rust with no frontend waveform
+visualisation caller yet.
 
-Two consequences, both real:
+### 2.3 Audio, music, queue, chapters, and stream menus — **Closed**
 
-- A `.mkv` that the planner would correctly route to a desktop remux arrives at the browser engine
-  and fails there with a decode error, rather than offering the fallback the plan describes.
-- The remux and transcode strategies have **no user-visible path** at all.
+`AudioPlayerBar`, `NowPlaying`, `AlbumArt`, `QueueView` (via `QueueDrawer`), `MiniPlayerBar`,
+`ChapterMenu`, `QualityMenu`, `AudioTrackMenu`, `PlaybackRateMenu`, `ShortcutsDialog`, and
+`CommandPalette` are now wired into `apps/web` (and `apps/desktop` via `@luma/web`), with
+`Video`/`Music` presentation switching automatically on `isAudioOnlyContainer` while remaining
+manually switchable.
 
-*How it was found:* a survey of the media pipeline traced every caller of the planner and found none.
+### 2.4 `apps/web` mounts `ToastProvider` — **Closed**
 
-*What would close it:* the player screen asks `planPlayback` before choosing an engine, and renders
-`plan.alternatives` as the "Luma can try: Remux / Transcode" affordance the module's own header
-comment describes.
+`ToastProvider` is mounted at the root of `apps/web/src/app.tsx` and drives transient status
+notifications alongside `role="status"` / `DropNotices` announcements.
 
-### 2.2 The Rust remux and transcode commands have no caller
+### 2.5 `isAllowedMediaUrl` has no direct in-repo caller
 
-`start_remux` and `start_transcode` are implemented, registered, with progress events, cancellation,
-process tracking, timeouts and argv guards. `MediaToolsContract` exposes them.
-
-**No TypeScript in `apps/` or `packages/` calls either.** The grep hits are comments and type
-declarations only.
-
-This is 2.1's consequence: with no plan driving the UI, there is nothing to offer the user, so
-nothing invokes the commands.
-
-*Note:* the same is true of `generate_thumbnail` and `generate_waveform` — implemented in Rust, with
-no frontend caller. Cover art and waveforms are therefore not shown anywhere.
-
-### 2.3 The audio, music and queue components are rendered by nobody
-
-`@luma/media-ui` exports `AudioPlayerBar`, `NowPlaying`, `AlbumArt` and `QueueView`. They are built,
-typed, tested and demonstrated in the showcase.
-
-**No application renders any of them.** A search across `apps/` for all four names returns nothing.
-
-Two user-visible consequences:
-
-- **A multi-file drop is queued and nothing shows the queue.** Drop three files and the first plays;
-  the other two are on the controller and there is no list of them anywhere on screen. The queue
-  *works* — `next()` advances it, and the E2E suite asserts that the second file plays — but the user
-  cannot see it or reorder it.
-- **There is no music mode.** An `.mp3` opens in the video player.
-
-*What would close it:* a screen that renders `QueueView` from `controller.getQueue()`, and a
-decision about when Music Mode applies — `classifyBytes` already reports `isAudioOnlyContainer`, so
-the information is there.
-
-### 2.4 `apps/web` mounts no `ToastProvider`
-
-`ToastProvider` and `useToast` exist in `@luma/ui` and are used **only by the showcase**. Neither
-`apps/web` nor `apps/desktop` mounts one, so nothing in the product can raise a toast.
-
-Transient feedback currently goes through `role="status"` regions instead — the drop notices, the
-busy indicator. That works and is accessible, but it is a different mechanism from the one the design
-system provides.
-
-### 2.5 `isAllowedMediaUrl` has no caller
-
-Defined in `packages/media-core/src/source.ts` and exported, with no in-repo caller. `urlSource()`
-throws for a disallowed scheme instead, and that is the path playback actually takes.
-
-The predicate is not wrong and is worth keeping — it is the pure form of the rule — but it is
-currently dead code, and a reader should know that before assuming some guard depends on it.
+Defined in `packages/media-core/src/source.ts` and exported, with no direct in-repo caller.
+`OpenUrlDialog` validates `http:`/`https:` schemes on form submission and `urlSource()` enforces
+the scheme rules at construction time, so `isAllowedMediaUrl` itself remains a pure standalone
+predicate.
 
 ---
 
-## 3. Not built
+## 3. Not built & Platform Scope Limits
 
 | # | Thing                                    | State                                                                                          |
 | - | ---------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | 3.1 | **No service worker**                  | The PWA is installable and **not** offline-capable. Asserted by `e2e/web-app.spec.ts`, so the absence is recorded rather than discovered. |
 | 3.2 | **No single-instance routing**          | `singleInstance: false`. A second launch opens a second window instead of routing its file into the running one. § 四十九 prefers the other behaviour. § 四十八's "open with" still works — `luma movie.mkv` plays. |
 | 3.3 | **No desktop notifications**            | `notifications: false`. Work not done, not a platform fact.                                       |
-| 3.4 | **No media-session integration**        | `mediaControls: false`. OS media keys and the Now Playing overlay are not wired on either platform, though `MediaControlsContract` exists and `navigator.mediaSession` is detected. |
+| 3.4 | **Web Media Session wired; native Rust OS bridge absent** | `WebMediaControls` (`packages/platform/src/web/system.ts`) detects `navigator.mediaSession` and wires OS media keys, metadata, and position state during playback when supported by the browser/WebView. A separate native Rust OS bridge is not implemented. |
 | 3.5 | **No SQLite storage**                   | `StorageKind` admits `"sqlite"`. It does not exist. Both platforms use IndexedDB, and the desktop adapter says so rather than pretending. |
 | 3.6 | **No updater, signing or notarisation** | Deliberately not faked — see § 5.3.                                                               |
 | 3.7 | **No CI**                               | No `.github/`, no workflow. `pnpm verify` is run by hand.                                         |
 | 3.8 | **No `fileAssociations`**               | Deliberately — see § 4.2.                                                                         |
 | 3.9 | **No library folder persistence for web handles** | File System Access handles do not survive a reload. Re-granting a folder is a normal part of the web flow. |
 | 3.10 | **No visual regression tests**          | The brief's § 109 mentions visual tests; there are none. `e2e/showcase.spec.ts` asserts layout *relationships* (a grid's second card is right of the first) rather than pixel snapshots, which catch a different class of problem. |
+| 3.11 | **Browser-mode local-path M3U & FFmpeg limits** | In the browser runtime (`apps/web` outside Tauri), FFmpeg remux/transcode and thumbnail extraction are unavailable (`RequiresDesktop`), and imported M3U playlists cannot read arbitrary local disk paths without user selection (remote `http(s)` URLs and already-loaded library entries work). |
+| 3.12 | **Bitmap subtitles (PGS / VobSub)**    | Container inspection detects bitmap subtitle streams, while canvas rendering and OCR for bitmap subtitle formats are not built (text formats SRT/VTT/ASS/SSA/TTML are parsed and rendered safely). |
 
 ---
 
@@ -269,13 +231,12 @@ shape.
 It is not a roadmap, and none of it is scheduled. It is the answer to the question *"what would I
 find if I looked?"* — which is the question § 111 asks, and the reason this file exists at all.
 
-Three of the entries are worth more attention than the rest, and they are the three that describe
-something a user would notice:
+Three of the remaining entries are worth more attention than the rest, and they are the ones a user
+on another environment would notice:
 
-1. **§ 2.1, the planner is not wired** — the fallback story for an unplayable file is designed,
-   tested and unreachable. A `.mkv` fails in the browser rather than offering the remux the plan
-   describes, and § 2.2 follows from it: the Rust commands that would do the work have no caller.
-2. **§ 2.3, no queue UI and no music mode** — `AudioPlayerBar`, `NowPlaying`, `AlbumArt` and
-   `QueueView` are built, tested and demonstrated, and no application renders any of them. Drop
-   three files and two of them are queued somewhere with no way to see them.
-3. **§ 1.1–1.5, nothing outside Linux has been run** — including the installer, on every platform.
+1. **§ 1.1–1.5, nothing outside Linux has been run** — including the Tauri installer, on any platform.
+2. **§ 3.11, browser-mode local-path M3U & FFmpeg limits** — in the standalone browser app without
+   the Desktop FFmpeg backend, remux/transcode and thumbnail generation require Desktop, and imported
+   M3U files cannot read arbitrary local disk paths silently.
+3. **§ 3.12, bitmap subtitles (PGS / VobSub)** — detected by container probing, without client-side
+   canvas/OCR rendering yet (`generate_waveform` in Rust § 2.2 also remains unwired).

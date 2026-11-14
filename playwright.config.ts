@@ -88,7 +88,8 @@ export default defineConfig({
 
   webServer: [
     {
-      command: `pnpm --filter @luma/web build && pnpm --filter @luma/web exec vite preview --port ${String(WEB_PORT)} --strictPort`,
+      cwd: "./apps/web",
+      command: `./node_modules/.bin/vite build && ./node_modules/.bin/vite preview --port ${String(WEB_PORT)} --strictPort`,
       url: `http://localhost:${String(WEB_PORT)}/`,
       reuseExistingServer: false,
       stdout: "ignore",
@@ -96,7 +97,8 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
-      command: `pnpm --filter @luma/showcase build && pnpm --filter @luma/showcase exec vite preview --port ${String(SHOWCASE_PORT)} --strictPort`,
+      cwd: "./apps/showcase",
+      command: `./node_modules/.bin/vite build && ./node_modules/.bin/vite preview --port ${String(SHOWCASE_PORT)} --strictPort`,
       url: `http://localhost:${String(SHOWCASE_PORT)}/`,
       reuseExistingServer: false,
       stdout: "ignore",

@@ -1,0 +1,972 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+
+export type Locale = "en" | "zh-CN";
+
+export const LOCALE_STORAGE_KEY = "luma.locale";
+
+export function detectDefaultLocale(): Locale {
+  try {
+    const stored = globalThis.localStorage?.getItem(LOCALE_STORAGE_KEY);
+    if (stored === "en" || stored === "zh-CN") return stored;
+  } catch {
+    // Private browsing or sandboxed storage falls through to navigator language.
+  }
+  const language = globalThis.navigator?.language?.toLowerCase() ?? "";
+  if (language.startsWith("zh")) return "zh-CN";
+  return "en";
+}
+
+export interface Messages {
+  readonly brand: {
+    readonly name: string;
+    readonly tagline: string;
+  };
+  readonly nav: {
+    readonly menuToggle: string;
+    readonly collapseSidebar: string;
+    readonly expandSidebar: string;
+    readonly sectionLibrary: string;
+    readonly sectionWorkspace: string;
+    readonly library: string;
+    readonly continueWatching: string;
+    readonly favourites: string;
+    readonly playlists: string;
+    readonly history: string;
+    readonly nowPlaying: string;
+    readonly settings: string;
+  };
+  readonly actions: {
+    readonly commandPalette: string;
+    readonly openFile: string;
+    readonly openUrl: string;
+    readonly queue: string;
+    readonly alwaysOnTop: string;
+    readonly language: string;
+    readonly shortcuts: string;
+    readonly close: string;
+    readonly cancel: string;
+    readonly confirm: string;
+    readonly save: string;
+    readonly create: string;
+    readonly rename: string;
+    readonly remove: string;
+    readonly delete: string;
+    readonly exportLabel: string;
+    readonly importLabel: string;
+    readonly copyJson: string;
+    readonly copied: string;
+    readonly dismiss: string;
+  };
+  readonly theme: {
+    readonly groupLabel: string;
+    readonly light: string;
+    readonly dark: string;
+    readonly system: string;
+  };
+  readonly common: {
+    readonly itemsCount: (count: number) => string;
+    readonly queueCount: (count: number) => string;
+    readonly unknownDuration: string;
+    readonly browserPlatform: string;
+    readonly desktopPlatform: string;
+    readonly memoryPlatform: string;
+  };
+  readonly library: {
+    readonly title: string;
+    readonly emptyTitle: string;
+    readonly emptyBody: string;
+    readonly emptyBrowserHint: string;
+    readonly addFolder: string;
+    readonly scanning: string;
+    readonly continueWatchingHeading: string;
+    readonly searchPlaceholder: string;
+    readonly filterAll: string;
+    readonly filterVideo: string;
+    readonly filterAudio: string;
+    readonly filterFavourites: string;
+    readonly allFolders: string;
+    readonly manageFolders: string;
+    readonly rescanAll: string;
+    readonly removeFolder: string;
+    readonly sortTitle: string;
+    readonly sortRecent: string;
+    readonly sortAdded: string;
+    readonly sortDuration: string;
+    readonly viewGrid: string;
+    readonly viewList: string;
+    readonly resume: string;
+    readonly play: string;
+    readonly playNext: string;
+    readonly enqueue: string;
+    readonly addFavourite: string;
+    readonly removeFavourite: string;
+    readonly markWatched: string;
+    readonly markUnwatched: string;
+    readonly addToPlaylist: string;
+    readonly noPlaylistsYet: string;
+    readonly revealInFolder: string;
+    readonly forgetItem: string;
+    readonly noMatchesTitle: string;
+    readonly noMatchesBody: string;
+    readonly openRecentHint: string;
+    readonly dropHint: string;
+  };
+  readonly continueScreen: {
+    readonly title: string;
+    readonly subtitle: string;
+    readonly emptyTitle: string;
+    readonly emptyBody: string;
+  };
+  readonly favouritesScreen: {
+    readonly title: string;
+    readonly subtitle: string;
+    readonly emptyTitle: string;
+    readonly emptyBody: string;
+  };
+  readonly playlists: {
+    readonly title: string;
+    readonly subtitle: string;
+    readonly createPlaceholder: string;
+    readonly createButton: string;
+    readonly importM3u: string;
+    readonly exportM3u: string;
+    readonly renamePrompt: string;
+    readonly playAll: string;
+    readonly enqueueAll: string;
+    readonly moveUp: string;
+    readonly moveDown: string;
+    readonly removeTrack: string;
+    readonly deletePlaylist: string;
+    readonly emptyListTitle: string;
+    readonly emptyListBody: string;
+    readonly emptyTracksTitle: string;
+    readonly emptyTracksBody: string;
+    readonly importedNotice: (added: number, skipped: number) => string;
+  };
+  readonly history: {
+    readonly title: string;
+    readonly subtitle: string;
+    readonly searchPlaceholder: string;
+    readonly clearAll: string;
+    readonly clearEntry: string;
+    readonly recordingEnabled: string;
+    readonly recordingDisabledHint: string;
+    readonly emptyTitle: string;
+    readonly emptyBody: string;
+    readonly sourceFile: string;
+    readonly sourceUrl: string;
+    readonly completedBadge: string;
+  };
+  readonly player: {
+    readonly backToLibrary: string;
+    readonly videoMode: string;
+    readonly musicMode: string;
+    readonly abRepeat: string;
+    readonly abSetStart: string;
+    readonly abSetEnd: string;
+    readonly abClear: string;
+    readonly abLabel: (start?: number, end?: number) => string;
+    readonly subtitlesButton: string;
+    readonly inspectorButton: string;
+    readonly queueButton: string;
+    readonly idleTitle: string;
+    readonly idleBody: string;
+    readonly idleOpenFile: string;
+    readonly idleOpenUrl: string;
+    readonly idleBrowseLibrary: string;
+    readonly capturedNotice: string;
+    readonly captureFailedNotice: string;
+    readonly noAudioSubtitles: string;
+    readonly lyricsHeading: string;
+    readonly noLyricsHint: string;
+    readonly loadSubtitleShortcut: string;
+    readonly resumeFrom: (formattedTime: string) => string;
+    readonly startOver: string;
+    readonly dropNoticeDefault: string;
+  };
+  readonly subtitles: {
+    readonly drawerTitle: string;
+    readonly drawerSubtitle: string;
+    readonly primaryTab: string;
+    readonly secondaryTab: string;
+    readonly loadFile: string;
+    readonly clearLayer: string;
+    readonly loadedFile: (filename: string, count: number) => string;
+    readonly engineTrackHint: string;
+    readonly parseError: string;
+  };
+  readonly inspector: {
+    readonly title: string;
+    readonly subtitle: string;
+    readonly statusDirect: string;
+    readonly statusRemux: string;
+    readonly statusTranscode: string;
+    readonly statusUnsupported: string;
+    readonly containerLabel: string;
+    readonly engineLabel: string;
+    readonly durationLabel: string;
+    readonly videoCodecLabel: string;
+    readonly audioCodecLabel: string;
+    readonly resolutionLabel: string;
+    readonly blockersHeading: string;
+    readonly suggestionHeading: string;
+    readonly remuxToMp4: string;
+    readonly transcodeH264: string;
+    readonly transcodeSmall: string;
+    readonly desktopRequiredNote: string;
+    readonly jobProgress: (percent: number) => string;
+    readonly jobCompleteNotice: string;
+    readonly jobCancelledNotice: string;
+    readonly jobFailedNotice: (reason: string) => string;
+    readonly cancelJob: string;
+  };
+  readonly queue: {
+    readonly title: string;
+    readonly emptyTitle: string;
+    readonly emptyBody: string;
+    readonly shuffle: string;
+    readonly repeatOff: string;
+    readonly repeatAll: string;
+    readonly repeatOne: string;
+    readonly clear: string;
+    readonly saveAsPlaylist: string;
+    readonly savedPlaylistNotice: (name: string) => string;
+  };
+  readonly openUrl: {
+    readonly title: string;
+    readonly subtitle: string;
+    readonly urlLabel: string;
+    readonly urlPlaceholder: string;
+    readonly titleLabel: string;
+    readonly titlePlaceholder: string;
+    readonly invalidUrl: string;
+    readonly playNow: string;
+    readonly enqueue: string;
+  };
+  readonly shortcuts: {
+    readonly title: string;
+    readonly subtitle: string;
+    readonly sections: {
+      readonly transport: string;
+      readonly timeline: string;
+      readonly subtitlesAndModes: string;
+      readonly appNavigation: string;
+    };
+    readonly items: ReadonlyArray<{
+      readonly keys: string;
+      readonly description: string;
+      readonly section: "transport" | "timeline" | "subtitlesAndModes" | "appNavigation";
+    }>;
+  };
+  readonly commandPalette: {
+    readonly placeholder: string;
+    readonly empty: string;
+    readonly groupNavigation: string;
+    readonly groupMedia: string;
+    readonly groupPlayback: string;
+    readonly groupAppearance: string;
+    readonly togglePlay: string;
+    readonly nextTrack: string;
+    readonly previousTrack: string;
+    readonly toggleMute: string;
+    readonly toggleMode: string;
+    readonly switchLanguage: string;
+    readonly showShortcuts: string;
+  };
+  readonly settings: {
+    readonly title: string;
+    readonly subtitle: string;
+    readonly sectionAppearance: string;
+    readonly sectionLibrary: string;
+    readonly sectionPlaybackPrivacy: string;
+    readonly sectionWindow: string;
+    readonly sectionDiagnostics: string;
+    readonly themeLabel: string;
+    readonly languageLabel: string;
+    readonly foldersLabel: string;
+    readonly folderUnavailableWeb: string;
+    readonly historyEnabledLabel: string;
+    readonly historyRetentionLabel: string;
+    readonly completionThresholdLabel: string;
+    readonly nearStartLabel: string;
+    readonly clearAllData: string;
+    readonly clearAllConfirm: string;
+    readonly alwaysOnTopLabel: string;
+    readonly capabilityColumn: string;
+    readonly statusColumn: string;
+    readonly supported: string;
+    readonly unavailable: string;
+    readonly runtimeLabel: string;
+    readonly storageKindLabel: string;
+    readonly probeEngineLabel: string;
+    readonly toolsLabel: string;
+    readonly repairWarning: (fields: string) => string;
+  };
+}
+
+const EN_MESSAGES: Messages = {
+  brand: {
+    name: "Luma",
+    tagline: "Universal Media Workbench",
+  },
+  nav: {
+    menuToggle: "Toggle navigation",
+    collapseSidebar: "Collapse sidebar",
+    expandSidebar: "Expand sidebar",
+    sectionLibrary: "Collections",
+    sectionWorkspace: "Workspace",
+    library: "Library",
+    continueWatching: "Continue Watching",
+    favourites: "Favourites",
+    playlists: "Playlists",
+    history: "History",
+    nowPlaying: "Now Playing",
+    settings: "Settings & Diagnostics",
+  },
+  actions: {
+    commandPalette: "Command Palette",
+    openFile: "Open file",
+    openUrl: "Open URL",
+    queue: "Queue",
+    alwaysOnTop: "Always on top",
+    language: "Language",
+    shortcuts: "Shortcuts",
+    close: "Close",
+    cancel: "Cancel",
+    confirm: "Confirm",
+    save: "Save",
+    create: "Create",
+    rename: "Rename",
+    remove: "Remove",
+    delete: "Delete",
+    exportLabel: "Export",
+    importLabel: "Import",
+    copyJson: "Copy diagnostics JSON",
+    copied: "Copied",
+    dismiss: "Dismiss",
+  },
+  theme: {
+    groupLabel: "Theme",
+    light: "Light",
+    dark: "Dark",
+    system: "System",
+  },
+  common: {
+    itemsCount: (count) => (count === 1 ? "1 item" : `${count} items`),
+    queueCount: (count) => (count === 1 ? "1 in queue" : `${count} in queue`),
+    unknownDuration: "Unknown",
+    browserPlatform: "Web",
+    desktopPlatform: "Desktop",
+    memoryPlatform: "Memory",
+  },
+  library: {
+    title: "Library",
+    emptyTitle: "No library folders yet",
+    emptyBody: "Add a folder to scan local media, or open files and network streams right away.",
+    emptyBrowserHint: "Folder scanning requires a browser with directory access or the Luma desktop app. You can still drop files onto this window or click Open file.",
+    addFolder: "Add a folder",
+    scanning: "Scanning folders...",
+    continueWatchingHeading: "Continue watching",
+    searchPlaceholder: "Search titles, codecs, or paths...",
+    filterAll: "All",
+    filterVideo: "Video",
+    filterAudio: "Audio",
+    filterFavourites: "Favourites",
+    allFolders: "All folders",
+    manageFolders: "Folders",
+    rescanAll: "Rescan",
+    removeFolder: "Remove folder",
+    sortTitle: "Title",
+    sortRecent: "Recently played",
+    sortAdded: "Recently added",
+    sortDuration: "Duration",
+    viewGrid: "Grid",
+    viewList: "List",
+    resume: "Resume",
+    play: "Play",
+    playNext: "Play next",
+    enqueue: "Add to queue",
+    addFavourite: "Add to favourites",
+    removeFavourite: "Remove favourite",
+    markWatched: "Mark as watched",
+    markUnwatched: "Mark as unwatched",
+    addToPlaylist: "Add to playlist",
+    noPlaylistsYet: "Create a playlist first",
+    revealInFolder: "Reveal in folder",
+    forgetItem: "Remove from library",
+    noMatchesTitle: "No matching items",
+    noMatchesBody: "Try clearing the search query or switching filters.",
+    openRecentHint: "Added to queue",
+    dropHint: "Drop media, subtitle files (.srt, .ass, .vtt, .lrc), or folders anywhere",
+  },
+  continueScreen: {
+    title: "Continue Watching",
+    subtitle: "Pick up right where you left off across videos and podcasts.",
+    emptyTitle: "Nothing in progress",
+    emptyBody: "Items appear here once you watch past the opening seconds.",
+  },
+  favouritesScreen: {
+    title: "Favourites",
+    subtitle: "Starred films, episodes, and tracks kept close at hand.",
+    emptyTitle: "No favourites yet",
+    emptyBody: "Use the star action on any media item to pin it here.",
+  },
+  playlists: {
+    title: "Playlists",
+    subtitle: "Organize local tracks and streams or import and export M3U playlists.",
+    createPlaceholder: "New playlist name...",
+    createButton: "New playlist",
+    importM3u: "Import M3U",
+    exportM3u: "Export M3U",
+    renamePrompt: "Rename playlist",
+    playAll: "Play all",
+    enqueueAll: "Enqueue all",
+    moveUp: "Move up",
+    moveDown: "Move down",
+    removeTrack: "Remove from playlist",
+    deletePlaylist: "Delete playlist",
+    emptyListTitle: "No playlists yet",
+    emptyListBody: "Create a playlist or import an .m3u/.m3u8 file to get started.",
+    emptyTracksTitle: "Playlist is empty",
+    emptyTracksBody: "Add items from your library or save your active playback queue.",
+    importedNotice: (added, skipped) =>
+      skipped > 0 ? `Imported ${added} tracks (${skipped} skipped)` : `Imported ${added} tracks`,
+  },
+  history: {
+    title: "History",
+    subtitle: "Recent local files and network streams played in this session and library.",
+    searchPlaceholder: "Filter history...",
+    clearAll: "Clear history",
+    clearEntry: "Remove entry",
+    recordingEnabled: "Record playback history",
+    recordingDisabledHint: "History recording is paused in privacy settings.",
+    emptyTitle: "No playback history yet",
+    emptyBody: "Media you play will appear here with timestamps for quick replay.",
+    sourceFile: "Local file",
+    sourceUrl: "Stream URL",
+    completedBadge: "Finished",
+  },
+  player: {
+    backToLibrary: "Back to library",
+    videoMode: "Video",
+    musicMode: "Music",
+    abRepeat: "A-B",
+    abSetStart: "Set A",
+    abSetEnd: "Set B",
+    abClear: "Clear A-B",
+    abLabel: (start, end) => {
+      if (start !== undefined && end !== undefined) return "A-B Active";
+      if (start !== undefined) return "Set B";
+      return "A-B Loop";
+    },
+    subtitlesButton: "Subtitles",
+    inspectorButton: "Inspector",
+    queueButton: "Queue",
+    idleTitle: "Ready to play",
+    idleBody: "Open a local video or audio file, paste an HLS or DASH stream URL, or pick an item from your library.",
+    idleOpenFile: "Open file",
+    idleOpenUrl: "Open URL",
+    idleBrowseLibrary: "Browse library",
+    capturedNotice: "Screenshot saved as PNG",
+    captureFailedNotice: "Could not capture frame from current surface",
+    noAudioSubtitles: "No synchronized lyrics or subtitles loaded.",
+    lyricsHeading: "Synced lyrics & subtitles",
+    noLyricsHint: "Load an .lrc, .srt, .vtt, or .ass subtitle file to view live synced lines.",
+    loadSubtitleShortcut: "Load subtitle / LRC",
+    resumeFrom: (formattedTime) => `Resume from ${formattedTime}`,
+    startOver: "Start over",
+    dropNoticeDefault: "Files dropped onto player",
+  },
+  subtitles: {
+    drawerTitle: "Dual Subtitle Studio",
+    drawerSubtitle: "Configure primary and secondary subtitle layers independently.",
+    primaryTab: "Primary layer",
+    secondaryTab: "Secondary layer",
+    loadFile: "Load subtitle file",
+    clearLayer: "Clear cues",
+    loadedFile: (filename, count) => `${filename} (${count} cues)`,
+    engineTrackHint: "Built-in container subtitle tracks are selectable from the track list.",
+    parseError: "Could not parse the selected subtitle file.",
+  },
+  inspector: {
+    title: "Media Inspector & Compatibility",
+    subtitle: "Container probe, playback strategy analysis, and desktop conversion.",
+    statusDirect: "Direct Play",
+    statusRemux: "Remux Recommended",
+    statusTranscode: "Transcode Recommended",
+    statusUnsupported: "Unsupported",
+    containerLabel: "Container",
+    engineLabel: "Playback engine",
+    durationLabel: "Duration",
+    videoCodecLabel: "Video codec",
+    audioCodecLabel: "Audio codec",
+    resolutionLabel: "Resolution",
+    blockersHeading: "Detected compatibility blockers",
+    suggestionHeading: "Recommended actions",
+    remuxToMp4: "Remux to MP4 (Fast, lossless)",
+    transcodeH264: "Transcode to H.264 / AAC",
+    transcodeSmall: "Transcode compact MP4",
+    desktopRequiredNote: "FFmpeg remux and transcode jobs are available in the Luma desktop app.",
+    jobProgress: (percent) => `Processing ${percent}%`,
+    jobCompleteNotice: "Media conversion finished. Switched playback to converted output.",
+    jobCancelledNotice: "Conversion cancelled.",
+    jobFailedNotice: (reason) => `Conversion failed: ${reason}`,
+    cancelJob: "Cancel job",
+  },
+  queue: {
+    title: "Playback Queue",
+    emptyTitle: "Queue is empty",
+    emptyBody: "Open multiple files or enqueue items from your library.",
+    shuffle: "Shuffle",
+    repeatOff: "Repeat off",
+    repeatAll: "Repeat all",
+    repeatOne: "Repeat one",
+    clear: "Clear queue",
+    saveAsPlaylist: "Save as playlist",
+    savedPlaylistNotice: (name) => `Saved queue as "${name}"`,
+  },
+  openUrl: {
+    title: "Open Network Stream or Media URL",
+    subtitle: "Supports direct MP4/WebM/MP3 URLs, HLS (.m3u8), and MPEG-DASH (.mpd) manifests.",
+    urlLabel: "Media or manifest URL",
+    urlPlaceholder: "https://example.com/stream/master.m3u8",
+    titleLabel: "Display title (optional)",
+    titlePlaceholder: "Leave empty to infer from URL",
+    invalidUrl: "Enter a valid http:// or https:// media URL.",
+    playNow: "Play now",
+    enqueue: "Add to queue",
+  },
+  shortcuts: {
+    title: "Keyboard Shortcuts",
+    subtitle: "Quick controls across playback and navigation.",
+    sections: {
+      transport: "Transport & Volume",
+      timeline: "Seeking & Speed",
+      subtitlesAndModes: "Workbench",
+      appNavigation: "Global Shell",
+    },
+    items: [
+      { keys: "Space / K", description: "Play or pause", section: "transport" },
+      { keys: "M", description: "Toggle mute", section: "transport" },
+      { keys: "F", description: "Toggle fullscreen", section: "transport" },
+      { keys: "ArrowUp / ArrowDown", description: "Adjust volume", section: "transport" },
+      { keys: "ArrowLeft / ArrowRight", description: "Seek 5 seconds back or forward", section: "timeline" },
+      { keys: "J / L", description: "Seek 10 seconds back or forward", section: "timeline" },
+      { keys: ". / ,", description: "Step one frame while paused", section: "timeline" },
+      { keys: "[ / ]", description: "Decrease or increase playback speed", section: "timeline" },
+      { keys: "C", description: "Toggle primary subtitles", section: "subtitlesAndModes" },
+      { keys: "S", description: "Save screenshot frame (PNG)", section: "subtitlesAndModes" },
+      { keys: "Ctrl + K / Cmd + K", description: "Open Command Palette", section: "appNavigation" },
+      { keys: "?", description: "Show keyboard shortcuts", section: "appNavigation" },
+    ],
+  },
+  commandPalette: {
+    placeholder: "Search commands, screens, or actions...",
+    empty: "No matching commands.",
+    groupNavigation: "Navigation",
+    groupMedia: "Media & Files",
+    groupPlayback: "Playback",
+    groupAppearance: "Appearance & Locale",
+    togglePlay: "Toggle Play / Pause",
+    nextTrack: "Next in Queue",
+    previousTrack: "Previous in Queue",
+    toggleMute: "Toggle Mute",
+    toggleMode: "Switch Video / Music View",
+    switchLanguage: "Switch Language (EN / 中文)",
+    showShortcuts: "Keyboard Shortcuts",
+  },
+  settings: {
+    title: "Settings & Diagnostics",
+    subtitle: "Configure appearance, library rules, privacy, and inspect runtime health.",
+    sectionAppearance: "Appearance & Language",
+    sectionLibrary: "Library Folders",
+    sectionPlaybackPrivacy: "Playback & Privacy",
+    sectionWindow: "Desktop Window",
+    sectionDiagnostics: "Runtime Diagnostics & Capabilities",
+    themeLabel: "Color theme",
+    languageLabel: "Interface language",
+    foldersLabel: "Watched folders",
+    folderUnavailableWeb: "Directory scanning is unavailable in this browser environment.",
+    historyEnabledLabel: "Save playback history",
+    historyRetentionLabel: "History retention limit",
+    completionThresholdLabel: "Mark finished threshold (%)",
+    nearStartLabel: "Minimum resume position (seconds)",
+    clearAllData: "Clear all library data",
+    clearAllConfirm: "Confirm clear everything",
+    alwaysOnTopLabel: "Keep window always on top",
+    capabilityColumn: "Capability",
+    statusColumn: "Status",
+    supported: "Supported",
+    unavailable: "Unavailable",
+    runtimeLabel: "Platform & runtime",
+    storageKindLabel: "Storage backend",
+    probeEngineLabel: "Probe engine",
+    toolsLabel: "Bundled tools",
+    repairWarning: (fields) => `Coerced invalid settings: ${fields}`,
+  },
+};
+
+const ZH_MESSAGES: Messages = {
+  brand: {
+    name: "Luma",
+    tagline: "全能媒体工作台",
+  },
+  nav: {
+    menuToggle: "切换导航栏",
+    collapseSidebar: "收起侧边栏",
+    expandSidebar: "展开侧边栏",
+    sectionLibrary: "媒体收藏",
+    sectionWorkspace: "工作区",
+    library: "媒体库",
+    continueWatching: "继续观看",
+    favourites: "我的收藏",
+    playlists: "播放列表",
+    history: "播放历史",
+    nowPlaying: "正在播放",
+    settings: "设置与诊断",
+  },
+  actions: {
+    commandPalette: "命令面板",
+    openFile: "打开文件",
+    openUrl: "打开网络流",
+    queue: "播放队列",
+    alwaysOnTop: "窗口置顶",
+    language: "语言",
+    shortcuts: "快捷键",
+    close: "关闭",
+    cancel: "取消",
+    confirm: "确认",
+    save: "保存",
+    create: "创建",
+    rename: "重命名",
+    remove: "移除",
+    delete: "删除",
+    exportLabel: "导出",
+    importLabel: "导入",
+    copyJson: "复制诊断 JSON",
+    copied: "已复制",
+    dismiss: "忽略",
+  },
+  theme: {
+    groupLabel: "主题",
+    light: "浅色",
+    dark: "深色",
+    system: "跟随系统",
+  },
+  common: {
+    itemsCount: (count) => `${count} 项`,
+    queueCount: (count) => `队列中 ${count} 项`,
+    unknownDuration: "未知",
+    browserPlatform: "网页端",
+    desktopPlatform: "桌面端",
+    memoryPlatform: "内存测试",
+  },
+  library: {
+    title: "媒体库",
+    emptyTitle: "尚未添加媒体文件夹",
+    emptyBody: "添加文件夹以扫描本地媒体，或直接打开本地文件与网络流。",
+    emptyBrowserHint: "目录扫描需要支持文件夹授权的浏览器或 Luma 桌面端。您仍可拖拽文件到此窗口或点击“打开文件”。",
+    addFolder: "添加文件夹",
+    scanning: "正在扫描媒体文件夹...",
+    continueWatchingHeading: "继续观看",
+    searchPlaceholder: "搜索标题、编码或路径...",
+    filterAll: "全部",
+    filterVideo: "视频",
+    filterAudio: "音频",
+    filterFavourites: "已收藏",
+    allFolders: "全部文件夹",
+    manageFolders: "文件夹",
+    rescanAll: "重新扫描",
+    removeFolder: "移除文件夹",
+    sortTitle: "按标题",
+    sortRecent: "最近播放",
+    sortAdded: "最近添加",
+    sortDuration: "按时长",
+    viewGrid: "网格",
+    viewList: "列表",
+    resume: "继续播放",
+    play: "播放",
+    playNext: "下一首播放",
+    enqueue: "加入队列",
+    addFavourite: "收藏",
+    removeFavourite: "取消收藏",
+    markWatched: "标为已看",
+    markUnwatched: "标为未看",
+    addToPlaylist: "添加到播放列表",
+    noPlaylistsYet: "请先创建播放列表",
+    revealInFolder: "在文件夹中显示",
+    forgetItem: "从媒体库移除",
+    noMatchesTitle: "没有匹配的项目",
+    noMatchesBody: "请尝试清空搜索关键词或切换筛选条件。",
+    openRecentHint: "已加入队列",
+    dropHint: "支持拖放视频、音频、字幕文件 (.srt/.ass/.vtt/.lrc) 或文件夹",
+  },
+  continueScreen: {
+    title: "继续观看",
+    subtitle: "无缝衔接上次观看进度。",
+    emptyTitle: "暂无进行中的项目",
+    emptyBody: "播放超过片头后，进度会自动保留在此处。",
+  },
+  favouritesScreen: {
+    title: "我的收藏",
+    subtitle: "收藏的影片、剧集与无损音乐随时即点即播。",
+    emptyTitle: "暂无收藏项目",
+    emptyBody: "在媒体卡片或右键菜单中点击星标即可收藏。",
+  },
+  playlists: {
+    title: "播放列表",
+    subtitle: "管理自建列表，支持导入与导出标准 M3U 播放列表。",
+    createPlaceholder: "输入新列表名称...",
+    createButton: "新建列表",
+    importM3u: "导入 M3U",
+    exportM3u: "导出 M3U",
+    renamePrompt: "重命名列表",
+    playAll: "全部播放",
+    enqueueAll: "全部加入队列",
+    moveUp: "上移",
+    moveDown: "下移",
+    removeTrack: "从列表移除",
+    deletePlaylist: "删除列表",
+    emptyListTitle: "暂无播放列表",
+    emptyListBody: "创建一个新列表，或导入现有的 .m3u / .m3u8 文件。",
+    emptyTracksTitle: "列表为空",
+    emptyTracksBody: "从媒体库添加项目，或将当前播放队列保存为列表。",
+    importedNotice: (added, skipped) =>
+      skipped > 0 ? `已导入 ${added} 项（跳过 ${skipped} 项）` : `已导入 ${added} 项`,
+  },
+  history: {
+    title: "播放历史",
+    subtitle: "记录本设备近期播放的本地媒体与网络流。",
+    searchPlaceholder: "搜索历史记录...",
+    clearAll: "清空历史",
+    clearEntry: "删除此条记录",
+    recordingEnabled: "记录播放历史",
+    recordingDisabledHint: "隐私设置中已暂停记录播放历史。",
+    emptyTitle: "暂无播放历史",
+    emptyBody: "您播放过的视频与音频会按时间记录在这里。",
+    sourceFile: "本地文件",
+    sourceUrl: "网络流",
+    completedBadge: "已看完",
+  },
+  player: {
+    backToLibrary: "返回媒体库",
+    videoMode: "视频模式",
+    musicMode: "音乐模式",
+    abRepeat: "A-B 复读",
+    abSetStart: "设 A 点",
+    abSetEnd: "设 B 点",
+    abClear: "清除复读",
+    abLabel: (start, end) => {
+      if (start !== undefined && end !== undefined) return "A-B 复读中";
+      if (start !== undefined) return "设定 B 点";
+      return "A-B 复读";
+    },
+    subtitlesButton: "字幕",
+    inspectorButton: "媒体诊断",
+    queueButton: "队列",
+    idleTitle: "准备就绪",
+    idleBody: "打开本地音视频文件、粘贴 HLS / DASH 直播与点播地址，或从媒体库选择内容播放。",
+    idleOpenFile: "打开文件",
+    idleOpenUrl: "打开网络流",
+    idleBrowseLibrary: "浏览媒体库",
+    capturedNotice: "已保存 PNG 视频截图",
+    captureFailedNotice: "当前播放画面暂不支持截图",
+    noAudioSubtitles: "尚未加载同步歌词或字幕。",
+    lyricsHeading: "同步歌词与字幕",
+    noLyricsHint: "加载 .lrc、.srt、.vtt 或 .ass 文件即可跟随播放高亮滚动。",
+    loadSubtitleShortcut: "加载字幕 / LRC",
+    resumeFrom: (formattedTime) => `从 ${formattedTime} 继续`,
+    startOver: "从头播放",
+    dropNoticeDefault: "已处理拖放的文件",
+  },
+  subtitles: {
+    drawerTitle: "双语字幕工作台",
+    drawerSubtitle: "为主副两条字幕轨道独立调整时间偏移、字号、描边与位置。",
+    primaryTab: "主字幕层",
+    secondaryTab: "副字幕层",
+    loadFile: "加载字幕文件",
+    clearLayer: "清空字幕",
+    loadedFile: (filename, count) => `${filename}（${count} 条）`,
+    engineTrackHint: "视频内置字幕轨可在轨道菜单中直接切换。",
+    parseError: "无法解析所选字幕文件。",
+  },
+  inspector: {
+    title: "媒体信息与兼容性诊断",
+    subtitle: "自动分析封装格式、编解码支持度，并按需调用桌面端转封装与转码。",
+    statusDirect: "原生直出播放",
+    statusRemux: "建议无损转封装",
+    statusTranscode: "建议兼容性转码",
+    statusUnsupported: "浏览器暂不支持",
+    containerLabel: "容器格式",
+    engineLabel: "播放引擎",
+    durationLabel: "媒体时长",
+    videoCodecLabel: "视频编码",
+    audioCodecLabel: "音频编码",
+    resolutionLabel: "分辨率",
+    blockersHeading: "检测到的兼容性问题",
+    suggestionHeading: "推荐处理方案",
+    remuxToMp4: "快速转封装为 MP4（无损）",
+    transcodeH264: "转码为 H.264 / AAC",
+    transcodeSmall: "转码为轻量兼容 MP4",
+    desktopRequiredNote: "FFmpeg 后台转封装与转码任务仅在 Luma 桌面客户端提供。",
+    jobProgress: (percent) => `处理进度 ${percent}%`,
+    jobCompleteNotice: "媒体转换完成，已自动切换至转换后文件播放。",
+    jobCancelledNotice: "已取消转换任务。",
+    jobFailedNotice: (reason) => `转换失败：${reason}`,
+    cancelJob: "取消任务",
+  },
+  queue: {
+    title: "播放队列",
+    emptyTitle: "当前队列为空",
+    emptyBody: "一次打开多个文件，或在媒体库中添加至队列。",
+    shuffle: "随机播放",
+    repeatOff: "顺序播放",
+    repeatAll: "列表循环",
+    repeatOne: "单曲循环",
+    clear: "清空队列",
+    saveAsPlaylist: "保存为列表",
+    savedPlaylistNotice: (name) => `已保存队列为“${name}”`,
+  },
+  openUrl: {
+    title: "打开网络流或在线媒体",
+    subtitle: "支持直链 MP4 / WebM / MP3，以及 HLS (.m3u8) 与 MPEG-DASH (.mpd) 列表。",
+    urlLabel: "媒体或流媒体地址",
+    urlPlaceholder: "https://example.com/stream/master.m3u8",
+    titleLabel: "显示名称（可选）",
+    titlePlaceholder: "留空则自动从地址解析",
+    invalidUrl: "请输入合法的 http:// 或 https:// 媒体地址。",
+    playNow: "立即播放",
+    enqueue: "加入队列",
+  },
+  shortcuts: {
+    title: "键盘快捷键",
+    subtitle: "播放控制与全局效率操作。",
+    sections: {
+      transport: "播放与音量",
+      timeline: "进度与倍速",
+      subtitlesAndModes: "工作台操作",
+      appNavigation: "全局导航",
+    },
+    items: [
+      { keys: "Space / K", description: "播放或暂停", section: "transport" },
+      { keys: "M", description: "静音开关", section: "transport" },
+      { keys: "F", description: "切换全屏", section: "transport" },
+      { keys: "ArrowUp / ArrowDown", description: "调节音量", section: "transport" },
+      { keys: "ArrowLeft / ArrowRight", description: "快退或快进 5 秒", section: "timeline" },
+      { keys: "J / L", description: "快退或快进 10 秒", section: "timeline" },
+      { keys: ". / ,", description: "暂停状态下逐帧步进", section: "timeline" },
+      { keys: "[ / ]", description: "减慢或加快播放倍速", section: "timeline" },
+      { keys: "C", description: "显示或隐藏主字幕", section: "subtitlesAndModes" },
+      { keys: "S", description: "保存当前视频帧为 PNG 截图", section: "subtitlesAndModes" },
+      { keys: "Ctrl + K / Cmd + K", description: "打开全局命令面板", section: "appNavigation" },
+      { keys: "?", description: "打开快捷键说明", section: "appNavigation" },
+    ],
+  },
+  commandPalette: {
+    placeholder: "搜索命令、页面或操作...",
+    empty: "未找到匹配的命令。",
+    groupNavigation: "页面导航",
+    groupMedia: "媒体与文件",
+    groupPlayback: "播放控制",
+    groupAppearance: "外观与语言",
+    togglePlay: "播放 / 暂停",
+    nextTrack: "下一首",
+    previousTrack: "上一首",
+    toggleMute: "静音切换",
+    toggleMode: "切换视频 / 音乐模式",
+    switchLanguage: "切换界面语言 (中文 / EN)",
+    showShortcuts: "查看快捷键",
+  },
+  settings: {
+    title: "设置与诊断",
+    subtitle: "管理主题、媒体库文件夹、隐私策略并查看实时硬件与运行诊断。",
+    sectionAppearance: "外观与语言",
+    sectionLibrary: "媒体库文件夹",
+    sectionPlaybackPrivacy: "播放与隐私规则",
+    sectionWindow: "桌面窗口",
+    sectionDiagnostics: "运行诊断与能力矩阵",
+    themeLabel: "界面主题",
+    languageLabel: "界面语言",
+    foldersLabel: "已监控文件夹",
+    folderUnavailableWeb: "当前浏览器环境不支持本地文件夹扫描。",
+    historyEnabledLabel: "记录播放历史",
+    historyRetentionLabel: "最大历史记录保留条数",
+    completionThresholdLabel: "自动标为已看进度阈值 (%)",
+    nearStartLabel: "忽略片头续播阈值（秒）",
+    clearAllData: "清空全部媒体库数据",
+    clearAllConfirm: "确认清空所有数据",
+    alwaysOnTopLabel: "保持窗口总在最前",
+    capabilityColumn: "运行能力",
+    statusColumn: "状态",
+    supported: "支持",
+    unavailable: "不可用",
+    runtimeLabel: "平台与运行时",
+    storageKindLabel: "存储后端",
+    probeEngineLabel: "探测引擎",
+    toolsLabel: "内置多媒体工具",
+    repairWarning: (fields) => `已自动修复无效设置项：${fields}`,
+  },
+};
+
+const DICTIONARIES: Record<Locale, Messages> = {
+  en: EN_MESSAGES,
+  "zh-CN": ZH_MESSAGES,
+};
+
+export function createTranslator(locale: Locale): Messages {
+  return DICTIONARIES[locale];
+}
+
+export interface I18nContextValue {
+  readonly locale: Locale;
+  readonly setLocale: (locale: Locale) => void;
+  readonly t: Messages;
+}
+
+const I18nContext = createContext<I18nContextValue | null>(null);
+
+export interface I18nProviderProps {
+  readonly initialLocale?: Locale;
+  readonly children: ReactNode;
+}
+
+export function I18nProvider({ initialLocale, children }: I18nProviderProps) {
+  const [locale, setLocaleState] = useState<Locale>(() => initialLocale ?? detectDefaultLocale());
+
+  const setLocale = useCallback((next: Locale) => {
+    setLocaleState(next);
+    try {
+      globalThis.localStorage?.setItem(LOCALE_STORAGE_KEY, next);
+    } catch {
+      // Storage disabled — runtime switch still applies in memory.
+    }
+  }, []);
+
+  useEffect(() => {
+    const doc = globalThis.document?.documentElement;
+    if (doc) doc.lang = locale;
+  }, [locale]);
+
+  const value = useMemo<I18nContextValue>(
+    () => ({
+      locale,
+      setLocale,
+      t: DICTIONARIES[locale],
+    }),
+    [locale, setLocale],
+  );
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nContextValue {
+  const ctx = useContext(I18nContext);
+  if (ctx === null) {
+    return {
+      locale: "en",
+      setLocale: () => {},
+      t: EN_MESSAGES,
+    };
+  }
+  return ctx;
+}

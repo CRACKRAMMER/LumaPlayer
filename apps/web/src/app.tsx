@@ -1,76 +1,76 @@
 /**
- * The app shell: a header, a theme, and a choice of screen.
+ * Unified Luma application shell shared by `apps/web` and `apps/desktop`.
  *
- * It takes the session as a prop rather than importing one, which is the whole
- * point of the file. `apps/desktop` renders this same `App` over a different
- * `PlatformAdapter` — the desktop gets a `luma://` resolver for local files and
- * a Tauri-backed dialog, the web gets a file picker and a directory handle — and
- * nothing below this line can tell which one it got. If the shell imported its
- * own session, the two builds would need two shells, and the second one is where
- * they start to disagree.
- *
- * ## Why the routing is a `useState`
- *
- * Two screens, no URLs, no deep links, no back button that needs to restore a
- * scroll position. A router would be a dependency, a bundle, and a second source
- * of truth about which screen is showing; `useState` is none of those. When a
- * screen needs an address — a shareable link to an item, a browser back that
- * returns to the grid — that is the moment to add one, and it will be obvious.
- *
- * The screen state is `{ source, title }` rather than an id: the library screen
- * already holds the `LibraryItemView`, and the player needs the `MediaSource` to
- * open. Passing the id alone would mean the player reloading what the caller was
- * already holding.
- *
- * ## Why the key is a counter and not the source id
- *
- * `PlayerScreen` mounts per *open*, not per source. Keying on `source.id` looks
- * equivalent and is not: clicking the same card twice would not change the key,
- * so the second click would remount nothing and the player would carry on from
- * wherever the first one had got to — a card that visibly does nothing when you
- * click it a second time. The counter changes on every open because that is
- * what it counts.
- *
- * ## Why the drop handler lives here
- *
- * A drop can change what is playing, and this is where that state is. It can
- * also change what is playing *and* add a subtitle in one gesture, which is why
- * the two are set as one — see `useDrops` for what a drop is taken to mean and
- * why the queue is applied by the player screen rather than here.
+ * Receives the composition-root `LumaSession` over props so every runtime
+ * difference (Web File System vs. Desktop Tauri IPC / `ffprobe` / `ffmpeg` / OS
+ * launch intents) stays encapsulated behind `@luma/platform`.
  */
 
-import { useCallback, useRef, useState } from "react";
-import type { ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 
-import type { MediaSource } from "@luma/media-core";
-import type { LibraryItemView } from "@luma/media-ui";
+import type { LibraryItem } from "@luma/library-core";
+import {
+  filePathSource,
+  isAllowedMediaUrl,
+  resolveTarget,
+  urlSource,
+  type MediaSource,
+} from "@luma/media-core";
+import { usePlayerQueue, type LibraryItemView } from "@luma/media-ui";
+import type { LaunchLocation } from "@luma/platform";
 import type { QueueEntry } from "@luma/player-core";
-import { useTheme } from "@luma/ui/theme";
+import { Button, cn, ToastProvider, TooltipProvider, useTheme } from "@luma/ui";
 
+import { AppCommandPalette, type AppCommandEntry } from "./components/app-command-palette";
+import {
+  ClockIcon,
+  FileVideoIcon,
+  GlobeIcon,
+  HeartIcon,
+  HistoryIcon,
+  KeyboardIcon,
+  LibraryIcon,
+  LinkIcon,
+  ListMusicIcon,
+  PinIcon,
+  PlayCircleIcon,
+  QueueIcon,
+  SearchIcon,
+  SettingsIcon,
+  SidebarIcon,
+} from "./components/icons";
+import { MiniPlayerBar } from "./components/mini-player-bar";
+import { OpenUrlDialog } from "./components/open-url-dialog";
+import { QueueDrawer } from "./components/queue-drawer";
+import { ShortcutsDialog } from "./components/shortcuts-dialog";
 import { ThemePicker } from "./components/theme-picker";
-import { themeStore } from "./lib/theme-store";
-import { useDrops } from "./lib/use-drops";
-import type { DropNotice, DropOutcome } from "./lib/use-drops";
-import { LibraryScreen } from "./screens/library-screen";
-import { PlayerScreen } from "./screens/player-screen";
-import type { DroppedSubtitles } from "./screens/player-screen";
+import { I18nProvider, useI18n } from "./lib/i18n";
+import { isLikelyAudioSource } from "./lib/playback-plan-runner";
 import type { LumaSession } from "./lib/session";
+import { themeStore } from "./lib/theme-store";
+import { useDrops, type DropNotice, type DropOutcome } from "./lib/use-drops";
+import { HistoryScreen } from "./screens/history-screen";
+import { LibraryScreen } from "./screens/library-screen";
+import { PlayerScreen, type DroppedSubtitles } from "./screens/player-screen";
+import { PlaylistsScreen } from "./screens/playlists-screen";
+import { SettingsScreen } from "./screens/settings-screen";
 
-/** What is playing, what to call it, and what follows it. */
+type ScreenId =
+  | "library"
+  | "continue"
+  | "favourites"
+  | "playlists"
+  | "history"
+  | "player"
+  | "settings";
+
 interface Playing {
+  readonly token: number;
+  readonly initialSource: MediaSource;
   readonly source: MediaSource;
   readonly title: string;
-  /**
-   * Which open this is.
-   *
-   * The player screen is keyed on it, so opening *anything* mounts a fresh one —
-   * including opening the same file twice, which would otherwise be a no-op
-   * because the key would not change. Counting is the whole mechanism: the
-   * number means nothing, and nothing reads it.
-   */
-  readonly token: number;
-  /** Files that follow this one. Empty for a single item. */
   readonly upNext: readonly QueueEntry[];
+  readonly loadError?: string;
 }
 
 export interface AppProps {
@@ -78,155 +78,884 @@ export interface AppProps {
   readonly session: LumaSession;
 }
 
-export function App({ session }: AppProps) {
-  const { mode, resolvedTheme, setMode } = useTheme({ store: themeStore });
-  const [playing, setPlaying] = useState<Playing | undefined>(undefined);
-  const [dropped, setDropped] = useState<DroppedSubtitles | undefined>(undefined);
+function sourceFromLaunchLocation(loc: LaunchLocation): MediaSource | undefined {
+  if (loc.kind === "path") {
+    return filePathSource(loc.location, { origin: "external" });
+  }
+  if (loc.kind === "url" && isAllowedMediaUrl(loc.location)) {
+    return urlSource(loc.location, { origin: "external" });
+  }
+  return undefined;
+}
 
-  // One counter for both, because both are asking the same question — "is this
-  // the same event as the one I already handled?" — and neither ever compares
-  // its number against the other's. Two counters would be two things to keep
-  // straight for no gain.
+function sourcesToPlaying(
+  entries: ReadonlyArray<{ readonly source: MediaSource; readonly title?: string }>,
+): { source: MediaSource; title: string; upNext: readonly QueueEntry[] } | undefined {
+  const [first, ...rest] = entries;
+  if (first === undefined) return undefined;
+  return {
+    source: first.source,
+    title: first.title ?? resolveTarget(first.source).displayName,
+    upNext: rest.map((entry) => ({
+      id: entry.source.id,
+      source: entry.source,
+      title: entry.title ?? resolveTarget(entry.source).displayName,
+    })),
+  };
+}
+
+export function App({ session }: AppProps) {
+  return (
+    <I18nProvider>
+      <TooltipProvider>
+        <ToastProvider>
+          <AppShell session={session} />
+        </ToastProvider>
+      </TooltipProvider>
+    </I18nProvider>
+  );
+}
+
+interface NavItemConfig {
+  readonly id: ScreenId;
+  readonly label: string;
+  readonly section: "library" | "workspace";
+  readonly icon: ReactNode;
+  readonly badge?: number;
+  readonly activeDot?: boolean;
+}
+
+function AppShell({ session }: AppProps) {
+  const { t, locale, setLocale } = useI18n();
+  const { mode, resolvedTheme, setMode } = useTheme({ store: themeStore });
+  const queue = usePlayerQueue(session.player.controller);
+
+  const [screen, setScreen] = useState<ScreenId>("library");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [playing, setPlaying] = useState<Playing | undefined>(undefined);
+  const [playerViewMode, setPlayerViewMode] = useState<"video" | "music">("video");
+  const [dropped, setDropped] = useState<DroppedSubtitles | undefined>(undefined);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [urlOpen, setUrlOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+
   const nextToken = useRef(0);
-  const token = useCallback((): number => {
+  const openedTokenRef = useRef<number | undefined>(undefined);
+
+  const mintToken = useCallback((): number => {
     nextToken.current += 1;
     return nextToken.current;
   }, []);
 
   const begin = useCallback(
-    (next: Omit<Playing, "token">) => {
-      setPlaying({ ...next, token: token() });
+    (next: {
+      readonly source: MediaSource;
+      readonly title: string;
+      readonly upNext: readonly QueueEntry[];
+      readonly navigate?: boolean;
+    }) => {
+      const tok = mintToken();
+      setPlayerViewMode(isLikelyAudioSource(next.source) ? "music" : "video");
+      setPlaying({
+        token: tok,
+        initialSource: next.source,
+        source: next.source,
+        title: next.title,
+        upNext: next.upNext,
+      });
+      if (next.navigate !== false) {
+        setScreen("player");
+      }
     },
-    [token],
+    [mintToken],
   );
 
-  const open = useCallback(
-    async (card: LibraryItemView): Promise<void> => {
-      // The card carries only what is rendered — no source — so the row is read
-      // back here. That is one read on a click and none on a render, which is
-      // the right way round: a grid that loaded sources for every card would
-      // hold a `FileSystemFileHandle` per item for as long as the tab is open.
-      const item = await session.library.item(card.id);
-      // A row can vanish between the grid painting and the click — another tab
-      // removed the folder, or a scan found the file gone. Rendering a player
-      // over a source that no longer exists would fail somewhere less obvious.
-      if (item === undefined) return;
+  // Open new playback requests once per token so navigating between Library and
+  // Player never reloads or interrupts active media.
+  useEffect(() => {
+    if (playing === undefined || openedTokenRef.current === playing.token) return;
+    openedTokenRef.current = playing.token;
+    const { token, initialSource, title, upNext } = playing;
+    let cancelled = false;
 
-      // `LibraryItem.source` **is** a `MediaSource` and `LibraryItem.id` is the
-      // same string as `source.id`, so there is nothing to convert. The player
-      // plays what the library indexed because they are the same object.
+    void session.recordOpened(initialSource, title);
+
+    const startPlayback = async (): Promise<void> => {
+      if (upNext.length > 0) {
+        const firstEntry: QueueEntry = {
+          id: initialSource.id,
+          source: initialSource,
+          title,
+        };
+        await session.player.openQueue([firstEntry, ...upNext]);
+      } else {
+        await session.player.open(initialSource);
+      }
+    };
+
+    void startPlayback().catch((error: unknown) => {
+      if (cancelled || openedTokenRef.current !== token) return;
+      const message = error instanceof Error ? error.message : String(error);
+      setPlaying((current) =>
+        current?.token === token ? { ...current, loadError: message } : current,
+      );
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [playing, session]);
+
+  // Keep active source & title synced when the queue auto-advances or jumps.
+  useEffect(() => {
+    return session.player.controller.on("source-changed", ({ source: nextSource }) => {
+      if (nextSource === undefined) return;
+      const fallbackTitle = resolveTarget(nextSource).displayName;
+      let changedFromPrevious = false;
+      setPlaying((current) => {
+        if (current === undefined) return current;
+        if (current.source.id === nextSource.id) {
+          return current.loadError === undefined ? current : { ...current, loadError: undefined };
+        }
+        changedFromPrevious = true;
+        return {
+          ...current,
+          source: nextSource,
+          title: fallbackTitle,
+          loadError: undefined,
+        };
+      });
+      if (changedFromPrevious) {
+        void session.recordOpened(nextSource, fallbackTitle);
+      }
+    });
+  }, [session]);
+
+  // Query initial desktop Always-on-Top state once.
+  useEffect(() => {
+    if (session.platform.kind !== "desktop") return;
+    let cancelled = false;
+    void session.platform.system.window
+      .isAlwaysOnTop()
+      .then((value) => {
+        if (!cancelled) setAlwaysOnTop(value);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session.platform]);
+
+  const openLaunchLocations = useCallback(
+    (locations: readonly LaunchLocation[]): void => {
+      const sources = locations
+        .map(sourceFromLaunchLocation)
+        .filter((item): item is MediaSource => item !== undefined);
+      const spec = sourcesToPlaying(sources.map((source) => ({ source })));
+      if (spec === undefined) return;
+      setDropped(undefined);
+      begin(spec);
+    },
+    [begin],
+  );
+
+  // Consume OS launch arguments / double-clicked files and subscribe to live arrivals.
+  useEffect(() => {
+    let cancelled = false;
+    void session.platform.system.launch
+      .initialLocations()
+      .then((locations) => {
+        if (!cancelled && locations.length > 0) {
+          openLaunchLocations(locations);
+        }
+      })
+      .catch(() => {});
+    const unsubscribe = session.platform.system.launch.subscribe((locations) => {
+      openLaunchLocations(locations);
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [session.platform.system.launch, openLaunchLocations]);
+
+  const openFromLibrary = useCallback(
+    async (card: LibraryItemView): Promise<void> => {
+      const item = await session.library.item(card.id);
+      if (item === undefined) return;
+      setDropped(undefined);
       begin({ source: item.source, title: card.title, upNext: [] });
     },
     [begin, session.library],
   );
 
+  const openFilePicker = useCallback(async (): Promise<void> => {
+    const picked = await session.platform.dialogs.openFiles({ multiple: true });
+    const spec = sourcesToPlaying(
+      picked.map((file) => ({ source: file.source, title: file.name })),
+    );
+    if (spec === undefined) return;
+    setDropped(undefined);
+    begin(spec);
+  }, [begin, session.platform.dialogs]);
+
+  const enqueueList = useCallback(
+    (
+      entries: ReadonlyArray<{ readonly source: MediaSource; readonly title: string }>,
+      playNextOnly = false,
+    ): void => {
+      const queueEntries: QueueEntry[] = entries.map((entry) => ({
+        id: entry.source.id,
+        source: entry.source,
+        title: entry.title,
+      }));
+      if (queueEntries.length === 0) return;
+
+      if (playing === undefined) {
+        const spec = sourcesToPlaying(entries);
+        if (spec === undefined) return;
+        setDropped(undefined);
+        begin({ ...spec, navigate: false });
+        return;
+      }
+
+      if (playNextOnly) {
+        session.player.controller.enqueueNext(queueEntries);
+      } else {
+        session.player.controller.enqueue(queueEntries);
+      }
+    },
+    [begin, playing, session.player.controller],
+  );
+
+  const enqueueLibraryItem = useCallback(
+    (item: LibraryItem, playNextOnly = false): void => {
+      enqueueList([{ source: item.source, title: item.metadata.title }], playNextOnly);
+    },
+    [enqueueList],
+  );
+
   const onDrop = useCallback(
     (outcome: DropOutcome): void => {
-      // Recorded before the open, because the open remounts the player screen
-      // and the fresh screen reads this on its first render. A drop can carry
-      // both — a video and its `.srt` dragged out of a folder together — and
-      // the branch below must not cost the subtitle.
-      //
-      // A drop with no subtitles sets this to `undefined` rather than leaving
-      // the last one in place. That is not about the screen currently showing —
-      // it has already applied its own drop and would ignore the value — but
-      // about the *next* one: a screen mounted by a later click or a later drop
-      // would find a pending batch belonging to neither, and attach a subtitle
-      // to the wrong film.
       setDropped(
         outcome.subtitles.length === 0
           ? undefined
-          : { token: token(), files: outcome.subtitles },
+          : { token: mintToken(), files: outcome.subtitles },
       );
 
-      if (outcome.open === undefined) return;
+      if (outcome.open !== undefined) {
+        begin({
+          source: outcome.open.source,
+          title: outcome.open.name,
+          upNext: outcome.queue.map((file) => ({
+            id: file.source.id,
+            source: file.source,
+            title: file.name,
+          })),
+        });
+        return;
+      }
 
-      begin({
-        source: outcome.open.source,
-        title: outcome.open.name,
-        // Carried, not queued. The queue is applied by the player screen, which
-        // goes through `PlayerFrame.openQueue` — opening first and enqueueing
-        // second does not work, and neither does the reverse. See that method
-        // for why the ordering is not the problem.
-        upNext: outcome.queue.map((file) => ({
-          id: file.source.id,
-          source: file.source,
-          title: file.name,
-        })),
-      });
+      if (outcome.playlists.length > 0) {
+        void (async () => {
+          let firstPlayable:
+            | { source: MediaSource; title: string; upNext: readonly QueueEntry[] }
+            | undefined;
+          for (const playlist of outcome.playlists) {
+            const imported = await session.library.importPlaylist(playlist.text, {
+              importedFrom: playlist.name,
+            });
+            if (firstPlayable === undefined && imported.document.entries.length > 0) {
+              firstPlayable = sourcesToPlaying(
+                imported.document.entries.map((entry) => ({
+                  source: entry.isUrl
+                    ? urlSource(entry.location, { origin: "playlist", displayName: entry.title })
+                    : filePathSource(entry.location, { origin: "playlist", displayName: entry.title }),
+                  title: entry.title,
+                })),
+              );
+            }
+          }
+          if (firstPlayable !== undefined) {
+            begin(firstPlayable);
+          } else {
+            setScreen("playlists");
+          }
+        })();
+      }
     },
-    [begin, token],
+    [begin, mintToken, session.library],
   );
 
-  const drops = useDrops(session, { playing: playing !== undefined, onDrop });
+  const drops = useDrops(session, {
+    playing: playing !== undefined,
+    allowPlaylists: session.platform.kind !== "web",
+    onDrop,
+  });
 
-  const close = useCallback(() => {
-    setPlaying(undefined);
-  }, []);
+  const handleBackFromPlayer = useCallback(() => {
+    const status = session.player.controller.getState().status;
+    if (status === "error" || playing?.loadError !== undefined) {
+      setPlaying(undefined);
+    }
+    setScreen("library");
+  }, [playing?.loadError, session.player.controller]);
+
+  const handleRetryOpen = useCallback(() => {
+    if (playing === undefined) return;
+    begin({
+      source: playing.source,
+      title: playing.title,
+      upNext: playing.upNext,
+      navigate: true,
+    });
+  }, [begin, playing]);
+
+  const toggleAlwaysOnTop = useCallback(async () => {
+    const next = !alwaysOnTop;
+    setAlwaysOnTop(next);
+    await session.platform.system.window.setAlwaysOnTop(next).catch(() => {
+      setAlwaysOnTop(!next);
+    });
+  }, [alwaysOnTop, session.platform.system.window]);
+
+  const navItems: readonly NavItemConfig[] = useMemo(
+    () => [
+      {
+        id: "library",
+        label: t.nav.library,
+        section: "library",
+        icon: <LibraryIcon className="size-4 shrink-0" />,
+      },
+      {
+        id: "continue",
+        label: t.nav.continueWatching,
+        section: "library",
+        icon: <ClockIcon className="size-4 shrink-0" />,
+      },
+      {
+        id: "favourites",
+        label: t.nav.favourites,
+        section: "library",
+        icon: <HeartIcon className="size-4 shrink-0" />,
+      },
+      {
+        id: "playlists",
+        label: t.nav.playlists,
+        section: "library",
+        icon: <ListMusicIcon className="size-4 shrink-0" />,
+      },
+      {
+        id: "history",
+        label: t.nav.history,
+        section: "library",
+        icon: <HistoryIcon className="size-4 shrink-0" />,
+      },
+      {
+        id: "player",
+        label: t.nav.nowPlaying,
+        section: "workspace",
+        icon: <PlayCircleIcon className="size-4 shrink-0" />,
+        activeDot: playing !== undefined,
+      },
+      {
+        id: "settings",
+        label: t.nav.settings,
+        section: "workspace",
+        icon: <SettingsIcon className="size-4 shrink-0" />,
+      },
+    ],
+    [t.nav, playing],
+  );
+
+  const commandEntries: readonly AppCommandEntry[] = useMemo(
+    () => [
+      {
+        item: { id: "nav:library", label: t.nav.library, group: t.commandPalette.groupNavigation },
+        run: () => setScreen("library"),
+      },
+      {
+        item: {
+          id: "nav:continue",
+          label: t.nav.continueWatching,
+          group: t.commandPalette.groupNavigation,
+        },
+        run: () => setScreen("continue"),
+      },
+      {
+        item: {
+          id: "nav:favourites",
+          label: t.nav.favourites,
+          group: t.commandPalette.groupNavigation,
+        },
+        run: () => setScreen("favourites"),
+      },
+      {
+        item: {
+          id: "nav:playlists",
+          label: t.nav.playlists,
+          group: t.commandPalette.groupNavigation,
+        },
+        run: () => setScreen("playlists"),
+      },
+      {
+        item: { id: "nav:history", label: t.nav.history, group: t.commandPalette.groupNavigation },
+        run: () => setScreen("history"),
+      },
+      {
+        item: {
+          id: "nav:player",
+          label: t.nav.nowPlaying,
+          group: t.commandPalette.groupNavigation,
+        },
+        run: () => setScreen("player"),
+      },
+      {
+        item: {
+          id: "nav:settings",
+          label: t.nav.settings,
+          group: t.commandPalette.groupNavigation,
+        },
+        run: () => setScreen("settings"),
+      },
+      {
+        item: {
+          id: "media:open-file",
+          label: t.actions.openFile,
+          group: t.commandPalette.groupMedia,
+        },
+        run: () => {
+          void openFilePicker();
+        },
+      },
+      {
+        item: {
+          id: "media:open-url",
+          label: t.actions.openUrl,
+          group: t.commandPalette.groupMedia,
+        },
+        run: () => setUrlOpen(true),
+      },
+      {
+        item: {
+          id: "media:queue",
+          label: t.actions.queue,
+          group: t.commandPalette.groupMedia,
+        },
+        run: () => setQueueOpen(true),
+      },
+      {
+        item: {
+          id: "playback:toggle",
+          label: t.commandPalette.togglePlay,
+          group: t.commandPalette.groupPlayback,
+          shortcut: "Space",
+          disabled: playing === undefined,
+        },
+        run: () => {
+          void session.player.controller.togglePlay();
+        },
+      },
+      {
+        item: {
+          id: "playback:next",
+          label: t.commandPalette.nextTrack,
+          group: t.commandPalette.groupPlayback,
+          shortcut: "N",
+          disabled: playing === undefined,
+        },
+        run: () => {
+          void session.player.nextEntry();
+        },
+      },
+      {
+        item: {
+          id: "playback:previous",
+          label: t.commandPalette.previousTrack,
+          group: t.commandPalette.groupPlayback,
+          shortcut: "P",
+          disabled: playing === undefined,
+        },
+        run: () => {
+          void session.player.previousEntry();
+        },
+      },
+      {
+        item: {
+          id: "playback:mute",
+          label: t.commandPalette.toggleMute,
+          group: t.commandPalette.groupPlayback,
+          shortcut: "M",
+          disabled: playing === undefined,
+        },
+        run: () => {
+          void session.player.controller.toggleMute();
+        },
+      },
+      {
+        item: {
+          id: "playback:mode",
+          label: t.commandPalette.toggleMode,
+          group: t.commandPalette.groupPlayback,
+          disabled: playing === undefined,
+        },
+        run: () => {
+          setPlayerViewMode((prev) => (prev === "video" ? "music" : "video"));
+        },
+      },
+      {
+        item: {
+          id: "app:language",
+          label: t.commandPalette.switchLanguage,
+          group: t.commandPalette.groupAppearance,
+        },
+        run: () => setLocale(locale === "en" ? "zh-CN" : "en"),
+      },
+      {
+        item: {
+          id: "app:theme-light",
+          label: `${t.settings.themeLabel} · ${t.theme.light}`,
+          group: t.commandPalette.groupAppearance,
+        },
+        run: () => setMode("light"),
+      },
+      {
+        item: {
+          id: "app:theme-dark",
+          label: `${t.settings.themeLabel} · ${t.theme.dark}`,
+          group: t.commandPalette.groupAppearance,
+        },
+        run: () => setMode("dark"),
+      },
+      {
+        item: {
+          id: "app:theme-system",
+          label: `${t.settings.themeLabel} · ${t.theme.system}`,
+          group: t.commandPalette.groupAppearance,
+        },
+        run: () => setMode("system"),
+      },
+      {
+        item: {
+          id: "app:shortcuts",
+          label: t.commandPalette.showShortcuts,
+          group: t.commandPalette.groupAppearance,
+          shortcut: "?",
+        },
+        run: () => setShortcutsOpen(true),
+      },
+    ],
+    [
+      t,
+      playing,
+      locale,
+      setLocale,
+      setMode,
+      openFilePicker,
+      session.player,
+    ],
+  );
+
+  const renderSidebarSection = (section: "library" | "workspace", heading: string): ReactElement => (
+    <div className="space-y-1">
+      {!sidebarCollapsed ? (
+        <div className="px-2.5 pt-2 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+          {heading}
+        </div>
+      ) : null}
+      <div className="space-y-0.5">
+        {navItems
+          .filter((item) => item.section === section)
+          .map((item) => {
+            const active = screen === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                aria-label={item.label}
+                onClick={() => setScreen(item.id)}
+                className={cn(
+                  "flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                  active
+                    ? "bg-accent/15 font-medium text-accent"
+                    : "text-text-muted hover:bg-surface-elevated hover:text-text",
+                  sidebarCollapsed && "justify-center px-2",
+                )}
+              >
+                {item.icon}
+                {!sidebarCollapsed ? (
+                  <>
+                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    {item.activeDot ? (
+                      <span
+                        aria-hidden="true"
+                        className="size-2 shrink-0 rounded-full bg-accent"
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+              </button>
+            );
+          })}
+      </div>
+    </div>
+  );
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background text-text">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border px-4 py-3 sm:px-6">
-        <h1 className="text-lg font-semibold">Luma</h1>
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-text-muted" data-slot="platform">
+    <div className="flex h-dvh flex-col overflow-hidden bg-background text-text">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-surface/85 px-4 py-2.5 backdrop-blur-md sm:px-5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={sidebarCollapsed ? t.nav.expandSidebar : t.nav.collapseSidebar}
+            onClick={() => setSidebarCollapsed((prev) => !prev)}
+          >
+            <SidebarIcon className="size-4" />
+          </Button>
+          <h1 className="text-lg font-semibold tracking-tight text-text">{t.brand.name}</h1>
+          <span
+            className="rounded-pill border border-border bg-surface-elevated px-2 py-0.5 text-[11px] font-medium text-text-muted"
+            data-slot="platform"
+          >
             {session.platform.kind}
           </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            aria-label={t.actions.commandPalette}
+            onClick={() => setPaletteOpen(true)}
+            className="gap-1.5"
+          >
+            <SearchIcon className="size-3.5" />
+            <span className="hidden md:inline">{t.actions.commandPalette}</span>
+            <kbd className="hidden rounded border border-border bg-surface px-1 text-[10px] font-mono text-text-muted sm:inline">
+              Ctrl+K
+            </kbd>
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              void openFilePicker();
+            }}
+            className="gap-1.5"
+          >
+            <FileVideoIcon className="size-4" />
+            <span className="hidden sm:inline">{t.actions.openFile}</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setUrlOpen(true)}
+            className="gap-1.5"
+          >
+            <LinkIcon className="size-4" />
+            <span className="hidden sm:inline">{t.actions.openUrl}</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={t.actions.queue}
+            onClick={() => setQueueOpen(true)}
+            className="gap-1.5"
+          >
+            <QueueIcon className="size-4" />
+            <span className="hidden sm:inline">{t.actions.queue}</span>
+            {queue.entries.length > 0 ? (
+              <span className="rounded-pill bg-accent/15 px-1.5 text-[11px] font-semibold text-accent">
+                {queue.entries.length}
+              </span>
+            ) : null}
+          </Button>
+
+          {session.platform.kind === "desktop" ? (
+            <Button
+              type="button"
+              variant={alwaysOnTop ? "secondary" : "ghost"}
+              size="icon-sm"
+              aria-pressed={alwaysOnTop}
+              aria-label={t.actions.alwaysOnTop}
+              onClick={() => {
+                void toggleAlwaysOnTop();
+              }}
+            >
+              <PinIcon className={cn("size-4", alwaysOnTop && "text-accent")} />
+            </Button>
+          ) : null}
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={t.actions.language}
+            data-slot="language-toggle"
+            onClick={() => setLocale(locale === "en" ? "zh-CN" : "en")}
+            className="gap-1.5 px-2.5"
+          >
+            <GlobeIcon className="size-4" />
+            <span className="text-xs font-medium">{locale === "en" ? "EN" : "中文"}</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t.actions.shortcuts}
+            onClick={() => setShortcutsOpen(true)}
+          >
+            <KeyboardIcon className="size-4" />
+          </Button>
+
           <ThemePicker mode={mode} resolvedTheme={resolvedTheme} onModeChange={setMode} />
         </div>
       </header>
 
       {drops.length > 0 ? <DropNotices notices={drops} /> : null}
 
-      <main className="flex flex-1 flex-col px-4 py-6 sm:px-6">
-        <div className="mx-auto w-full max-w-6xl">
-          {playing === undefined ? (
-            <LibraryScreen
-              session={session}
-              onOpen={(item) => {
-                void open(item);
-              }}
-            />
-          ) : (
-            <PlayerScreen
-              // The screen is per open: mounting a new one is what resets the
-              // subtitle slots and the error banners, in one step, rather than
-              // three effects that each have to notice the change. The engine
-              // and the media element are not affected — they live on the
-              // session — so nothing is torn down that was not meant to be.
-              key={String(playing.token)}
-              session={session}
-              source={playing.source}
-              title={playing.title}
-              upNext={playing.upNext}
-              dropped={dropped}
-              onClose={close}
-            />
+      <div className="flex min-h-0 flex-1">
+        <nav
+          aria-label={t.nav.menuToggle}
+          data-slot="sidebar"
+          className={cn(
+            "flex shrink-0 flex-col gap-3 border-r border-border bg-surface/60 p-2.5 transition-all",
+            sidebarCollapsed ? "w-14" : "w-56",
           )}
-        </div>
-      </main>
+        >
+          {renderSidebarSection("library", t.nav.sectionLibrary)}
+          {renderSidebarSection("workspace", t.nav.sectionWorkspace)}
+        </nav>
+
+        <main className="min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+          <div className="mx-auto w-full max-w-6xl">
+            {screen === "library" || screen === "continue" || screen === "favourites" ? (
+              <LibraryScreen
+                session={session}
+                mode={
+                  screen === "continue"
+                    ? "continue"
+                    : screen === "favourites"
+                      ? "favourites"
+                      : "all"
+                }
+                onOpen={(item) => {
+                  void openFromLibrary(item);
+                }}
+                onPlayNext={(item) => enqueueLibraryItem(item, true)}
+                onEnqueue={(item) => enqueueLibraryItem(item, false)}
+                onOpenFile={() => {
+                  void openFilePicker();
+                }}
+                onOpenUrl={() => setUrlOpen(true)}
+              />
+            ) : screen === "playlists" ? (
+              <PlaylistsScreen
+                session={session}
+                onPlayEntries={(entries) => {
+                  const spec = sourcesToPlaying(entries);
+                  if (spec === undefined) return;
+                  setDropped(undefined);
+                  begin(spec);
+                }}
+                onEnqueueEntries={(entries) => enqueueList(entries, false)}
+              />
+            ) : screen === "history" ? (
+              <HistoryScreen
+                session={session}
+                onPlaySource={(src, title) => {
+                  setDropped(undefined);
+                  begin({ source: src, title, upNext: [] });
+                }}
+              />
+            ) : screen === "settings" ? (
+              <SettingsScreen
+                session={session}
+                themeMode={mode}
+                resolvedTheme={resolvedTheme}
+                onThemeModeChange={setMode}
+              />
+            ) : (
+              <PlayerScreen
+                session={session}
+                activeTitle={playing?.title ?? t.brand.name}
+                source={playing?.source}
+                viewMode={playerViewMode}
+                onViewModeChange={setPlayerViewMode}
+                {...(playing?.loadError === undefined ? {} : { loadError: playing.loadError })}
+                dropped={dropped}
+                onBack={handleBackFromPlayer}
+                onRetryOpen={playing === undefined ? undefined : handleRetryOpen}
+                onOpenFile={() => {
+                  void openFilePicker();
+                }}
+                onOpenUrl={() => setUrlOpen(true)}
+                onBrowseLibrary={() => setScreen("library")}
+                onOpenQueue={() => setQueueOpen(true)}
+              />
+            )}
+          </div>
+        </main>
+      </div>
+
+      <MiniPlayerBar
+        session={session}
+        activeTitle={playing?.title ?? t.brand.name}
+        hasActiveMedia={playing !== undefined}
+        isPlayerScreen={screen === "player"}
+        playerViewMode={playerViewMode}
+        onExpandPlayer={() => setScreen("player")}
+        onOpenQueue={() => setQueueOpen(true)}
+      />
+
+      <QueueDrawer open={queueOpen} onOpenChange={setQueueOpen} session={session} />
+
+      <OpenUrlDialog
+        open={urlOpen}
+        onOpenChange={setUrlOpen}
+        onPlay={(urlSrc) => {
+          setDropped(undefined);
+          begin({ source: urlSrc, title: urlSrc.displayName, upNext: [] });
+        }}
+        onEnqueue={(urlSrc) => {
+          enqueueList([{ source: urlSrc, title: urlSrc.displayName }], false);
+        }}
+      />
+
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+
+      <AppCommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        onToggleHelp={() => setShortcutsOpen((prev) => !prev)}
+        entries={commandEntries}
+      />
     </div>
   );
 }
 
 /**
- * What a drop could not be used for.
- *
- * Rendered rather than logged, and above the fold rather than beside the file
- * that caused it, because the drop could have been made anywhere on the page: a
- * message next to the grid would be a message the user never sees if they
- * dropped onto the header. It is a `status` and not an `alert` — nothing here
- * interrupts, and a refused file is not an emergency.
- *
- * No dismiss button. The list is replaced by the next drop, which is the only
- * thing that can make it stale.
+ * Renders user-safe refusal notices for dropped items that could not be opened.
  */
 function DropNotices({ notices }: { readonly notices: readonly DropNotice[] }): ReactElement {
   return (
     <div
       role="status"
       data-slot="drop-notices"
-      className="border-b border-border bg-surface px-4 py-2 text-sm sm:px-6"
+      className="shrink-0 border-b border-border bg-surface px-4 py-2 text-sm sm:px-6"
     >
       <ul className="mx-auto flex w-full max-w-6xl flex-col gap-0.5">
         {notices.map((notice, index) => (

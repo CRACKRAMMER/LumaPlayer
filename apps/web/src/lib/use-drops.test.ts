@@ -187,4 +187,37 @@ describe("interpretDrop", () => {
       "other.m3u",
     ]);
   });
+
+  it("accepts dropped playlists with zero notices when allowPlaylists is enabled", () => {
+    const firstPlaylist = playlist("evening.m3u");
+    const secondPlaylist = playlist("weekend.m3u8");
+
+    const outcome = interpretDrop(
+      payload({
+        playlists: [firstPlaylist, secondPlaylist],
+      }),
+      { playing: false, allowPlaylists: true },
+    );
+
+    expect(outcome.open).toBeUndefined();
+    expect(outcome.playlists).toEqual([firstPlaylist, secondPlaylist]);
+    expect(outcome.notices).toEqual([]);
+  });
+
+  it("still attaches media and carries playlists together when allowPlaylists is enabled", () => {
+    const mix = playlist("mix.m3u");
+    const track = file("track.flac");
+
+    const outcome = interpretDrop(
+      payload({
+        media: [track],
+        playlists: [mix],
+      }),
+      { playing: false, allowPlaylists: true },
+    );
+
+    expect(outcome.open).toBe(track);
+    expect(outcome.playlists).toEqual([mix]);
+    expect(outcome.notices).toEqual([]);
+  });
 });

@@ -1,48 +1,58 @@
 import type { ResolvedTheme, ThemeMode } from "@luma/tokens";
-import { Button } from "@luma/ui/button";
+import { Button, cn } from "@luma/ui";
 
-const OPTIONS: readonly { mode: ThemeMode; label: string }[] = [
-  { mode: "light", label: "Light" },
-  { mode: "dark", label: "Dark" },
-  { mode: "system", label: "System" },
-];
+import { useI18n } from "../lib/i18n";
 
 export interface ThemePickerProps {
-  mode: ThemeMode;
-  resolvedTheme: ResolvedTheme;
-  onModeChange: (mode: ThemeMode) => void;
+  readonly mode: ThemeMode;
+  readonly resolvedTheme: ResolvedTheme;
+  readonly onModeChange: (mode: ThemeMode) => void;
 }
 
-/**
- * Three buttons that choose a theme.
- *
- * `aria-pressed` rather than a selected style on its own, because the choice has
- * to be legible to something that cannot see which button looks different — and
- * because "one of these three is active" is exactly what a toggle button in a
- * group means.
- *
- * The resolved theme is shown, not decorative: `System` is the only mode whose
- * result cannot be read off the button, so it is the only one that needs saying
- * out loud. It also makes the OS preference visible while developing.
- */
-export function ThemePicker({ mode, resolvedTheme, onModeChange }: ThemePickerProps) {
-  return (
-    <div className="flex items-center gap-2">
-      <div role="group" aria-label="Theme" className="flex items-center gap-1">
-        {OPTIONS.map((option) => (
-          <Button
-            key={option.mode}
-            size="sm"
-            variant={option.mode === mode ? "secondary" : "ghost"}
-            aria-pressed={option.mode === mode}
-            onClick={() => onModeChange(option.mode)}
-          >
-            {option.label}
-          </Button>
-        ))}
-      </div>
+const MODES: readonly ThemeMode[] = ["light", "dark", "system"];
 
-      <p className="text-xs text-text-subtle">Showing {resolvedTheme}</p>
+export function ThemePicker({ mode, resolvedTheme, onModeChange }: ThemePickerProps) {
+  const { t } = useI18n();
+
+  const labelFor = (value: ThemeMode): string => {
+    switch (value) {
+      case "light":
+        return t.theme.light;
+      case "dark":
+        return t.theme.dark;
+      case "system":
+      default:
+        return t.theme.system;
+    }
+  };
+
+  return (
+    <div
+      role="group"
+      aria-label={t.theme.groupLabel}
+      data-slot="theme-picker"
+      data-resolved-theme={resolvedTheme}
+      className="inline-flex items-center rounded-lg border border-border bg-surface p-0.5 shadow-xs"
+    >
+      {MODES.map((value) => {
+        const active = value === mode;
+        return (
+          <Button
+            key={value}
+            type="button"
+            variant={active ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={active}
+            onClick={() => onModeChange(value)}
+            className={cn(
+              "h-7 rounded-md px-2.5 text-xs font-medium",
+              active ? "bg-surface-elevated text-text shadow-xs" : "text-text-muted",
+            )}
+          >
+            {labelFor(value)}
+          </Button>
+        );
+      })}
     </div>
   );
 }

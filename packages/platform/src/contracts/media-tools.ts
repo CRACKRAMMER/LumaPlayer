@@ -11,31 +11,12 @@
  * an *architecture*: every future feature becomes one string concatenation away
  * from shell injection, and the concatenation always looks reasonable at the
  * call site. Tools are therefore reached through named operations with
- * structured parameters (`probe(source)`, and the remux/transcode/thumbnail
- * operations the playback milestones add), and the Rust side builds the argv —
- * the user's string is an argument, never a fragment of a command line.
- *
- * ## What is here: an inventory, not a dispatcher
- *
- * The Adapter's own content is what the app needs in order to *know what it can
- * do*, which is a different question from doing it:
- *
- *  - `probeEngine` tells the UI whether a probe can report codecs at all. A
- *    browser probe cannot (§ `probeFromBrowser` marks itself partial for this
- *    reason), so the Inspector offers "Analyse in detail" only when it can.
- *  - `available` lets a feature be hidden rather than shown-and-broken. § 一百零九
- *    lists thumbnail and timeline preview as desktop completion criteria
- *    precisely because they need ffmpeg.
- *  - `versions()` backs Settings → About → Diagnostics (§ 八十五), which must
- *    show the ffmpeg and ffprobe versions a bug report will be judged on.
- *
- * ## Where the prober lives
- *
- * `ProberPort` is not on this contract; it is under `PlatformAdapter.scanning`,
- * because that is the seam `library-core`'s scanner consumes and it has to sit
- * next to the enumerator it is paired with. Having it in two places would mean
- * two things to keep in step.
+ * structured parameters (`probe(source)`, `thumbnail`, `waveform`, `startRemux`,
+ * `startTranscode`, `cancelJob`), and the Rust side builds the argv — the user's
+ * string is an argument, never a fragment of a command line.
  */
+
+import type { ProbeResult } from "@luma/media-core";
 
 export const MEDIA_TOOLS = ["ffprobe", "ffmpeg", "thumbnail", "waveform"] as const;
 
@@ -51,10 +32,75 @@ export type MediaToolName = (typeof MEDIA_TOOLS)[number];
  */
 export type ProbeEngine = "browser" | "ffprobe" | "none";
 
+/** Source selector matching Rust's untagged `MediaSource` IPC payload. */
+export type MediaToolSourceInput =
+  | { readonly path: string }
+  | { readonly url: string }
+  | { readonly id: string };
+
+/** Output containers accepted by `start_remux` (`ContainerArg` in Rust). */
+export type RemuxContainer = "mp4" | "matroska" | "web-m";
+
+/** Transcode presets accepted by `start_transcode` (`PresetArg` in Rust). */
+export type TranscodePreset = "h264-balanced" | "h264-small" | "vp9-balanced";
+
+/** Structured job events emitted on `luma://job` (`JobEvent` in Rust). */
+export type MediaJobEvent =
+  | { readonly type: "progress"; readonly jobId: string; readonly seconds: number }
+  | {
+      readonly type: "done";
+      readonly jobId: string;
+      readonly mediaId: string;
+      readonly subject: string;
+    }
+  | { readonly type: "failed"; readonly jobId: string; readonly error: unknown }
+  | { readonly type: "cancelled"; readonly jobId: string };
+
+/** Live conversion handle returned by `startRemux` and `startTranscode`. */
+export interface MediaJobHandle {
+  readonly jobId: string;
+  cancel(): Promise<boolean>;
+  readonly done: Promise<{
+    readonly mediaId: string;
+    readonly streamUrl: string;
+    readonly subject: string;
+  }>;
+}
+
 export interface MediaToolsContract {
   readonly probeEngine: ProbeEngine;
   /** Tools this platform can actually run right now. */
   readonly available: readonly MediaToolName[];
   /** Versions of the available tools, for diagnostics. */
   versions(): Promise<Partial<Record<MediaToolName, string>>>;
+  /** Probe a local file or URL via the native prober when available. */
+  probe?(source: MediaToolSourceInput, displayName: string): Promise<ProbeResult>;
+  /** Extract a JPEG thumbnail frame as raw image bytes. */
+  thumbnail?(
+    source: MediaToolSourceInput,
+    options?: { readonly atSeconds?: number; readonly width?: number },
+  ): Promise<Uint8Array>;
+  /** Render a PNG waveform image for an audio source as raw bytes. */
+  waveform?(
+    source: MediaToolSourceInput,
+    options?: { readonly width?: number; readonly height?: number },
+  ): Promise<Uint8Array>;
+  /** Losslessly repackage a source into another container (desktop + ffmpeg). */
+  startRemux?(
+    source: MediaToolSourceInput,
+    container: RemuxContainer,
+    onProgress?: (seconds: number) => void,
+  ): Promise<MediaJobHandle>;
+  /** Transcode incompatible streams into a direct-playable preset (desktop + ffmpeg). */
+  startTranscode?(
+    source: MediaToolSourceInput,
+    options: {
+      readonly preset: TranscodePreset;
+      readonly audioTracks?: readonly number[];
+      readonly subtitleTracks?: readonly number[];
+    },
+    onProgress?: (seconds: number) => void,
+  ): Promise<MediaJobHandle>;
+  /** Cancel an in-flight conversion job. Returns `false` if already finished. */
+  cancelJob?(jobId: string): Promise<boolean>;
 }

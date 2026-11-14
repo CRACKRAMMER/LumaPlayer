@@ -227,7 +227,7 @@ export class WebSystemAdapter implements SystemContract {
   // would read an `environment` that had not been assigned yet.
   constructor(options: WebSystemOptions = {}) {
     const environment = options.environment ?? (globalThis as SystemEnvironment);
-    const session = environment.mediaSession;
+    const session = environment.mediaSession ?? environment.navigator?.mediaSession;
     this.environment = environment;
     this.info = options.info ?? detectPlatformInfo(environment);
     this.paths = createWebPaths();
@@ -509,7 +509,7 @@ export class WebMediaControls implements MediaControlsContract {
   private readonly handlers = new Map<MediaControlCommand, Set<(command: MediaControlCommand) => void>>();
 
   constructor(environment: SystemEnvironment) {
-    const session = environment.mediaSession;
+    const session = environment.mediaSession ?? environment.navigator?.mediaSession;
     if (session === undefined || session === null) {
       throw new UnsupportedOperationError(
         "mediaControls",

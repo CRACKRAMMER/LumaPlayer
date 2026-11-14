@@ -33,8 +33,10 @@ import {
   ScanStatus,
   systemClock,
 } from "@luma/library-core";
-import type { PlatformAdapter } from "@luma/platform";
+import { resolveTarget, type CapabilityRecord, type MediaSource } from "@luma/media-core";
+import type { MediaControlCommand, PlatformAdapter } from "@luma/platform";
 import type { LocalSourceResolver } from "@luma/player-core";
+import { detectSessionCapabilities, isLikelyAudioSource } from "./playback-plan-runner";
 import { createPlayerFrame, type PlayerFrame } from "./player-frame";
 import { createLibraryProgressStore } from "./progress-store";
 
@@ -56,6 +58,9 @@ export interface LumaSession {
    * What it costs when nobody is watching anything is a detached `<video>`.
    */
   readonly player: PlayerFrame;
+  capabilities(): CapabilityRecord;
+  recordOpened(source: MediaSource, title?: string): Promise<void>;
+  sourceForId(mediaId: string): MediaSource | undefined;
   dispose(): Promise<void>;
 }
 
@@ -69,6 +74,7 @@ export function createSession(options: SessionOptions): LumaSession {
   const { platform } = options;
 
   const library = new LibraryService(platform.storage.repository, { clock: systemClock });
+  const sessionSources = new Map<string, MediaSource>();
 
   const scanStatus = new ScanStatus();
   const scanner = new LibraryScanner({
@@ -89,6 +95,78 @@ export function createSession(options: SessionOptions): LumaSession {
       : { resolveLocalSource: options.resolveLocalSource }),
   });
 
+  const mediaControls = platform.system.mediaControls;
+  const mediaUnsubscribes: Array<() => void> = [];
+
+  if (mediaControls !== undefined) {
+    const syncMetadata = (source: MediaSource): void => {
+      const resolved = resolveTarget(source);
+      const state = player.controller.getState();
+      const durationSeconds =
+        "duration" in state && typeof state.duration === "number" && Number.isFinite(state.duration)
+          ? state.duration
+          : undefined;
+      void mediaControls
+        .setNowPlaying({
+          title: resolved.displayName,
+          ...(durationSeconds === undefined ? {} : { durationSeconds }),
+        })
+        .catch(() => {});
+    };
+
+    mediaUnsubscribes.push(
+      player.controller.on("source-changed", ({ source }) => {
+        if (source !== undefined) syncMetadata(source);
+      }),
+    );
+
+    mediaUnsubscribes.push(
+      player.controller.on("state-changed", ({ state }) => {
+        const mapped =
+          state.status === "playing"
+            ? "playing"
+            : state.status === "paused"
+              ? "paused"
+              : state.status === "idle" || state.status === "ended" || state.status === "error"
+                ? "stopped"
+                : undefined;
+        if (mapped === undefined) return;
+        void mediaControls.setPlaybackState(mapped).catch(() => {});
+      }),
+    );
+
+    mediaUnsubscribes.push(
+      mediaControls.onCommand((command: MediaControlCommand) => {
+        switch (command) {
+          case "play":
+            void player.controller.play().catch(() => {});
+            break;
+          case "pause":
+            void player.controller.pause().catch(() => {});
+            break;
+          case "toggle":
+            void player.controller.togglePlay().catch(() => {});
+            break;
+          case "stop":
+            void player.controller.stop().catch(() => {});
+            break;
+          case "next":
+            void player.nextEntry().catch(() => {});
+            break;
+          case "previous":
+            void player.previousEntry().catch(() => {});
+            break;
+          case "seek-forward":
+            void player.controller.seekBy(10).catch(() => {});
+            break;
+          case "seek-backward":
+            void player.controller.seekBy(-10).catch(() => {});
+            break;
+        }
+      }),
+    );
+  }
+
   return {
     platform,
     library,
@@ -96,7 +174,41 @@ export function createSession(options: SessionOptions): LumaSession {
     scanStatus,
     player,
 
+    capabilities(): CapabilityRecord {
+      return detectSessionCapabilities();
+    },
+
+    async recordOpened(source: MediaSource, title?: string): Promise<void> {
+      const resolved = resolveTarget(source);
+      sessionSources.set(resolved.id, resolved);
+      if (sessionSources.size > 200) {
+        const firstKey = sessionSources.keys().next().value;
+        if (firstKey !== undefined) sessionSources.delete(firstKey);
+      }
+
+      const kind = isLikelyAudioSource(resolved) ? "audio" : "video";
+      try {
+        await library.recordPlay({
+          mediaId: resolved.id,
+          title: title ?? resolved.displayName,
+          kind,
+          completed: false,
+          origin: resolved.origin,
+        });
+      } catch {
+        // History recording failures must never interrupt media playback.
+      }
+    },
+
+    sourceForId(mediaId: string): MediaSource | undefined {
+      return sessionSources.get(mediaId);
+    },
+
     async dispose(): Promise<void> {
+      for (const unsubscribe of mediaUnsubscribes) unsubscribe();
+      if (mediaControls !== undefined) {
+        void mediaControls.clear().catch(() => {});
+      }
       // The player first: it is the only thing with in-flight work — a progress
       // write the user would otherwise lose — and the library it writes through
       // has to still be usable while that lands.

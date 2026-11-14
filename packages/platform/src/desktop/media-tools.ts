@@ -1,34 +1,40 @@
 /**
- * What this install of Luma can run (§ 十三).
+ * What this install of Luma can run (§ 十三) and the structured IPC wrappers
+ * over Rust's ffprobe/ffmpeg commands (`probe_media`, `generate_thumbnail`,
+ * `generate_waveform`, `start_remux`, `start_transcode`, `cancel_job`).
  *
  * `web/capabilities.ts` answers the same question for a browser with a constant:
  * nothing. Here the answer comes from Rust, because it depends on whether
  * ffprobe and ffmpeg are present *on this machine*, and only the process that
- * looked for them knows. See `commands/media.rs`'s `media_tools` for why that is
- * a command and not a search performed per call.
- *
- * ## Why the answer is read once, at adapter construction
- *
- * `PlatformCapabilities.probeEngine` is part of a record the UI branches on
- * during its first render, and it is synchronous by contract. Discovering it
- * late would mean rendering a player that cannot probe and then correcting it —
- * a "Convert" button that appears and fails, or a control that never appears on
- * a machine that could have run it. So `createDesktopPlatformAdapter` is async:
- * it asks once, before anything is rendered, and every field of the capability
- * record is a fact rather than an assumption.
- *
- * `versions()` is a separate call because it costs two process spawns. See
- * `media_tool_versions`.
+ * looked for them knows.
  */
 
-import type { MediaToolName, MediaToolsContract, ProbeEngine } from "../contracts/media-tools";
-import { MEDIA_TOOLS } from "../contracts/media-tools";
-import type { Bridge } from "./bridge";
+import { MediaError, probeFromFfprobe, type ProbeResult } from "@luma/media-core";
+import { titleFromFilename } from "@luma/shared";
+import {
+  MEDIA_TOOLS,
+  type MediaJobEvent,
+  type MediaJobHandle,
+  type MediaToolName,
+  type MediaToolSourceInput,
+  type MediaToolsContract,
+  type ProbeEngine,
+  type RemuxContainer,
+  type TranscodePreset,
+} from "../contracts/media-tools";
+import { toDesktopError, type Bridge } from "./bridge";
+import { mediaUrl } from "./media-url";
+
+const JOB_EVENT_NAME = "luma://job";
 
 /** The shape `media_tools` returns. */
 interface MediaToolReport {
   readonly probeEngine: string;
   readonly available: readonly string[];
+}
+
+interface StartedJobResponse {
+  readonly jobId: string;
 }
 
 export class DesktopMediaTools implements MediaToolsContract {
@@ -40,11 +46,6 @@ export class DesktopMediaTools implements MediaToolsContract {
   private constructor(bridge: Bridge, report: MediaToolReport) {
     this.bridge = bridge;
     this.probeEngine = readProbeEngine(report.probeEngine);
-    // Filtered against the contract's own list rather than cast. The Rust side
-    // sends the strings the contract defines, and a build that sent a tenth one
-    // would be a mismatch between two files — which is exactly the kind of thing
-    // that should show up as a missing feature rather than as a `never` cast
-    // that type-checks and lies.
     this.available = report.available.filter(isMediaToolName);
   }
 
@@ -58,9 +59,6 @@ export class DesktopMediaTools implements MediaToolsContract {
     const found = await this.bridge.call<Record<string, string>>(
       "media_tool_versions",
       undefined,
-      // Diagnostics is a read-only report: a failure here is not a media
-      // failure, and the caller renders "not reported" for a missing entry
-      // either way.
       "unknown",
     );
     const versions: Partial<Record<MediaToolName, string>> = {};
@@ -69,15 +67,200 @@ export class DesktopMediaTools implements MediaToolsContract {
     }
     return versions;
   }
+
+  async probe(source: MediaToolSourceInput, displayName: string): Promise<ProbeResult> {
+    const raw = await this.bridge.call<unknown>(
+      "probe_media",
+      { request: { source: sanitizeSourceInput(source) } },
+      "metadata",
+    );
+    return probeFromFfprobe(raw, displayName, {
+      fallbackTitle: titleFromFilename(displayName),
+      preserveRaw: true,
+    });
+  }
+
+  async thumbnail(
+    source: MediaToolSourceInput,
+    options: { readonly atSeconds?: number; readonly width?: number } = {},
+  ): Promise<Uint8Array> {
+    const raw = await this.bridge.call<unknown>(
+      "generate_thumbnail",
+      {
+        request: {
+          source: sanitizeSourceInput(source),
+          atSeconds: options.atSeconds ?? 5,
+          width: options.width ?? 320,
+        },
+      },
+      "transcode",
+    );
+    return toByteArray(raw);
+  }
+
+  async waveform(
+    source: MediaToolSourceInput,
+    options: { readonly width?: number; readonly height?: number } = {},
+  ): Promise<Uint8Array> {
+    const raw = await this.bridge.call<unknown>(
+      "generate_waveform",
+      {
+        request: {
+          source: sanitizeSourceInput(source),
+          width: options.width ?? 800,
+          height: options.height ?? 140,
+        },
+      },
+      "transcode",
+    );
+    return toByteArray(raw);
+  }
+
+  async startRemux(
+    source: MediaToolSourceInput,
+    container: RemuxContainer,
+    onProgress?: (seconds: number) => void,
+  ): Promise<MediaJobHandle> {
+    return this.runConversionJob(
+      "start_remux",
+      { request: { source: sanitizeSourceInput(source), container } },
+      onProgress,
+    );
+  }
+
+  async startTranscode(
+    source: MediaToolSourceInput,
+    options: {
+      readonly preset: TranscodePreset;
+      readonly audioTracks?: readonly number[];
+      readonly subtitleTracks?: readonly number[];
+    },
+    onProgress?: (seconds: number) => void,
+  ): Promise<MediaJobHandle> {
+    return this.runConversionJob(
+      "start_transcode",
+      {
+        request: {
+          source: sanitizeSourceInput(source),
+          preset: options.preset,
+          audioTracks: [...(options.audioTracks ?? [])],
+          subtitleTracks: [...(options.subtitleTracks ?? [])],
+        },
+      },
+      onProgress,
+    );
+  }
+
+  async cancelJob(jobId: string): Promise<boolean> {
+    return this.bridge.call<boolean>("cancel_job", { request: { jobId } }, "unknown");
+  }
+
+  private async runConversionJob(
+    command: "start_remux" | "start_transcode",
+    args: Record<string, unknown>,
+    onProgress?: (seconds: number) => void,
+  ): Promise<MediaJobHandle> {
+    const jobState: { jobId?: string; unlisten?: () => void; settled: boolean } = {
+      settled: false,
+    };
+    const bufferedEvents: MediaJobEvent[] = [];
+
+    let resolveDone!: (value: {
+      readonly mediaId: string;
+      readonly streamUrl: string;
+      readonly subject: string;
+    }) => void;
+    let rejectDone!: (reason: unknown) => void;
+    const done = new Promise<{
+      readonly mediaId: string;
+      readonly streamUrl: string;
+      readonly subject: string;
+    }>((resolve, reject) => {
+      resolveDone = resolve;
+      rejectDone = reject;
+    });
+
+    const handleEvent = (event: MediaJobEvent): void => {
+      if (jobState.jobId === undefined) {
+        // An ultra-fast job can emit before `invoke` resolves with `jobId`.
+        bufferedEvents.push(event);
+        return;
+      }
+      if (event.jobId !== jobState.jobId || jobState.settled) return;
+
+      switch (event.type) {
+        case "progress":
+          onProgress?.(event.seconds);
+          break;
+        case "done":
+          jobState.settled = true;
+          jobState.unlisten?.();
+          try {
+            resolveDone({
+              mediaId: event.mediaId,
+              streamUrl: mediaUrl(event.mediaId),
+              subject: event.subject,
+            });
+          } catch (error) {
+            rejectDone(error);
+          }
+          break;
+        case "failed":
+          jobState.settled = true;
+          jobState.unlisten?.();
+          rejectDone(toDesktopError(event.error, "transcode"));
+          break;
+        case "cancelled":
+          jobState.settled = true;
+          jobState.unlisten?.();
+          rejectDone(
+            new MediaError("aborted", "The conversion job was cancelled.", { retryable: false }),
+          );
+          break;
+      }
+    };
+
+    const unlisten = await this.bridge.listen<MediaJobEvent>(JOB_EVENT_NAME, handleEvent);
+    jobState.unlisten = unlisten;
+
+    let started: StartedJobResponse;
+    try {
+      started = await this.bridge.call<StartedJobResponse>(command, args, "transcode");
+    } catch (error) {
+      unlisten();
+      throw error;
+    }
+
+    const jobId = started.jobId;
+    jobState.jobId = jobId;
+    for (const buffered of bufferedEvents) {
+      handleEvent(buffered);
+    }
+    bufferedEvents.length = 0;
+
+    return {
+      jobId,
+      cancel: () => this.cancelJob(jobId),
+      done,
+    };
+  }
 }
 
-/**
- * Read the engine name, refusing to trust one the contract does not define.
- *
- * `"none"` is the fallback rather than a throw: a shell reporting an engine
- * Luma does not know about is a version mismatch, and answering "no media tools"
- * is a working app with a hidden feature rather than one that will not start.
- */
+function sanitizeSourceInput(source: MediaToolSourceInput): MediaToolSourceInput {
+  if ("id" in source) return { id: source.id };
+  if ("url" in source) return { url: source.url };
+  return { path: source.path };
+}
+
+function toByteArray(raw: unknown): Uint8Array {
+  if (raw instanceof Uint8Array) return raw;
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  if (Array.isArray(raw)) return Uint8Array.from(raw);
+  throw new MediaError("unknown", "The shell returned unreadable image bytes.", {
+    retryable: false,
+  });
+}
+
 function readProbeEngine(value: string): ProbeEngine {
   return value === "ffprobe" || value === "browser" ? value : "none";
 }

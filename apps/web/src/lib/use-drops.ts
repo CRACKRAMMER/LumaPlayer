@@ -50,8 +50,14 @@
 
 import { useEffect, useState } from "react";
 
-import type { DropPayload, PickedFile, PickedSubtitle, RejectedDrop } from "@luma/platform";
-import type { DropRejectionReason } from "@luma/platform";
+import type {
+  DropPayload,
+  DropRejectionReason,
+  PickedFile,
+  PickedPlaylist,
+  PickedSubtitle,
+  RejectedDrop,
+} from "@luma/platform";
 
 import type { LumaSession } from "./session";
 
@@ -70,6 +76,8 @@ export interface DropOutcome {
   readonly queue: readonly PickedFile[];
   /** Subtitle files to load, in the order they were dropped. */
   readonly subtitles: readonly PickedSubtitle[];
+  /** Local playlists included in the drop when accepted by the platform. */
+  readonly playlists: readonly PickedPlaylist[];
   /** What Luma could not act on. Shown, never swallowed. */
   readonly notices: readonly DropNotice[];
 }
@@ -102,14 +110,20 @@ const PLAYLIST_TEXT =
  */
 export function interpretDrop(
   payload: DropPayload,
-  options: { readonly playing: boolean },
+  options: { readonly playing: boolean; readonly allowPlaylists?: boolean },
 ): DropOutcome {
   const [first, ...rest] = payload.media;
+  const allowPlaylists = options.allowPlaylists ?? false;
 
   const notices: DropNotice[] = payload.rejected.map((rejected) => noticeFor(rejected));
+  const playlists: PickedPlaylist[] = [];
 
   for (const playlist of payload.playlists) {
-    notices.push({ name: playlist.name, detail: PLAYLIST_TEXT });
+    if (allowPlaylists) {
+      playlists.push(playlist);
+    } else {
+      notices.push({ name: playlist.name, detail: PLAYLIST_TEXT });
+    }
   }
 
   // A subtitle in a drop that also carries media is never orphaned: the media
@@ -132,6 +146,7 @@ export function interpretDrop(
     ...(first === undefined ? {} : { open: first }),
     queue: rest,
     subtitles,
+    playlists,
     notices,
   };
 }
@@ -150,6 +165,8 @@ function noticeFor(rejected: RejectedDrop): DropNotice {
 export interface UseDropsOptions {
   /** Whether anything is playing, for the subtitle rule above. */
   readonly playing: boolean;
+  /** Whether playlist files (.m3u / .m3u8) can be resolved by this runtime. */
+  readonly allowPlaylists?: boolean;
   /**
    * What to do about it. The app decides; this hook only interprets.
    *
@@ -174,20 +191,20 @@ export interface UseDropsOptions {
 export function useDrops(session: LumaSession, options: UseDropsOptions): readonly DropNotice[] {
   const [notices, setNotices] = useState<readonly DropNotice[]>([]);
 
-  const { playing, onDrop } = options;
+  const { playing, allowPlaylists = false, onDrop } = options;
   const { platform } = session;
 
   useEffect(
     () =>
       platform.dragDrop.subscribe((payload) => {
-        const outcome = interpretDrop(payload, { playing });
+        const outcome = interpretDrop(payload, { playing, allowPlaylists });
         onDrop(outcome);
         // Set unconditionally, so a drop carrying nothing Luma can use clears
         // whatever the previous one said — a stale notice is a claim about the
         // drop the user just made.
         setNotices(outcome.notices);
       }),
-    [platform, playing, onDrop],
+    [platform, playing, allowPlaylists, onDrop],
   );
 
   return notices;

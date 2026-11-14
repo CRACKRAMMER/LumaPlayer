@@ -527,4 +527,13 @@ describe("SystemEnvironment", () => {
     const environment: SystemEnvironment = {};
     expect(new WebSystemAdapter({ environment }).info.runtime).toBe("browser");
   });
+
+  it("discovers mediaControls from navigator.mediaSession when global mediaSession is absent", () => {
+    const session = new FakeSession();
+    const adapter = new WebSystemAdapter({
+      environment: { navigator: { mediaSession: session } },
+    });
+    expect(adapter.mediaControls).toBeDefined();
+    session.press("play");
+  });
 });

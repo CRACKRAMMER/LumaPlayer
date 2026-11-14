@@ -209,6 +209,11 @@ export type { SelectContentProps, SelectSize } from "./components/select/select"
 // that listened on `document` would install an unremappable shortcut firing
 // inside every modal. The app owns `open` and decides what opens it.
 export { CommandPalette } from "./components/command/command-palette";
+export type {
+  CommandGroup,
+  CommandItem,
+  CommandPaletteProps,
+} from "./components/command/command-palette";
 
 export { ScrollArea } from "./components/layout/scroll-area";
 export type { ScrollAreaOrientation } from "./components/layout/scroll-area";

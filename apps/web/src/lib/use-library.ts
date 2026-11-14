@@ -27,17 +27,37 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { LibraryFolder } from "@luma/library-core";
+import type {
+  LibraryFolder,
+  LibraryItem,
+  LibraryItemKind,
+  LibraryItemSort,
+  PlaylistSummary,
+} from "@luma/library-core";
 import { libraryItemView, libraryState } from "@luma/media-ui";
 import type { LibraryItemView, LibraryLoadState } from "@luma/media-ui";
 
 import type { LumaSession } from "./session";
+
+export interface LibraryFilterOptions {
+  readonly search?: string;
+  readonly kind?: LibraryItemKind;
+  readonly favouriteOnly?: boolean;
+  readonly folderId?: string;
+  readonly sort?: LibraryItemSort;
+}
 
 export interface LibraryViewState {
   readonly folders: readonly LibraryFolder[];
   readonly state: LibraryLoadState<LibraryItemView>;
   /** The items as loaded, so a screen can find the one behind an id. */
   readonly items: readonly LibraryItemView[];
+  /** Full underlying library items for inspection, folder metadata, and actions. */
+  readonly rawItems: readonly LibraryItem[];
+  /** Items with an active resumable progress record. */
+  readonly continueWatching: readonly LibraryItemView[];
+  /** Existing user and imported playlists, for "Add to playlist" actions. */
+  readonly playlists: readonly PlaylistSummary[];
   /** True while a scan is running. The banner reads the session's `ScanStatus`. */
   readonly scanning: boolean;
   /**
@@ -52,6 +72,11 @@ export interface LibraryViewState {
   removeFolder(id: string): Promise<void>;
   /** Rescan a folder, or all of them when no id is given. */
   rescan(folderId?: string): Promise<void>;
+  toggleFavourite(id: string): Promise<boolean>;
+  markWatched(id: string): Promise<void>;
+  markUnwatched(id: string): Promise<void>;
+  forgetItem(id: string): Promise<void>;
+  addItemToPlaylist(playlistId: string, itemId: string): Promise<boolean>;
 }
 
 /**
@@ -65,11 +90,22 @@ export interface LibraryViewState {
  */
 const PAGE_LIMIT = 500;
 
-export function useLibrary(session: LumaSession): LibraryViewState {
+export function useLibrary(
+  session: LumaSession,
+  filters: LibraryFilterOptions = {},
+): LibraryViewState {
   const { library, scanner, scanStatus } = session;
+  const search = filters.search?.trim() || undefined;
+  const kind = filters.kind;
+  const favouriteOnly = filters.favouriteOnly === true ? true : undefined;
+  const folderId = filters.folderId;
+  const sort = filters.sort ?? "added-desc";
 
   const [folders, setFolders] = useState<readonly LibraryFolder[]>([]);
   const [items, setItems] = useState<readonly LibraryItemView[]>([]);
+  const [rawItems, setRawItems] = useState<readonly LibraryItem[]>([]);
+  const [continueWatching, setContinueWatching] = useState<readonly LibraryItemView[]>([]);
+  const [playlists, setPlaylists] = useState<readonly PlaylistSummary[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -90,23 +126,43 @@ export function useLibrary(session: LumaSession): LibraryViewState {
   const reload = useCallback(async (): Promise<void> => {
     const token = ++loadToken.current;
     try {
-      const [nextFolders, page] = await Promise.all([
+      const [nextFolders, page, cwEntries, nextPlaylists] = await Promise.all([
         library.folders(),
-        library.items({ page: { limit: PAGE_LIMIT } }),
+        library.items({
+          ...(search === undefined ? {} : { text: search }),
+          ...(kind === undefined ? {} : { kind }),
+          ...(favouriteOnly === undefined ? {} : { favourite: favouriteOnly }),
+          ...(folderId === undefined ? {} : { folderId }),
+          sort,
+          page: { limit: PAGE_LIMIT },
+        }),
+        library.continueWatching({ page: { limit: 24 } }),
+        library.playlists({ page: { limit: 100 } }),
       ]);
 
       // One read per item, but only per load — see the header. They are
       // independent, so they go out together rather than in sequence.
-      const cards = await Promise.all(
-        page.items.map(async (item) => {
-          const offer = await library.resumeOffer(item.id);
-          return libraryItemView(item, offer === undefined ? {} : { resume: offer });
-        }),
-      );
+      const [cards, cwCards] = await Promise.all([
+        Promise.all(
+          page.items.map(async (item) => {
+            const offer = await library.resumeOffer(item.id);
+            return libraryItemView(item, offer === undefined ? {} : { resume: offer });
+          }),
+        ),
+        Promise.all(
+          cwEntries.map(async (entry) => {
+            const offer = await library.resumeOffer(entry.item.id);
+            return libraryItemView(entry.item, offer === undefined ? {} : { resume: offer });
+          }),
+        ),
+      ]);
 
       if (token !== loadToken.current || !mounted.current) return;
       setFolders(nextFolders);
+      setRawItems(page.items);
       setItems(cards);
+      setContinueWatching(cwCards);
+      setPlaylists(nextPlaylists.items);
       setError(undefined);
     } catch (cause) {
       if (token !== loadToken.current || !mounted.current) return;
@@ -116,7 +172,7 @@ export function useLibrary(session: LumaSession): LibraryViewState {
     } finally {
       if (token === loadToken.current && mounted.current) setLoading(false);
     }
-  }, [library]);
+  }, [library, search, kind, favouriteOnly, folderId, sort]);
 
   // The first read.
   //
@@ -217,9 +273,71 @@ export function useLibrary(session: LumaSession): LibraryViewState {
     [runScan, reload],
   );
 
+  const toggleFavourite = useCallback(
+    async (id: string): Promise<boolean> => {
+      const next = await library.toggleFavourite(id);
+      await reload();
+      return next;
+    },
+    [library, reload],
+  );
+
+  const markWatched = useCallback(
+    async (id: string): Promise<void> => {
+      await library.markWatched(id);
+      await reload();
+    },
+    [library, reload],
+  );
+
+  const markUnwatched = useCallback(
+    async (id: string): Promise<void> => {
+      await library.markUnwatched(id);
+      await reload();
+    },
+    [library, reload],
+  );
+
+  const forgetItem = useCallback(
+    async (id: string): Promise<void> => {
+      await library.purgeMedia([id]);
+      await reload();
+    },
+    [library, reload],
+  );
+
+  const addItemToPlaylist = useCallback(
+    async (playlistId: string, itemId: string): Promise<boolean> => {
+      const item = await library.item(itemId);
+      if (item === undefined) return false;
+      const location =
+        item.source.kind === "file"
+          ? item.source.path
+          : item.source.kind === "url"
+            ? item.source.url
+            : undefined;
+      if (location === undefined) return false;
+
+      await library.addPlaylistItems(playlistId, [
+        {
+          location,
+          title: item.metadata.title,
+          ...(item.metadata.artist === undefined ? {} : { artist: item.metadata.artist }),
+          ...(item.facts.duration === undefined ? {} : { durationSeconds: item.facts.duration }),
+        },
+      ]);
+      await reload();
+      return true;
+    },
+    [library, reload],
+  );
+
   return {
     folders,
     items,
+    rawItems,
+    continueWatching,
+    playlists,
     state: libraryState(items, {
       loading,
       ...(error === undefined ? {} : { error }),
@@ -230,5 +348,10 @@ export function useLibrary(session: LumaSession): LibraryViewState {
     addFolder,
     removeFolder,
     rescan,
+    toggleFavourite,
+    markWatched,
+    markUnwatched,
+    forgetItem,
+    addItemToPlaylist,
   };
 }

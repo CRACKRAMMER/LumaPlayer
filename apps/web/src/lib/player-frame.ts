@@ -38,7 +38,12 @@
  */
 
 import type { MediaSource } from "@luma/media-core";
-import { PlayerController, type LocalSourceResolver, type QueueEntry } from "@luma/player-core";
+import {
+  currentEntry,
+  PlayerController,
+  type LocalSourceResolver,
+  type QueueEntry,
+} from "@luma/player-core";
 // Type-only, and by namespace: `player-core` exports the modules a player is
 // *made of* as namespaces rather than flattening them, so the resume store's
 // interface is `resume.ProgressStore` and not a bare name off the root.
@@ -85,6 +90,10 @@ export interface PlayerFrame {
   ): Promise<void>;
   /** Which engine is loaded right now. Changes across an `open`. */
   engineKind(): PlaybackEngineKind;
+  registerStreamOverride(key: string, streamUrl: string): void;
+  jumpToEntry(id: string): Promise<void>;
+  nextEntry(): Promise<void>;
+  previousEntry(): Promise<void>;
   destroy(): Promise<void>;
 }
 
@@ -108,11 +117,31 @@ export function createPlayerFrame(options: PlayerFrameOptions = {}): PlayerFrame
   // the app draws its own, and two sets would both answer the same click.
   element.controls = false;
 
+  const streamOverrides = new Map<string, string>();
+  const resolveLocalSource: LocalSourceResolver | undefined =
+    options.resolveLocalSource === undefined
+      ? (source) => {
+          const byId = streamOverrides.get(source.id);
+          if (byId !== undefined) return byId;
+          if (source.kind === "file") {
+            const byPath = streamOverrides.get(source.path);
+            if (byPath !== undefined) return byPath;
+          }
+          return undefined;
+        }
+      : (source) => {
+          const byId = streamOverrides.get(source.id);
+          if (byId !== undefined) return byId;
+          if (source.kind === "file") {
+            const byPath = streamOverrides.get(source.path);
+            if (byPath !== undefined) return byPath;
+          }
+          return options.resolveLocalSource?.(source);
+        };
+
   const engineOptions: Parameters<typeof buildEngine>[1] = {
     element,
-    ...(options.resolveLocalSource === undefined
-      ? {}
-      : { resolveLocalSource: options.resolveLocalSource }),
+    resolveLocalSource,
   };
 
   let kind: PlaybackEngineKind = "progressive";
@@ -141,16 +170,49 @@ export function createPlayerFrame(options: PlayerFrameOptions = {}): PlayerFrame
     ...(options.progressStore === undefined ? {} : { progressStore: options.progressStore }),
   });
 
+  let manualQueueAction = false;
+  let autoAdvancePlayPending = false;
+
+  const offQueueEntry = controller.on("queue-entry-changed", () => {
+    if (!manualQueueAction) autoAdvancePlayPending = true;
+  });
+
+  const offMediaLoaded = controller.on("media-loaded", () => {
+    if (!autoAdvancePlayPending) return;
+    autoAdvancePlayPending = false;
+    if (controller.getState().status !== "error") {
+      void controller.play().catch(() => {});
+    }
+  });
+
+  const offError = controller.on("error", () => {
+    autoAdvancePlayPending = false;
+  });
+
+  function currentQueueEntry(): QueueEntry | undefined {
+    return currentEntry(controller.getQueue());
+  }
+
   return {
     element,
     controller,
     engineKind: () => kind,
 
+    registerStreamOverride(key, streamUrl): void {
+      streamOverrides.set(key, streamUrl);
+    },
+
     async open(source, openOptions = {}): Promise<void> {
-      await selectEngineFor(source);
-      await controller.openSource(source, {
-        autoplay: openOptions.autoplay ?? true,
-      });
+      manualQueueAction = true;
+      autoAdvancePlayPending = false;
+      try {
+        await selectEngineFor(source);
+        await controller.openSource(source, {
+          autoplay: openOptions.autoplay ?? true,
+        });
+      } finally {
+        manualQueueAction = false;
+      }
     },
 
     async openQueue(entries, openOptions = {}): Promise<void> {
@@ -159,31 +221,94 @@ export function createPlayerFrame(options: PlayerFrameOptions = {}): PlayerFrame
       // `loadQueue` gives, reached without disturbing whatever is playing.
       if (first === undefined) return;
 
-      // Chosen from the *first* entry, which is the one about to play. A queue
-      // whose later entries need a different engine is a queue that will
-      // re-select when it advances — `openQueue` is not the only thing that
-      // loads, and it does not need to be, because `replaceEngine` is cheap and
-      // the controller drives it from here only for the entry it starts on.
-      await selectEngineFor(first.source);
+      manualQueueAction = true;
+      autoAdvancePlayPending = false;
+      try {
+        // Chosen from the *first* entry, which is the one about to play. A queue
+        // whose later entries need a different engine is a queue that will
+        // re-select when it advances — `openQueue` is not the only thing that
+        // loads, and it does not need to be, because `replaceEngine` is cheap and
+        // the controller drives it from here only for the entry it starts on.
+        await selectEngineFor(first.source);
 
-      await controller.loadQueue(entries, { startAtId: first.id });
+        await controller.loadQueue(entries, { startAtId: first.id });
 
-      // `loadQueue` plays through the controller's own `autoplayEnabled`, which
-      // this frame sets to `false` on purpose — the app decides when media
-      // starts. So the play is explicit here, and the alternative (constructing
-      // the controller with autoplay on) would give the same answer for the
-      // queue and the wrong one for everything else.
-      //
-      // Guarded on the state, because a load that failed has already put the
-      // player in `error` and reported why. Pressing play on a dead engine
-      // produces a second failure for one problem, and the panel would show
-      // whichever arrived second.
-      if (openOptions.autoplay !== false && controller.getState().status !== "error") {
-        await controller.play();
+        // `loadQueue` plays through the controller's own `autoplayEnabled`, which
+        // this frame sets to `false` on purpose — the app decides when media
+        // starts. So the play is explicit here, and the alternative (constructing
+        // the controller with autoplay on) would give the same answer for the
+        // queue and the wrong one for everything else.
+        //
+        // Guarded on the state, because a load that failed has already put the
+        // player in `error` and reported why. Pressing play on a dead engine
+        // produces a second failure for one problem, and the panel would show
+        // whichever arrived second.
+        if (openOptions.autoplay !== false && controller.getState().status !== "error") {
+          await controller.play();
+        }
+      } finally {
+        manualQueueAction = false;
+      }
+    },
+
+    async jumpToEntry(id): Promise<void> {
+      const entry = controller.getQueue().entries.find((candidate) => candidate.id === id);
+      if (entry === undefined) return;
+      manualQueueAction = true;
+      autoAdvancePlayPending = false;
+      try {
+        await selectEngineFor(entry.source);
+        await controller.jumpTo(id);
+        if (controller.getState().status !== "error") {
+          await controller.play();
+        }
+      } finally {
+        manualQueueAction = false;
+      }
+    },
+
+    async nextEntry(): Promise<void> {
+      manualQueueAction = true;
+      autoAdvancePlayPending = false;
+      try {
+        await controller.next();
+        const entry = currentQueueEntry();
+        if (entry !== undefined && engineKindFor(entry.source) !== kind) {
+          await selectEngineFor(entry.source);
+          await controller.openSource(entry.source, { autoplay: true });
+          return;
+        }
+        if (controller.getState().status !== "error") {
+          await controller.play();
+        }
+      } finally {
+        manualQueueAction = false;
+      }
+    },
+
+    async previousEntry(): Promise<void> {
+      manualQueueAction = true;
+      autoAdvancePlayPending = false;
+      try {
+        await controller.previous();
+        const entry = currentQueueEntry();
+        if (entry !== undefined && engineKindFor(entry.source) !== kind) {
+          await selectEngineFor(entry.source);
+          await controller.openSource(entry.source, { autoplay: true });
+          return;
+        }
+        if (controller.getState().status !== "error") {
+          await controller.play();
+        }
+      } finally {
+        manualQueueAction = false;
       }
     },
 
     async destroy(): Promise<void> {
+      offQueueEntry();
+      offMediaLoaded();
+      offError();
       // Only the controller: `PlayerController.destroy()` awaits its progress
       // flush, unsubscribes, and then destroys the engine. Calling both would
       // tear the engine down twice, which is idempotent and therefore silent —

@@ -57,9 +57,14 @@ export type {
 export { DROP_REJECTION_REASONS } from "./contracts/drag-drop";
 export { MEDIA_TOOLS } from "./contracts/media-tools";
 export type {
+  MediaJobEvent,
+  MediaJobHandle,
   MediaToolName,
+  MediaToolSourceInput,
   MediaToolsContract,
   ProbeEngine,
+  RemuxContainer,
+  TranscodePreset,
 } from "./contracts/media-tools";
 export { isStorageError, storageUnsupported, toStorageError } from "./contracts/storage";
 export { STORAGE_FAILURE_KINDS, StorageError } from "./contracts/storage";
