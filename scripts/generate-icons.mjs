@@ -44,9 +44,20 @@
  * makes this a straight transcription rather than an encoder.
  */
 
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { deflateSync } from "node:zlib";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import {
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -365,4 +376,28 @@ for (const target of TARGETS) {
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, encodePng(pixels, target.size));
   process.stdout.write(`Wrote ${target.file} (${String(target.size)}px)\n`);
+}
+
+// Generate native resources from the same master as the PWA. Tauri's default
+// output includes iOS files, so stage them outside the repository.
+const stage = mkdtempSync(join(tmpdir(), "luma-icons-"));
+try {
+  execFileSync(process.execPath, [
+    resolve(ROOT, "node_modules/@tauri-apps/cli/tauri.js"),
+    "icon",
+    resolve(ROOT, "src-tauri/icons/source.png"),
+    "--output",
+    stage,
+  ]);
+  for (const name of readdirSync(stage)) {
+    if (/\.(png|icns|ico)$/.test(name)) {
+      copyFileSync(join(stage, name), resolve(ROOT, "src-tauri/icons", name));
+    }
+  }
+  const android = join(stage, "android");
+  const color = join(android, "values/ic_launcher_background.xml");
+  writeFileSync(color, readFileSync(color, "utf8").replace("#fff<", "#0b0b10<"));
+  cpSync(android, resolve(ROOT, "src-tauri/gen/android/app/src/main/res"), { recursive: true });
+} finally {
+  rmSync(stage, { force: true, recursive: true });
 }

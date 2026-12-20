@@ -32,7 +32,7 @@ Local checks cover Arch Linux x86_64 and an Android x86_64 emulator.
 | 1.2 | **macOS**                        | No machine. The WKWebView URI shape and `minimumSystemVersion 10.15` are declared and untested. |
 | 1.3 | Firefox | Full regression suite pending |
 | 1.4 | WebKit / Safari | Native HLS on macOS and iOS needs runtime testing |
-| 1.5 | Installers | Windows and macOS installation and Android production signing remain unverified |
+| 1.5 | Installers | Installation on Windows, macOS and physical Android ARM64 devices needs verification |
 | 1.6 | **The OS drag on the desktop**   | jsdom has no `DataTransfer` carrying real files, and Tauri never delivers one to the WebView. A green test says the classification and the reads are right, not that dragging a file onto the window works. |
 | 1.7 | **`alwaysOnTop`, and delivery of a real `luma://opened` event** | No Tauri runtime in jsdom. The adapter *asks* correctly; nothing has confirmed the shell *answers*. |
 | 1.8 | **The refusal wire format**      | Asserted against a hand-written literal rather than against Rust's serialiser. If `MediaError::kind` changed its rename rule, the TypeScript tests would keep passing. `REFUSAL_KINDS` is the list both sides are written from; **a Rust test asserting the same nine strings is what would close this.** |
@@ -216,7 +216,7 @@ shape.
 | 7.1 | No test drags a slider handle with a real mouse. jsdom has no layout; a synthetic drag would assert the handler, not the drag. |
 | 7.2 | `<img>` `onError` for cover art is untested — jsdom has no image to fail to load. |
 | 7.3 | There are no visual regression tests (§ 3.10).                      |
-| 7.4 | Firefox and WebKit are not in the Playwright matrix (§ 1.3, § 1.4). One Chromium project only. |
+| 7.4 | Playback tests run in Chromium. CI also runs the WebKit startup checks. Firefox needs manual testing. |
 
 ---
 

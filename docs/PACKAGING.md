@@ -251,7 +251,7 @@ cd src-tauri && cargo build --release
 | Linux      | The frontend and the Rust workspace build. **No bundle has been produced.** `webkit2gtk-4.1` is present.     |
 | Windows    | ⚠️ **NOT VERIFIED.** No machine. The WebView2 URI shape, the `%ProgramFiles%` ffmpeg search and the Windows path rules are all unexercised. |
 | macOS      | ⚠️ **NOT VERIFIED.** No machine. The WKWebView URI shape is unexercised; `minimumSystemVersion` is declared and untested. |
-| iOS / Android | Out of scope — the brief asks for browser, Windows, Linux and macOS.                                    |
+| Android | [Build and sign the universal release APK](../releases/README.md).                                    |
 
 Nothing in this document should be read as a claim that Luma installs on any platform. It builds.
 That is the claim, and it is the only one.

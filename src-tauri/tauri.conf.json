@@ -41,6 +41,8 @@
     "longDescription": "Luma plays audio and video from your own disk. Nothing is uploaded, nothing is tracked, and the media tools it uses are the ones already installed on your machine.",
     "icon": [
       "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/icon.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",

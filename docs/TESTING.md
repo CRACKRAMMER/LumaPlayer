@@ -2,8 +2,8 @@
 
 # Luma — Testing
 
-> Six Vitest projects, an architecture suite that runs the real lint config, 17 Playwright tests
-> against a real browser, and 173 Rust tests that need no GUI.
+> Six Vitest projects, an architecture suite that runs the real lint config, Playwright tests
+> against a real browser, and 178 Rust tests that need no GUI.
 
 ---
 
@@ -140,7 +140,7 @@ Nothing in either package's own suite can check that they agree.
 
 ## 5. End to end
 
-`pnpm test:e2e` — Playwright 1.63, one Chromium project, 17 tests in about 24 seconds.
+`pnpm test:e2e` runs the Chromium playback suite. CI also runs `pnpm exec playwright test --project=webkit` for WebKit startup checks.
 
 ```bash
 pnpm fixtures     # first: the media is generated, not committed
@@ -208,7 +208,7 @@ favicon was caught — the boot spec asserts zero console errors, and a 404 for 
 cd src-tauri && cargo test --workspace
 ```
 
-**173 tests, 0 failed.** 66 in `luma-desktop`, 71 in `luma-media`, 36 in `luma-stream`.
+71 tests in `luma-desktop`, 71 in `luma-media`, 36 in `luma-stream`.
 
 The point of the split is that **`cargo test -p luma-media` needs no system libraries**. Behind a
 `tauri` dependency these guards could only be tested on a machine that can link a GUI — so, in
@@ -272,24 +272,3 @@ recurses rather than merely happens.
 | The OS drag itself on the desktop                  | Tauri never delivers a `DataTransfer` to the WebView. A green run says the classification and the reads are right, not that dragging a file onto the window works. |
 | The refusal wire format against Rust's serialiser  | Asserted against a hand-written literal; see [SECURITY.md § 10](SECURITY.md#10-what-is-not-defended). |
 | Canvas taint and cross-origin capture             | Only detectable at runtime — a pre-check would add a way to be wrong without catching the real case. |
-| Firefox, WebKit, Windows, macOS                    | **NOT VERIFIED.** Not installed, and not available.                      |
-
----
-
-## 9. The completion definition (§ 109)
-
-| Requirement          | Command              | State                                  |
-| -------------------- | -------------------- | -------------------------------------- |
-| Lint                 | `pnpm lint`          | ✅ clean                                |
-| Typecheck            | `pnpm typecheck`     | ✅ clean — root plus 11 workspace projects |
-| Unit tests           | `pnpm test`          | ✅ 145 files / 3 209 tests              |
-| Component tests      | `pnpm vitest run --project ui` | ✅ 50 files / 695 tests       |
-| E2E                  | `pnpm test:e2e`      | ✅ 17 tests                             |
-| Production web build | `pnpm build`         | ✅                                      |
-| Desktop build        | `pnpm desktop:build` + `cargo build` | ✅ frontend and Rust compile; **the bundle is NOT VERIFIED** |
-| Clean git tree       | `git status`         | ✅                                      |
-
-`pnpm verify` is `lint && typecheck && styles:check && test`, in that order. It is the Lint and
-Typecheck rows above, then the stylesheet bridge of § 7 — which this table does not list — and then
-`pnpm test`, which runs every Vitest project, so the Component tests row is covered inside it rather
-than by a gate of its own.

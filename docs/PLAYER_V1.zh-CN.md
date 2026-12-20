@@ -23,13 +23,13 @@ Luma 共用一个播放会话和队列，按媒体类型切换音频或视频元
 | Web/PWA         | Web 平台适配器；本地 File/Blob 和浏览器支持的网络流                                 | 类型、构建与 Chromium 回归                                    |
 | Linux           | Tauri 原生路径注册、`luma://` 媒体协议、可用时调用 ffmpeg/ffprobe                   | AppImage 实测 MP3、WebM、MP4 播放及 KDE 文件选择器          |
 | Windows / macOS | 与 Linux 共用 Tauri 桌面适配器                                                      | 尚无对应系统的运行验证                                        |
-| Android         | Tauri 壳中使用 Web 文件句柄与 File/Blob 适配器，避开 Android `content://` 与桌面路径规则的冲突 | ARM64 与 x86_64 调试 APK 构建；x86_64 模拟器系统选片、播放与重播 |
+| Android         | Tauri 壳中使用 Web 文件句柄与 File/Blob 适配器，避开 Android `content://` 与桌面路径规则的冲突 | ARM64 与 x86_64 通用发行 APK；x86_64 模拟器系统选片、播放与重播 |
 
 Android 当前支持用户手动选择的本地音视频和 WebView 可解码的格式。文件夹导入取决于系统 WebView 是否提供目录选择器。Android 当前没有原生 FFmpeg 转码或后台播放服务，应用退到后台后可能暂停播放。Android 文档 URI 的持久授权与原生流桥接是后续工作，不能把桌面路径注册直接套到 URI 上。
 
 桌面窗口默认最大化，仍可通过系统标题栏还原。Linux 在 KDE Wayland 会清除 Tauri 当前版本添加的 GTK 客户端标题栏，由 KWin 绘制用户配置的窗口装饰；其他桌面环境继续使用各自默认行为。
 
-模拟器上已验证应用启动、样式加载和系统文件选择器打开。模拟器在选择测试视频之前退出，因此 Android 本地文件播放仍待实机或稳定模拟器验证。
+Android 使用仓库内的 Gradle 工程，签名材料保留在本机。参见[构建与签名](../releases/README.md)。
 
 ## Linux 播放与文件选择
 
@@ -41,6 +41,6 @@ AppImage 随包提供 GStreamer 播放插件与扫描器。请用 `pnpm desktop:
 
 ## 构建
 
-从仓库根目录运行 `pnpm install`。桌面前端用 `pnpm desktop:build`，原生桌面包用 `pnpm desktop:package`；在 Linux 上用 `pnpm desktop:package:linux`，跳过本机打包工具过旧的 `strip` 步骤，生成 deb、rpm 和 AppImage。Android 首次执行 `pnpm android:init` 生成工程，然后用 `pnpm android:dev` 运行、`pnpm android:build` 生成 APK。Android 需要 Android SDK/NDK、Rust Android targets 和与当前 Gradle 兼容的 JDK；本机用 JDK 21 构建。
+从仓库根目录运行 `pnpm install`。桌面前端用 `pnpm desktop:build`，原生桌面包用 `pnpm desktop:package`；在 Linux 上用 `pnpm desktop:package:linux`，跳过本机打包工具过旧的 `strip` 步骤，生成 deb、rpm 和 AppImage。Android 使用 `pnpm android:dev` 运行、`pnpm android:build` 生成 APK。Android 需要 Android SDK/NDK、Rust Android targets 和与当前 Gradle 兼容的 JDK；本机用 JDK 21 构建。
 
 首版支持目标不等同于四个平台均已通过实机验收。发布前仍需分别在 Windows、macOS、Linux 和 Android 真机上验证打开文件、播放、字幕、休眠恢复和安装包。

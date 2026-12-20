@@ -57,6 +57,8 @@ pub mod state;
 pub mod tool_run;
 
 #[cfg(target_os = "linux")]
+mod linux_icon;
+#[cfg(target_os = "linux")]
 mod linux_window;
 
 #[cfg(not(target_os = "android"))]
@@ -88,7 +90,14 @@ pub fn run() {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
-    linux_window::configure_decorations();
+    linux_icon::configure();
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    let (context, deferred) = {
+        let mut context = context;
+        let deferred = linux_window::defer_main_window(&mut context);
+        (context, deferred)
+    };
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -103,7 +112,7 @@ pub fn run() {
         // app is built, because Tauri requires the scheme to exist when the
         // first WebView does.
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
-        .setup(|app| {
+        .setup(move |app| {
             let cache_dir = app.path().app_cache_dir()?;
             let state = AppState::new(cache_dir);
 
@@ -130,6 +139,10 @@ pub fn run() {
             app.manage(state);
             app.manage(tools);
             app.manage(startup);
+            #[cfg(target_os = "linux")]
+            if deferred {
+                linux_window::show_with_kwin_frame(app)?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -167,7 +180,7 @@ pub fn run() {
             commands::system::home_directory,
         ]);
 
-    let app = match builder.build(tauri::generate_context!()) {
+    let app = match builder.build(context) {
         Ok(app) => app,
         Err(error) => {
             // A window that cannot be created is not something a user can act

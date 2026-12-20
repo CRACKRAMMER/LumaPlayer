@@ -21,3 +21,7 @@ bash scripts/sign-android.sh
 ## 校验
 
 将发行附件和 `SHA256SUMS` 放在同一目录，在该目录运行 `sha256sum -c SHA256SUMS`。
+
+## 应用图标
+
+`pnpm icons` 从同一母版生成 Web、桌面和 Android 资源。Wayland 下独立运行 AppImage 时，Luma 会在用户数据目录（默认 `~/.local/share`）写入 `applications/app.luma.player.desktop` 和 `app.luma.player/icon.png`，供窗口管理器识别图标。该条目不显示在应用菜单中，不修改默认播放器。删除便携版时可一并删除这两个文件。

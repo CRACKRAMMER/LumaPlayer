@@ -31,7 +31,7 @@
 | 1.2 | **macOS**                       | 没有机器。WKWebView 的 URI 形态和 `minimumSystemVersion 10.15` 只是声明了，没测过。 |
 | 1.3 | Firefox | 完整回归待验证 |
 | 1.4 | WebKit / Safari | macOS 和 iOS 的原生 HLS 待验证 |
-| 1.5 | 安装包 | Windows、macOS 安装和 Android 正式签名仍待验证 |
+| 1.5 | 安装包 | Windows、macOS 和 Android ARM64 真机安装仍待验证 |
 | 1.6 | **桌面端的 OS 拖拽**            | jsdom 没有能携带真实文件的 `DataTransfer`，Tauri 也从不把它投递给 WebView。测试是绿的，只说明分类和读取是对的，不说明把文件拖到窗口上真的能用。 |
 | 1.7 | **`alwaysOnTop`，以及真实 `luma://opened` 事件的投递** | jsdom 里没有 Tauri 运行时。适配器*问*得是对的；但没有任何东西确认过外壳*答*得出来。 |
 | 1.8 | **拒绝信息的传输格式**          | 断言是拿手写的字面量做的，而不是拿 Rust 的序列化器做的。如果 `MediaError::kind` 改了重命名规则，TypeScript 测试照样会通过。`REFUSAL_KINDS` 是两边共同依据的清单；**能堵上这个缺口的，是一个断言同样这九个字符串的 Rust 测试。** |
@@ -172,7 +172,7 @@
 | 7.1 | 没有测试用真实鼠标拖动滑块手柄。jsdom 没有布局；合成拖拽断言的是处理函数，不是拖动本身。 |
 | 7.2 | 封面图的 `<img>` `onError` 没测 —— jsdom 里没有图片可供加载失败。       |
 | 7.3 | 没有视觉回归测试（§ 3.10）。                                          |
-| 7.4 | Playwright 矩阵里没有 Firefox 和 WebKit（§ 1.3、§ 1.4）。只有一个 Chromium project。 |
+| 7.4 | Chromium 覆盖播放，WebKit 在 CI 验证启动，Firefox 仍需手动测试。 |
 
 ---
 

@@ -31,11 +31,29 @@ test.describe("the web app", () => {
 
     // `exact`, because the empty state's own title is a heading too and a
     // substring match resolves to both.
-    await expect(page.getByRole("heading", { name: "Library", level: 2, exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 2, exact: true }),
+    ).toBeVisible();
     // First run has no folders, and the empty state says so rather than showing
     // an empty grid and letting the user guess.
     await expect(page.getByText("No library folders yet")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Add a folder" })).toBeVisible();
+    const folder = page.getByRole("button", { name: "Add a folder" });
+    if (
+      await page.evaluate(
+        () => "showDirectoryPicker" in window && typeof window.showDirectoryPicker === "function",
+      )
+    ) {
+      await expect(folder).toBeEnabled();
+      await expect(folder).toBeVisible();
+    } else {
+      await expect(folder).toHaveCount(0);
+      await expect(
+        page.getByText("Choose a song or video on your device, or paste a link."),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Open file", exact: true }).last(),
+      ).toBeEnabled();
+    }
 
     // Nothing was logged. This is the assertion that catches a boot-time crash
     // in a provider, a missing asset, and the 404 a missing favicon produces.

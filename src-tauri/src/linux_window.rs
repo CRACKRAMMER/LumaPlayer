@@ -1,16 +1,38 @@
 //! Use KWin's window frame on KDE Wayland instead of Tauri's GTK title bar.
 
-// GTK checks GTK_CSD while realizing its first window. Changing the title
-// bar later remaps the surface and can briefly show two different frames.
-pub(crate) fn configure_decorations() {
-    if is_kde_wayland_session(
+use gtk::prelude::GtkWindowExt;
+use tauri::Manager;
+
+// Tao explicitly installs a HeaderBar on Wayland regardless of GTK_CSD.
+// Keep only the KDE window hidden until we can clear it before first map.
+pub(crate) fn defer_main_window(context: &mut tauri::Context<tauri::Wry>) -> bool {
+    if !is_kde_wayland_session(
         std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
         std::env::var("XDG_SESSION_DESKTOP").ok().as_deref(),
         std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
         std::env::var("GDK_BACKEND").ok().as_deref(),
     ) {
-        std::env::set_var("GTK_CSD", "0");
+        return false;
     }
+    let Some(main) = context
+        .config_mut()
+        .app
+        .windows
+        .iter_mut()
+        .find(|window| window.label == "main" && window.visible && window.decorations)
+    else {
+        return false;
+    };
+    main.visible = false;
+    true
+}
+
+pub(crate) fn show_with_kwin_frame(app: &tauri::App) -> tauri::Result<()> {
+    if let Some(main) = app.get_webview_window("main") {
+        main.gtk_window()?.set_titlebar(None::<&gtk::Widget>);
+        main.show()?;
+    }
+    Ok(())
 }
 
 fn is_kde_wayland_session(

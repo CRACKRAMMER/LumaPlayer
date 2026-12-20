@@ -235,7 +235,7 @@ cd src-tauri && cargo build --release
 | Linux         | 前端和 Rust workspace 都能构建。**尚未产出任何打包产物。** `webkit2gtk-4.1` 已就位。                                          |
 | Windows       | ⚠️ **NOT VERIFIED.** 没有机器。WebView2 的 URI 形态、`%ProgramFiles%` 下的 ffmpeg 搜索以及 Windows 路径规则全部未经实际运行。 |
 | macOS         | ⚠️ **NOT VERIFIED.** 没有机器。WKWebView 的 URI 形态未经实际运行；`minimumSystemVersion` 已声明但未测试。                     |
-| iOS / Android | 超出范围——任务书要的是浏览器、Windows、Linux 和 macOS。                                                                       |
+| Android | [通用 APK 构建与发行签名](../releases/README.md)。                                                                       |
 
 本文档里的任何内容都不应被读作“Luma 能在某个平台上安装”。它能构建。这就是本文的主张，也是唯一的主张。
 

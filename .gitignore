@@ -80,3 +80,4 @@ allure-report/
 junit*.xml
 /reports/
 /tmp/
+.kotlin/

@@ -84,6 +84,9 @@ serde_json.workspace = true
 # poll loop — which is the thing that module exists to avoid.
 tokio = { version = "1", features = ["process", "sync", "time", "rt", "io-util", "macros"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 [features]
 # Tauri's `custom-protocol` feature serves the frontend from the binary instead
 # of a dev server. Enabled by `tauri build`, never by `tauri dev`.

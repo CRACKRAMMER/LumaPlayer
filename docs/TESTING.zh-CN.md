@@ -2,8 +2,8 @@
 
 # Luma — 测试
 
-> 六个 Vitest 项目，一套跑真实 lint 配置的架构测试套件，17 个跑在真实浏览器上的 Playwright 测试，
-> 以及 173 个不需要 GUI 的 Rust 测试。
+> 六个 Vitest 项目，一套跑真实 lint 配置的架构测试套件，跑在真实浏览器上的 Playwright 测试，
+> 以及 178 个不需要 GUI 的 Rust 测试。
 
 ---
 
@@ -132,7 +132,7 @@ manifest 和 Apple touch icon 都从 `index.html` 里链了出来。**`public/` 
 
 ## 5. 端到端
 
-`pnpm test:e2e`——Playwright 1.63、一个 Chromium 项目、17 个测试，耗时约 24 秒。
+`pnpm test:e2e` 运行 Chromium 播放测试。CI 另用 `pnpm exec playwright test --project=webkit` 验证 WebKit 启动。
 
 ```bash
 pnpm fixtures     # 先跑这个：媒体是生成出来的，不进仓库
@@ -197,7 +197,7 @@ pnpm test:e2e
 cd src-tauri && cargo test --workspace
 ```
 
-**173 个测试，0 个失败。** `luma-desktop` 66 个，`luma-media` 71 个，`luma-stream` 36 个。
+`luma-desktop` 71 个，`luma-media` 71 个，`luma-stream` 36 个。
 
 拆开的意义在于**`cargo test -p luma-media` 不需要任何系统库**。如果挂在 `tauri` 依赖后面，这些守卫就
 只能在一台链接得起 GUI 的机器上测——也就是说，实际上永远进不了 CI。
@@ -258,21 +258,3 @@ remote_access_widens_the_whitelist_without_adding_concat
 | 桌面端操作系统层面的那次拖拽                                               | Tauri 从不把 `DataTransfer` 交给 WebView。全绿说明分类和读取是对的，不代表把文件拖到窗口上能用。                                    |
 | 拒绝信息的线上格式与 Rust 序列化器之间的一致性                             | 断言是对着手写的字面量做的；见 [安全 § 10](SECURITY.zh-CN.md#10-没有防御的部分)。                                                     |
 | Canvas 污染与跨域截帧                                                     | 只有运行时才检测得出来——预先检查只会多出一种出错的方式，却抓不到真正的情形。                                                       |
-| Firefox、WebKit、Windows、macOS                                           | **NOT VERIFIED**（未验证）。没装，也拿不到。                                                                                        |
-
----
-
-## 9. 完成定义（§ 109）
-
-| 要求              | 命令                                 | 状态                                                        |
-| ----------------- | ------------------------------------ | ----------------------------------------------------------- |
-| Lint              | `pnpm lint`                          | ✅ 干净                                                      |
-| 类型检查          | `pnpm typecheck`                     | ✅ 干净——根配置加 11 个 workspace 项目                        |
-| 单元测试          | `pnpm test`                          | ✅ 145 个文件 / 3 209 个测试                                  |
-| 组件测试          | `pnpm vitest run --project ui`       | ✅ 50 个文件 / 695 个测试                                     |
-| E2E               | `pnpm test:e2e`                      | ✅ 17 个测试                                                  |
-| 生产 Web 构建     | `pnpm build`                         | ✅                                                           |
-| 桌面构建          | `pnpm desktop:build` + `cargo build` | ✅ 前端和 Rust 都能编译；**打包产物是 NOT VERIFIED**          |
-| 干净的 git 工作区 | `git status`                         | ✅                                                           |
-
-`pnpm verify` 就是 `lint && typecheck && styles:check && test`，按这个顺序执行。它是上表的 Lint 和 Typecheck 两行，接着是 § 7 的样式桥接检查（本表没有单列这一行），最后是 `pnpm test` —— 后者会跑全部 Vitest 项目，所以「组件测试」一行是包含在它里面的，而不是一道单独的关卡。
