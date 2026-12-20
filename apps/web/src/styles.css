@@ -1,15 +1,2 @@
-/*
- * The app's entry stylesheet, imported once from `main.tsx`.
- *
- * One line, and the restraint is the point. Tailwind itself, Luma's tokens and
- * the bridge between them all arrive through the design system's stylesheet, and
- * the app declares no `@source` because it does not need one: Tailwind scans the
- * directory the build runs in, which is this app.
- *
- * The design system is the case that needs stating, because it is reached
- * through `node_modules` — and that file states it. See the Sources section of
- * `@luma/ui/styles.css` for what goes wrong when it does not, which is that
- * everything here compiles and every Luma component renders unstyled.
- */
-
 @import "@luma/media-ui/styles.css";
+@import "./player-screen.css";

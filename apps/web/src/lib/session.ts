@@ -27,12 +27,7 @@
  * this object as a prop from `main.tsx`, once.
  */
 
-import {
-  LibraryScanner,
-  LibraryService,
-  ScanStatus,
-  systemClock,
-} from "@luma/library-core";
+import { LibraryScanner, LibraryService, ScanStatus, systemClock } from "@luma/library-core";
 import { resolveTarget, type CapabilityRecord, type MediaSource } from "@luma/media-core";
 import type { MediaControlCommand, PlatformAdapter } from "@luma/platform";
 import type { LocalSourceResolver } from "@luma/player-core";
@@ -48,14 +43,14 @@ export interface LumaSession {
   /** Shared with the scanner, so the UI and the scanner see one progress value. */
   readonly scanStatus: ScanStatus;
   /**
-   * The one media element, its engines and its controller.
+   * The active audio or video element, its engines and its controller.
    *
    * Built with the session rather than when the player screen opens. The element
    * has to exist before the engine that attaches to it, and the controller has
    * to exist before the tree that renders `PlayerRoot` — so making it lazy would
    * mean the player screen's first render has no controller to pass, and every
    * consumer of it would need a loading branch for a state that lasts one tick.
-   * What it costs when nobody is watching anything is a detached `<video>`.
+   * Only the active element is attached to a playback surface.
    */
   readonly player: PlayerFrame;
   capabilities(): CapabilityRecord;
@@ -99,24 +94,35 @@ export function createSession(options: SessionOptions): LumaSession {
   const mediaUnsubscribes: Array<() => void> = [];
 
   if (mediaControls !== undefined) {
-    const syncMetadata = (source: MediaSource): void => {
-      const resolved = resolveTarget(source);
-      const state = player.controller.getState();
-      const durationSeconds =
-        "duration" in state && typeof state.duration === "number" && Number.isFinite(state.duration)
-          ? state.duration
-          : undefined;
+    let activeSource: MediaSource | undefined;
+    const syncMetadata = (durationSeconds?: number, positionSeconds?: number): void => {
+      if (!activeSource) return;
+      const resolved = resolveTarget(activeSource);
       void mediaControls
         .setNowPlaying({
           title: resolved.displayName,
-          ...(durationSeconds === undefined ? {} : { durationSeconds }),
+          ...(durationSeconds === undefined || !Number.isFinite(durationSeconds)
+            ? {}
+            : { durationSeconds }),
+          ...(positionSeconds === undefined ? {} : { positionSeconds }),
         })
         .catch(() => {});
     };
 
     mediaUnsubscribes.push(
       player.controller.on("source-changed", ({ source }) => {
-        if (source !== undefined) syncMetadata(source);
+        activeSource = source;
+        if (source) syncMetadata();
+        else void mediaControls.clear().catch(() => {});
+      }),
+      player.controller.on("media-loaded", ({ source, duration }) => {
+        if (source.id !== activeSource?.id) return;
+        const state = player.controller.getState();
+        syncMetadata(duration, "position" in state ? state.position : 0);
+      }),
+      player.controller.on("seeked", ({ position }) => {
+        const state = player.controller.getState();
+        if ("duration" in state) syncMetadata(state.duration, position);
       }),
     );
 
@@ -127,7 +133,10 @@ export function createSession(options: SessionOptions): LumaSession {
             ? "playing"
             : state.status === "paused"
               ? "paused"
-              : state.status === "idle" || state.status === "ended" || state.status === "error"
+              : state.status === "idle" ||
+                  state.status === "ready" ||
+                  state.status === "ended" ||
+                  state.status === "error"
                 ? "stopped"
                 : undefined;
         if (mapped === undefined) return;
@@ -137,6 +146,7 @@ export function createSession(options: SessionOptions): LumaSession {
 
     mediaUnsubscribes.push(
       mediaControls.onCommand((command: MediaControlCommand) => {
+        if (!activeSource) return;
         switch (command) {
           case "play":
             void player.controller.play().catch(() => {});

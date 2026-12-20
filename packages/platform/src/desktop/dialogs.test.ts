@@ -28,7 +28,7 @@
  *
  * The one thing no test in this repository covers is that a real GTK/AppKit/Win32
  * dialog appears at all. That is a manual check, it needs a display, and it is
- * recorded as NOT VERIFIED in `PROJECT_STATUS.md` rather than implied by a green
+ * recorded as NOT VERIFIED in `docs/KNOWN_LIMITATIONS.md` rather than implied by a green
  * suite.
  */
 

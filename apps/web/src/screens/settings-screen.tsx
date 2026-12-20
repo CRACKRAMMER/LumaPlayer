@@ -2,21 +2,26 @@ import { useCallback, useEffect, useState } from "react";
 
 import {
   DEFAULT_LIBRARY_SETTINGS,
+  SETTINGS_LIMITS,
   type LibraryFolder,
   type LibrarySettings,
 } from "@luma/library-core";
-import { describeCapabilities } from "@luma/media-core";
+import { PlaybackDiagnostics } from "../components/playback-diagnostics";
 import type { PlatformDiagnostics } from "@luma/platform";
 import type { ResolvedTheme, ThemeMode } from "@luma/tokens";
-import { Button, Slider, Switch } from "@luma/ui";
+import { Button, Slider, Switch, useToast } from "@luma/ui";
 
 import { CopyIcon, FolderPlusIcon, RefreshIcon, TrashIcon } from "../components/icons";
 import { ThemePicker } from "../components/theme-picker";
+import { scanLibraryFolders } from "../lib/use-library";
 import { useI18n } from "../lib/i18n";
 import type { LumaSession } from "../lib/session";
 
 export interface SettingsScreenProps {
   readonly session: LumaSession;
+  readonly alwaysOnTop: boolean;
+  readonly pinDisabled: boolean;
+  readonly onTogglePin: () => void;
   readonly themeMode: ThemeMode;
   readonly resolvedTheme: ResolvedTheme;
   readonly onThemeModeChange: (mode: ThemeMode) => void;
@@ -25,17 +30,27 @@ export interface SettingsScreenProps {
 export function SettingsScreen({
   session,
   themeMode,
+  alwaysOnTop,
+  pinDisabled,
+  onTogglePin,
   resolvedTheme,
   onThemeModeChange,
 }: SettingsScreenProps) {
   const { locale, setLocale, t } = useI18n();
 
+  const { toast } = useToast();
   const [settings, setSettings] = useState<LibrarySettings>(DEFAULT_LIBRARY_SETTINGS);
   const [repaired, setRepaired] = useState<readonly string[]>([]);
   const [folders, setFolders] = useState<readonly LibraryFolder[]>([]);
   const [diagnostics, setDiagnostics] = useState<PlatformDiagnostics | undefined>(undefined);
-  const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+
   const [copied, setCopied] = useState(false);
+  const [scanning, setScanning] = useState(session.scanStatus.busy);
+  const [scanError, setScanError] = useState<string>();
+  useEffect(
+    () => session.scanStatus.subscribe(() => setScanning(session.scanStatus.busy)),
+    [session.scanStatus],
+  );
   const [confirmClear, setConfirmClear] = useState(false);
 
   const loadAll = useCallback(async (): Promise<void> => {
@@ -48,17 +63,23 @@ export function SettingsScreen({
     setRepaired(report.repaired);
     setFolders(nextFolders);
     setDiagnostics(diag);
-
-    if (session.platform.capabilities.alwaysOnTop) {
-      const pinned = await session.platform.system.window.isAlwaysOnTop();
-      setAlwaysOnTop(pinned);
-    }
   }, [session.library, session.platform]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- awaits repository & diagnostics reads
     void loadAll();
   }, [loadAll]);
+
+  const folderAction = async (action: () => Promise<void>) => {
+    setScanError(undefined);
+    try {
+      await action();
+    } catch (reason) {
+      setScanError(reason instanceof Error ? reason.message : t.library.rescanAll);
+    } finally {
+      await loadAll();
+    }
+  };
 
   const patchSettings = async (patch: Record<string, unknown>): Promise<void> => {
     const next = await session.library.updateSettings(patch);
@@ -68,31 +89,40 @@ export function SettingsScreen({
   const handleCopyJson = async (): Promise<void> => {
     if (diagnostics === undefined) return;
     try {
-      await globalThis.navigator?.clipboard?.writeText(JSON.stringify(diagnostics, null, 2));
+      if (!globalThis.navigator?.clipboard?.writeText) throw new Error("clipboard");
+      await navigator.clipboard.writeText(
+        JSON.stringify({ ...diagnostics, playback: session.capabilities() }, null, 2),
+      );
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard API unavailable in restricted contexts.
+      toast({
+        title: locale === "zh-CN" ? "无法访问剪贴板" : "Clipboard unavailable",
+        variant: "danger",
+      });
     }
   };
 
-  const capabilityRows = diagnostics ? Object.entries(diagnostics.capabilities) : [];
-  const codecRows = describeCapabilities(session.capabilities());
-
   return (
-    <section data-slot="settings-screen" className="mx-auto flex w-full max-w-4xl flex-col gap-6 pb-8">
+    <section
+      data-slot="settings-screen"
+      className="mx-auto flex w-full max-w-4xl flex-col gap-4 pb-8"
+    >
       <div className="space-y-0.5">
-        <h2 className="text-xl font-semibold tracking-tight text-text">{t.settings.title}</h2>
+        <h2 className="text-2xl font-semibold tracking-tight text-text">{t.settings.title}</h2>
         <p className="text-sm text-text-muted">{t.settings.subtitle}</p>
       </div>
 
       {repaired.length > 0 ? (
-        <div role="status" className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">
+        <div
+          role="status"
+          className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning"
+        >
           {t.settings.repairWarning(repaired.join(", "))}
         </div>
       ) : null}
 
-      <section className="space-y-4 rounded-2xl border border-border bg-surface p-5">
+      <section className="space-y-4 rounded-2xl border border-border bg-surface p-4 sm:p-6">
         <h3 className="text-base font-semibold text-text">{t.settings.sectionAppearance}</h3>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <span className="text-sm font-medium text-text">{t.settings.themeLabel}</span>
@@ -129,7 +159,7 @@ export function SettingsScreen({
         </div>
       </section>
 
-      <section className="space-y-4 rounded-2xl border border-border bg-surface p-5">
+      <section className="space-y-4 rounded-2xl border border-border bg-surface p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-base font-semibold text-text">{t.settings.sectionLibrary}</h3>
           <div className="flex items-center gap-2">
@@ -138,11 +168,8 @@ export function SettingsScreen({
                 type="button"
                 size="sm"
                 variant="ghost"
-                onClick={() => {
-                  for (const folder of folders) {
-                    void session.scanner.scan({ folderId: folder.id, mode: "incremental" });
-                  }
-                }}
+                disabled={scanning}
+                onClick={() => void folderAction(() => scanLibraryFolders(session))}
                 className="gap-1.5"
               >
                 <RefreshIcon className="size-4" />
@@ -153,21 +180,20 @@ export function SettingsScreen({
               type="button"
               size="sm"
               variant="secondary"
-              disabled={!session.platform.capabilities.directoryScanning}
-              onClick={() => {
-                void session.platform.dialogs
-                  .pickDirectory({ title: t.library.addFolder })
-                  .then(async (picked) => {
-                    if (picked === undefined) return;
-                    const created = await session.library.addFolder(picked.root, {
-                      name: picked.name,
-                    });
-                    if (created !== undefined) {
-                      await session.scanner.scan({ folderId: created.id, mode: "incremental" });
-                      await loadAll();
-                    }
+              disabled={scanning || !session.platform.capabilities.directoryScanning}
+              onClick={() =>
+                void folderAction(async () => {
+                  const picked = await session.platform.dialogs.pickDirectory({
+                    title: t.library.addFolder,
                   });
-              }}
+                  if (!picked) return;
+                  const created = await session.library.addFolder(picked.root, {
+                    name: picked.name,
+                    caseInsensitive: picked.caseInsensitive,
+                  });
+                  if (created) await scanLibraryFolders(session, created.id);
+                })
+              }
               className="gap-1.5"
             >
               <FolderPlusIcon className="size-4" />
@@ -176,10 +202,22 @@ export function SettingsScreen({
           </div>
         </div>
 
+        {scanning && (
+          <p role="status" className="text-sm text-text-muted">
+            {t.library.scanning}
+          </p>
+        )}
+        {scanError && (
+          <p role="alert" className="text-sm text-danger">
+            {scanError}
+          </p>
+        )}
         {!session.platform.capabilities.directoryScanning ? (
           <p className="text-sm text-text-muted">{t.settings.folderUnavailableWeb}</p>
         ) : folders.length === 0 ? (
-          <p className="text-sm text-text-muted">{t.library.emptyTitle}</p>
+          <p className="text-sm text-text-muted">
+            {locale === "zh-CN" ? "尚未添加媒体文件夹" : t.library.emptyTitle}
+          </p>
         ) : (
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-background/60">
             {folders.map((folder) => (
@@ -190,9 +228,8 @@ export function SettingsScreen({
                   size="icon-sm"
                   variant="ghost"
                   aria-label={`${t.library.removeFolder}: ${folder.name}`}
-                  onClick={() => {
-                    void session.library.removeFolder(folder.id).then(() => loadAll());
-                  }}
+                  disabled={scanning}
+                  onClick={() => void folderAction(() => session.library.detachFolder(folder.id))}
                   className="text-danger"
                 >
                   <TrashIcon className="size-4" />
@@ -203,7 +240,7 @@ export function SettingsScreen({
         )}
       </section>
 
-      <section className="space-y-5 rounded-2xl border border-border bg-surface p-5">
+      <section className="space-y-5 rounded-2xl border border-border bg-surface p-4 sm:p-6">
         <h3 className="text-base font-semibold text-text">{t.settings.sectionPlaybackPrivacy}</h3>
 
         <label className="flex items-center justify-between gap-4">
@@ -211,6 +248,28 @@ export function SettingsScreen({
           <Switch
             checked={settings.playbackHistoryEnabled}
             onCheckedChange={(checked) => void patchSettings({ playbackHistoryEnabled: checked })}
+          />
+        </label>
+
+        <label className="flex flex-wrap items-center justify-between gap-2 text-sm text-text">
+          <span>{t.settings.historyRetentionLabel}</span>
+          <input
+            key={settings.historyRetention}
+            type="number"
+            min={SETTINGS_LIMITS.historyRetention.min}
+            max={SETTINGS_LIMITS.historyRetention.max}
+            defaultValue={settings.historyRetention}
+            className="w-28 rounded-lg border border-border bg-background px-3 py-1.5 tabular-nums"
+            onBlur={(event) => {
+              const input = event.currentTarget;
+              if (!input.value || !input.validity.valid)
+                input.value = String(settings.historyRetention);
+              else if (input.valueAsNumber !== settings.historyRetention)
+                void patchSettings({ historyRetention: input.valueAsNumber });
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+            }}
           />
         </label>
 
@@ -222,6 +281,7 @@ export function SettingsScreen({
             </span>
           </div>
           <Slider
+            aria-label={t.settings.completionThresholdLabel}
             min={50}
             max={99}
             step={1}
@@ -238,8 +298,9 @@ export function SettingsScreen({
             <span className="font-mono text-xs text-text-muted">{settings.nearStartSeconds}s</span>
           </div>
           <Slider
+            aria-label={t.settings.nearStartLabel}
             min={0}
-            max={120}
+            max={SETTINGS_LIMITS.nearStartSeconds.max}
             step={5}
             value={settings.nearStartSeconds}
             onValueChange={(secs) => {
@@ -252,6 +313,7 @@ export function SettingsScreen({
           <Button
             type="button"
             size="sm"
+            disabled={scanning}
             variant={confirmClear ? "danger" : "ghost"}
             onClick={() => {
               if (!confirmClear) {
@@ -268,12 +330,7 @@ export function SettingsScreen({
             {confirmClear ? t.settings.clearAllConfirm : t.settings.clearAllData}
           </Button>
           {confirmClear ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => setConfirmClear(false)}
-            >
+            <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>
               {t.actions.cancel}
             </Button>
           ) : null}
@@ -281,22 +338,21 @@ export function SettingsScreen({
       </section>
 
       {session.platform.capabilities.alwaysOnTop ? (
-        <section className="space-y-4 rounded-2xl border border-border bg-surface p-5">
+        <section className="space-y-4 rounded-2xl border border-border bg-surface p-4 sm:p-6">
           <h3 className="text-base font-semibold text-text">{t.settings.sectionWindow}</h3>
           <label className="flex items-center justify-between gap-4">
             <span className="text-sm font-medium text-text">{t.settings.alwaysOnTopLabel}</span>
             <Switch
               checked={alwaysOnTop}
-              onCheckedChange={(checked) => {
-                setAlwaysOnTop(checked);
-                void session.platform.system.window.setAlwaysOnTop(checked);
-              }}
+              aria-label={t.settings.alwaysOnTopLabel}
+              disabled={pinDisabled}
+              onCheckedChange={onTogglePin}
             />
           </label>
         </section>
       ) : null}
 
-      <section className="space-y-4 rounded-2xl border border-border bg-surface p-5">
+      <section className="space-y-4 rounded-2xl border border-border bg-surface p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-base font-semibold text-text">{t.settings.sectionDiagnostics}</h3>
           <Button
@@ -312,68 +368,7 @@ export function SettingsScreen({
           </Button>
         </div>
 
-        {diagnostics === undefined ? null : (
-          <>
-            <dl className="grid gap-3 rounded-xl border border-border bg-background/60 p-3.5 text-sm sm:grid-cols-3">
-              <div>
-                <dt className="text-xs text-text-muted">{t.settings.runtimeLabel}</dt>
-                <dd className="font-medium text-text">
-                  {diagnostics.platform} · {diagnostics.info.os} / {diagnostics.info.arch}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-muted">{t.settings.storageKindLabel}</dt>
-                <dd className="font-medium text-text">{diagnostics.storage.kind}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-text-muted">{t.settings.probeEngineLabel}</dt>
-                <dd className="font-medium text-text">{diagnostics.capabilities.probeEngine}</dd>
-              </div>
-            </dl>
-
-            <div className="overflow-hidden rounded-xl border border-border">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-background/60 text-xs uppercase tracking-wide text-text-muted">
-                  <tr>
-                    <th className="px-3.5 py-2">{t.settings.capabilityColumn}</th>
-                    <th className="px-3.5 py-2">{t.settings.statusColumn}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {capabilityRows.map(([name, val]) => (
-                    <tr key={name} className="bg-surface">
-                      <td className="px-3.5 py-2 font-mono text-xs text-text">{name}</td>
-                      <td className="px-3.5 py-2 text-xs">
-                        {typeof val === "boolean" ? (
-                          <span className={val ? "text-success" : "text-text-muted"}>
-                            {val ? t.settings.supported : t.settings.unavailable}
-                          </span>
-                        ) : (
-                          <span className="text-text">{String(val)}</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {codecRows.map((row) => (
-                <span
-                  key={`${row.group}:${row.label}`}
-                  className={
-                    row.level === "supported"
-                      ? "rounded-pill border border-success/30 bg-success/10 px-2.5 py-0.5 text-xs text-success"
-                      : "rounded-pill border border-border bg-background px-2.5 py-0.5 text-xs text-text-muted"
-                  }
-                >
-                  {row.label}: {row.level}
-                </span>
-              ))}
-            </div>
-          </>
-        )}
+        {diagnostics && <PlaybackDiagnostics session={session} diagnostics={diagnostics} />}
       </section>
     </section>
   );

@@ -203,7 +203,8 @@ function probeCandidates(
     try {
       answer = probe.canPlayType(candidate);
     } catch {
-      // A runtime that throws on an exotic MIME type is telling us nothing.
+      // A failed probe gives no evidence that a decoder is missing.
+      sawMaybe = true;
       continue;
     }
     if (answer === "probably") return "supported";

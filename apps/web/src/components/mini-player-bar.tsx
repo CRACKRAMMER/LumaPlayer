@@ -2,18 +2,9 @@ import { useEffect, useRef } from "react";
 
 import { resolveTarget } from "@luma/media-core";
 import { currentEntry } from "@luma/player-core";
-import {
-  AudioPlayerBar,
-  NextIcon,
-  PauseIcon,
-  PlayIcon,
-  PreviousIcon,
-  useCurrentTime,
-  usePlayerQueue,
-  usePlayerState,
-  usePlayerVolume,
-  useTransportState,
-} from "@luma/media-ui";
+import { AudioPlayer } from "@crackrammer/prism-design-media/audio";
+import { usePlayerQueue, usePlayerState } from "@luma/media-ui";
+import { useMediaControls } from "./playback-controls";
 import { Button } from "@luma/ui";
 
 import { useI18n } from "../lib/i18n";
@@ -25,7 +16,6 @@ export interface MiniPlayerBarProps {
   readonly activeTitle: string;
   readonly hasActiveMedia: boolean;
   readonly isPlayerScreen: boolean;
-  readonly playerViewMode: "video" | "music";
   readonly onExpandPlayer: () => void;
   readonly onOpenQueue: () => void;
 }
@@ -35,18 +25,18 @@ export function MiniPlayerBar({
   activeTitle,
   hasActiveMedia,
   isPlayerScreen,
-  playerViewMode,
   onExpandPlayer,
   onOpenQueue,
 }: MiniPlayerBarProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const controls = useMediaControls(session.player);
   const parkRef = useRef<HTMLDivElement>(null);
   const { controller, element } = session.player;
 
-  // Keep `<video>` out of the DOM until media is active (preserving empty-state invariants)
-  // and park it offscreen whenever Video Mode viewport is not owning it so playback continues
-  // seamlessly across screens and Music Mode.
-  const shouldParkSurface = hasActiveMedia && (!isPlayerScreen || playerViewMode === "music");
+  // Keep the active node out of the DOM until media is active (preserving empty-state invariants)
+  // Park it only when the player route is hidden. Both layouts own the visible
+  // surface, including video played in the listening layout.
+  const shouldParkSurface = hasActiveMedia && !isPlayerScreen;
 
   useEffect(() => {
     const container = parkRef.current;
@@ -61,10 +51,8 @@ export function MiniPlayerBar({
     };
   }, [shouldParkSurface, element]);
 
-  const status = usePlayerState(controller);
-  const currentTime = useCurrentTime(controller);
-  const volumeState = usePlayerVolume(controller);
-  const transport = useTransportState(controller);
+  // Engine replacement can change the element while the queue is unchanged.
+  usePlayerState(controller);
   const queue = usePlayerQueue(controller);
   const activeEntry = currentEntry(queue);
 
@@ -73,11 +61,6 @@ export function MiniPlayerBar({
     (activeEntry !== undefined ? resolveTarget(activeEntry.source).displayName : activeTitle);
   const resolvedArtist =
     activeEntry?.source.kind === "playlist-entry" ? activeEntry.source.artist : undefined;
-
-  const duration =
-    "duration" in status && typeof status.duration === "number" && Number.isFinite(status.duration)
-      ? status.duration
-      : 0;
 
   return (
     <>
@@ -94,65 +77,17 @@ export function MiniPlayerBar({
           data-slot="mini-player-bar"
           className="shrink-0 border-t border-border bg-surface-elevated/95 px-4 py-2 backdrop-blur-md"
         >
-          <AudioPlayerBar
+          <AudioPlayer
+            compact
+            showRate={false}
+            shortcuts={false}
+            locale={locale}
+            controller={controls}
             title={resolvedTitle}
-            {...(resolvedArtist === undefined ? {} : { subtitle: resolvedArtist })}
-            position={currentTime}
-            duration={duration}
-            busy={transport.busy}
-            volume={volumeState.volume}
-            muted={volumeState.muted}
-            onSeek={(seconds) => {
-              void controller.seek(seconds);
-            }}
-            onVolumeChange={(volume) => {
-              void controller.setVolume(volume);
-            }}
-            onMutedChange={(muted) => {
-              void controller.setMuted(muted);
-            }}
+            artist={resolvedArtist}
+            style={{ padding: 0, background: "transparent", color: "inherit", border: "none" }}
             actions={
               <div className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={!transport.canRetreat}
-                  aria-label={t.commandPalette.previousTrack}
-                  onClick={() => {
-                    void session.player.previousEntry();
-                  }}
-                >
-                  <PreviousIcon className="size-4" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="icon-sm"
-                  disabled={!transport.canTogglePlay}
-                  aria-label={t.commandPalette.togglePlay}
-                  onClick={() => {
-                    void controller.togglePlay();
-                  }}
-                >
-                  {transport.playing ? (
-                    <PauseIcon className="size-4" />
-                  ) : (
-                    <PlayIcon className="size-4" />
-                  )}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={!transport.canAdvance}
-                  aria-label={t.commandPalette.nextTrack}
-                  onClick={() => {
-                    void session.player.nextEntry();
-                  }}
-                >
-                  <NextIcon className="size-4" />
-                </Button>
                 <Button
                   type="button"
                   variant="ghost"

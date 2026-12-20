@@ -5,7 +5,7 @@ import { defineConfig } from "vite";
 /**
  * The desktop app's bundler config, and the three ways it differs from web's.
  *
- * `apps/web/vite.config.ts` sets a target, sourcemaps and a port. This one adds
+ * `apps/web/vite.config.ts` sets a target and a port. This one adds
  * `clearScreen` and the watch ignore, which exist for reasons that only apply
  * inside `tauri dev`, and `strictPort`, which exists because of
  * `src-tauri/tauri.conf.json`.
@@ -43,7 +43,7 @@ export default defineConfig({
     // versions Tauri 2 supports, and the same target the web build uses, so a
     // module that compiles for one compiles for the other.
     target: "es2022",
-    sourcemap: true,
+    sourcemap: false,
   },
 
   server: {

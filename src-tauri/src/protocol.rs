@@ -118,7 +118,19 @@ fn read_chunk(path: &Path, range_header: Option<&str>) -> Response<Cow<'static, 
         }
     };
 
-    let range = match parse_range(range_header, total) {
+    let request = parse_range(range_header, total);
+    if total == 0 && matches!(request, RangeRequest::Whole) {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, content_type_for(path))
+            .header(header::CONTENT_LENGTH, "0")
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CACHE_CONTROL, "no-store")
+            .header(NOSNIFF_NAME, NOSNIFF_VALUE)
+            .body(Cow::Borrowed(&[][..]))
+            .expect("static headers are valid");
+    }
+    let range = match request {
         RangeRequest::Whole => luma_stream::ByteRange {
             start: 0,
             end: total.saturating_sub(1),
@@ -174,7 +186,7 @@ fn read_chunk(path: &Path, range_header: Option<&str>) -> Response<Cow<'static, 
             .expect("a response with no body cannot fail to build");
     }
 
-    let partial = range.start > 0 || range.end + 1 < total;
+    let partial = matches!(request, RangeRequest::Partial(_)) || range.end + 1 < total;
     let content_type = content_type_for(path);
 
     let mut builder = Response::builder()
@@ -447,6 +459,24 @@ mod tests {
     }
 
     #[test]
+    fn empty_files_and_whole_file_range_requests_have_consistent_lengths() {
+        let file = std::env::temp_dir().join(format!("luma-range-{}.mp4", std::process::id()));
+        std::fs::write(&file, b"").unwrap();
+        let empty = read_chunk(&file, None);
+        assert_eq!(empty.status(), StatusCode::OK);
+        assert!(empty.body().is_empty());
+        assert_eq!(
+            read_chunk(&file, Some("bytes=0-")).status(),
+            StatusCode::RANGE_NOT_SATISFIABLE
+        );
+        std::fs::write(&file, b"abc").unwrap();
+        let full = read_chunk(&file, Some("bytes=0-"));
+        assert_eq!(full.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(full.headers()[header::CONTENT_RANGE], "bytes 0-2/3");
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
     fn a_range_request_is_a_partial_response_with_content_range() {
         let dir = std::env::temp_dir().join(format!("luma-proto-r-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -490,7 +520,9 @@ mod tests {
     /// produce a partial response that stops at the cap and names the true total.
     #[test]
     fn a_large_file_is_cut_to_one_response() {
-        let path = Path::new("/tmp/luma-proto-large.mkv");
+        let file_path =
+            std::env::temp_dir().join(format!("luma-proto-large-{}.mkv", std::process::id()));
+        let path = file_path.as_path();
         // Written sparsely so the test does not create a real 8 MiB file.
         let file = std::fs::File::create(path).unwrap();
         file.set_len(MAX_RESPONSE_BYTES * 3).unwrap();

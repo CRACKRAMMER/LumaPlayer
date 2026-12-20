@@ -614,7 +614,11 @@ export class WebMediaControls implements MediaControlsContract {
     // the OS for one outcome.
     if (!first) return;
     for (const action of ACTIONS_FOR_COMMAND.get(command) ?? []) {
-      this.session.setActionHandler(action, () => this.dispatch(action));
+      try {
+        this.session.setActionHandler(action, () => this.dispatch(action));
+      } catch {
+        // WebKit can expose Media Session while declining individual actions.
+      }
     }
   }
 
@@ -625,7 +629,13 @@ export class WebMediaControls implements MediaControlsContract {
     // Unwired only when the last subscriber for *this* command has gone. An
     // action is owned by one command (`ACTION_COMMAND`), so no other command's
     // wiring is touched by this.
-    for (const action of ACTIONS_FOR_COMMAND.get(command) ?? []) this.session.setActionHandler(action, null);
+    for (const action of ACTIONS_FOR_COMMAND.get(command) ?? []) {
+      try {
+        this.session.setActionHandler(action, null);
+      } catch {
+        // Unsupported actions also reject removal.
+      }
+    }
   }
 
   /**

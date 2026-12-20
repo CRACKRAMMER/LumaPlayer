@@ -22,7 +22,7 @@ export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl space-y-5">
+      <DialogContent className="max-h-[88dvh] max-w-2xl space-y-5 overflow-y-auto">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <DialogTitle className="flex items-center gap-2 text-base font-semibold">
@@ -55,7 +55,7 @@ export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps) {
                   {entries.map((entry) => (
                     <li
                       key={entry.keys}
-                      className="flex items-center justify-between gap-3 text-sm"
+                      className="flex flex-wrap items-center justify-between gap-2 text-sm"
                     >
                       <span className="min-w-0 text-text">{entry.description}</span>
                       <kbd className="shrink-0 rounded border border-border bg-surface-elevated px-2 py-0.5 font-mono text-xs text-text-muted">

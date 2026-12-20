@@ -13,8 +13,7 @@
 //!   about a running job is kept, because the answer to "how is it going" is an
 //!   event the job emits, not a field someone polls.
 //! - **The session directory** is where every generated artefact goes. It is
-//!   created once, at startup, and removed on exit — see [`Session::sweep`] for
-//!   why the sweep also runs at startup.
+//!   isolated per instance and removed at exit, with stale sessions reclaimed on launch.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,6 +32,8 @@ pub struct AppState {
     jobs: Mutex<HashMap<String, watch::Sender<bool>>>,
     /// Where generated files live for this run.
     pub session_dir: PathBuf,
+    // Keep the session lease until all jobs and the application state are gone.
+    _lease: Option<std::fs::File>,
     /// Source of job ids. Monotonic; see [`AppState::begin_job`].
     job_counter: AtomicU64,
 }
@@ -60,10 +61,11 @@ impl AppState {
     /// playback of files the user opened all work without it; only conversions
     /// need somewhere to write, and they will say so when they fail.
     pub fn new(cache_dir: PathBuf) -> Self {
-        let session_dir = cache_dir.join("jobs");
+        let jobs_dir = cache_dir.join("jobs");
+        let (session_dir, lease) = claim_session(&jobs_dir);
         let mut registry = MediaRegistry::new();
 
-        if std::fs::create_dir_all(&session_dir).is_ok() {
+        if lease.is_some() {
             // Canonicalised because that is what the registry stores, and a
             // cache path that is a symlink — which it is on macOS, where the
             // temporary directory is `/var` → `/private/var` — would otherwise
@@ -78,6 +80,7 @@ impl AppState {
             registry: Mutex::new(registry),
             jobs: Mutex::new(HashMap::new()),
             session_dir,
+            _lease: lease,
             job_counter: AtomicU64::new(0),
         }
     }
@@ -98,20 +101,11 @@ impl AppState {
         registry.register(path)
     }
 
-    /// Remove generated files, at startup and again at exit.
-    ///
-    /// Both, because either alone leaves a hole. Removing only at exit means a
-    /// crash — or the `SIGKILL` a desktop session sends on logout — leaves a
-    /// cache directory that grows until the user notices it; § 56 requires
-    /// temporary files to be cleaned up. Removing only at startup means the
-    /// files sit on disk for as long as the app is open, which for a player left
-    /// running for days is the whole time.
-    ///
-    /// Failures are ignored on purpose: this is a cache, and an app that refuses
-    /// to start because it could not delete a stale thumbnail is worse than one
-    /// that leaves it.
+    /// Remove only this instance's job files at exit.
     pub fn sweep(&self) {
-        let _ = std::fs::remove_dir_all(&self.session_dir);
+        if self._lease.is_some() {
+            let _ = std::fs::remove_dir_all(&self.session_dir);
+        }
     }
 
     /// A directory inside the session area, created on demand.
@@ -119,6 +113,12 @@ impl AppState {
     /// The name is a job id, which is generated here and never comes from the
     /// caller, so it cannot contain a separator or a `..`.
     pub fn job_dir(&self, job_id: &str) -> Result<PathBuf, MediaError> {
+        if self._lease.is_none() {
+            return Err(MediaError::new(
+                RefusalKind::Tool,
+                "The conversion cache is unavailable.",
+            ));
+        }
         let dir = self.session_dir.join(job_id);
         std::fs::create_dir_all(&dir).map_err(|_| {
             MediaError::new(
@@ -279,5 +279,66 @@ impl AppState {
         for (_, sender) in jobs.drain() {
             let _ = sender.send(true);
         }
+    }
+}
+
+// A concurrent launch must never delete a movie being played by another window.
+// Each session owns its lease file. A crashed process releases the file lock
+// automatically. Only a process that holds the lease may remove its directory.
+fn claim_session(jobs: &Path) -> (PathBuf, Option<std::fs::File>) {
+    use std::fs::{self, File};
+    let _ = fs::create_dir_all(jobs);
+    if let Ok(entries) = fs::read_dir(jobs) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                || !entry.file_name().to_string_lossy().starts_with("session-")
+            {
+                continue;
+            }
+            let Ok(lease) = File::options().write(true).open(dir.join(".lease")) else {
+                continue;
+            };
+            if lease.try_lock().is_ok() {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+    }
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = jobs.join(format!("session-{}-{id}", std::process::id()));
+        if let Err(err) = fs::create_dir(&dir) {
+            if err.kind() == std::io::ErrorKind::AlreadyExists {
+                continue;
+            }
+            return (dir, None);
+        }
+        let lease = File::create_new(dir.join(".lease"))
+            .ok()
+            .filter(|f| f.try_lock().is_ok());
+        return (dir, lease);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_second_launch_preserves_live_jobs_and_reclaims_abandoned_sessions() {
+        let cache = std::env::temp_dir().join(format!("luma-lease-{}", std::process::id()));
+        let first = AppState::new(cache.clone());
+        let movie = first.job_dir("job-1").unwrap().join("movie.mp4");
+        std::fs::write(&movie, b"movie").unwrap();
+        let second = AppState::new(cache.clone());
+        assert_ne!(first.session_dir, second.session_dir);
+        assert!(first.register_derived(&movie).is_ok());
+        second.sweep();
+        assert!(movie.is_file());
+        drop(first);
+        let third = AppState::new(cache.clone());
+        assert!(!movie.exists());
+        third.sweep();
+        let _ = std::fs::remove_dir_all(cache);
     }
 }

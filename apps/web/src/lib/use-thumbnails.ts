@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { LibraryItem } from "@luma/library-core";
 import { resolveTarget } from "@luma/media-core";
@@ -28,14 +28,30 @@ export function useThumbnails(
   items: readonly LibraryItem[],
 ): ReadonlyMap<string, string> {
   const [thumbnails, setThumbnails] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const thumbnailFn = session.platform.mediaTools.thumbnail;
+  const tools = session.platform.mediaTools;
+  const cache = useRef(new Map<string, string>());
+  useEffect(() => {
+    const urls = cache.current;
+    return () => {
+      for (const url of urls.values()) URL.revokeObjectURL(url);
+      urls.clear();
+    };
+  }, []);
 
   useEffect(() => {
-    if (thumbnailFn === undefined || items.length === 0) return;
+    const thumbnailFn = tools.thumbnail;
+    if (!thumbnailFn || !tools.available.includes("ffmpeg")) return;
+    const ids = new Set(items.map(item => item.id));
+    for (const [id, url] of cache.current) {
+      if (!ids.has(id)) {
+        URL.revokeObjectURL(url);
+        cache.current.delete(id);
+      }
+    }
 
     let disposed = false;
-    const createdUrls: string[] = [];
-    const queue = items.filter((item) => item.kind !== "audio" && !thumbnails.has(item.id));
+
+    const queue = items.filter((item) => item.kind !== "audio" && !cache.current.has(item.id));
     if (queue.length === 0) return;
 
     let cursor = 0;
@@ -47,18 +63,13 @@ export function useThumbnails(
         if (input === undefined || thumbnailFn === undefined) continue;
 
         try {
-          const bytes = await thumbnailFn(input, { atSeconds: 5, width: 320 });
+          const bytes = await thumbnailFn.call(tools, input, { atSeconds: 5, width: 320 });
           if (disposed || bytes.byteLength === 0) continue;
           const copy = new Uint8Array(bytes.byteLength);
           copy.set(bytes);
           const url = URL.createObjectURL(new Blob([copy.buffer], { type: "image/jpeg" }));
-          createdUrls.push(url);
-          setThumbnails((prev) => {
-            if (prev.has(item.id)) return prev;
-            const next = new Map(prev);
-            next.set(item.id, url);
-            return next;
-          });
+          cache.current.set(item.id, url);
+          setThumbnails(new Map(cache.current));
         } catch {
           // Missing or undecodable item thumbnails fall back cleanly to card placeholders.
         }
@@ -73,13 +84,8 @@ export function useThumbnails(
 
     return () => {
       disposed = true;
-      for (const url of createdUrls) {
-        URL.revokeObjectURL(url);
-      }
     };
-    // Deliberately track items + thumbnailFn; existing cached ids stay valid across list changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, thumbnailFn]);
+  }, [items, tools]);
 
   return thumbnails;
 }

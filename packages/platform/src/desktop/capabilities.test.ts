@@ -54,7 +54,7 @@ describe("desktopCapabilities", () => {
     }
   });
 
-  it("reports the two facts it was given, and nothing else varies", () => {
+  it("reports storage and probe availability", () => {
     expect(EVERYTHING.probeEngine).toBe("ffprobe");
     expect(EVERYTHING.persistentStorage).toBe(true);
 
@@ -77,13 +77,11 @@ describe("desktopCapabilities", () => {
     expect(EVERYTHING.launchArguments).toBe(true);
   });
 
-  it("says no to the three that are work not yet done", () => {
-    // These are the ones a reader must not mistake for platform facts. The
-    // desktop *could* have all three; this build does not, and the three
-    // paragraphs in `capabilities.ts` say which plugin each is waiting for.
+  it("reports media controls only when the WebView exposes them", () => {
     expect(EVERYTHING.notifications).toBe(false);
-    expect(EVERYTHING.mediaControls).toBe(false);
     expect(EVERYTHING.singleInstance).toBe(false);
+    expect(EVERYTHING.mediaControls).toBe(false);
+    expect(desktopCapabilities({ probeEngine: "none", persistentStorage: false, mediaControls: true }).mediaControls).toBe(true);
   });
 
   it("answers `false` for `proxiedNetwork`, and that is a real answer", () => {
@@ -95,10 +93,7 @@ describe("desktopCapabilities", () => {
     expect(EVERYTHING.proxiedNetwork).toBe(false);
   });
 
-  it("does not vary with anything but its two facts", () => {
-    // All eight constants are constants of the *build*. If a future edit makes
-    // one of them depend on the environment, it will be a fact about the
-    // machine and will have to arrive as an argument like the other two.
+  it("keeps other fields stable when only storage and probe change", () => {
     const other = desktopCapabilities({ probeEngine: "browser", persistentStorage: false });
     const differing = Object.keys(EVERYTHING).filter(
       (field) =>

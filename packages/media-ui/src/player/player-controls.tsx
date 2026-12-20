@@ -99,8 +99,8 @@ export function PlayerControls({
           <PlayPauseButton />
           <NextButton />
           <StopButton />
-          <SeekButton direction="back" className="hidden sm:inline-flex" />
-          <SeekButton direction="forward" className="hidden sm:inline-flex" />
+          <SeekButton direction="back" className="luma-extra-control hidden sm:inline-flex" />
+          <SeekButton direction="forward" className="luma-extra-control hidden sm:inline-flex" />
         </div>
 
         <MediaTimeline chapters={chapters} />
@@ -108,8 +108,8 @@ export function PlayerControls({
         <div className="flex shrink-0 items-center gap-0.5">
           {actions}
           {showVolume ? <VolumeControl /> : null}
-          {onCapture === undefined ? null : <ScreenshotButton onCapture={onCapture} />}
-          <PictureInPictureButton className="hidden md:inline-flex" />
+          {onCapture === undefined ? null : <ScreenshotButton onCapture={onCapture} className="luma-extra-control" />}
+          <PictureInPictureButton className="luma-extra-control hidden md:inline-flex" />
           <FullscreenButton />
         </div>
       </div>

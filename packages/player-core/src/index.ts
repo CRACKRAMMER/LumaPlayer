@@ -56,3 +56,4 @@ export * from "./engines/web";
 export * as abRepeat from "./controller/ab-repeat";
 export * as history from "./controller/history";
 export * as resume from "./controller/resume";
+export { mediaControls } from "./controller/media-controls";

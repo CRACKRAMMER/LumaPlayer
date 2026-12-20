@@ -1536,3 +1536,114 @@ describe("replacing the engine", () => {
     );
   });
 });
+
+describe("per-source engine preparation", () => {
+  it("discards late preparations and reselects on history navigation", async () => {
+    const engine = new FakeEngine();
+    const seen: string[] = [];
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const controller = new PlayerController({
+      engine,
+      prepareEngine: async (item) => {
+        seen.push(item.id);
+        if (item.id === source("slow").id) await blocked;
+      },
+    });
+    await controller.openSource(source("a"));
+    const slow = controller.openSource(source("slow"));
+    await Promise.resolve();
+    await controller.openSource(source("b"));
+    release();
+    await slow;
+    expect(engine.loads.map((l) => l.source.id)).toEqual([source("a").id, source("b").id]);
+    await controller.goBack();
+    expect(seen).toEqual(["a", "slow", "b", "a"].map((name) => source(name).id));
+    await controller.destroy();
+  });
+  it("exposes a failed preparation and allows the next source to recover", async () => {
+    const engine = new FakeEngine();
+    const controller = new PlayerController({
+      engine,
+      prepareEngine: (item) =>
+        item.id === source("b").id
+          ? Promise.reject(new Error("engine unavailable"))
+          : Promise.resolve(),
+    });
+    await controller.openSource(source("b"));
+    expect(controller.getState().status).toBe("error");
+    expect(engine.loads).toHaveLength(0);
+    await controller.openSource(source("a"), { autoplay: false });
+    expect(controller.getState().status).toBe("ready");
+    await controller.destroy();
+  });
+});
+
+describe("queue and resume transitions", () => {
+  it("keeps a single open current when the user appends a track, including a retry", async () => {
+    const { controller, engine } = setup();
+    await controller.openEntry(entry("a"));
+    controller.enqueue(entry("b"));
+    await settle();
+    expect(engine.loads.map(({ source }) => source.id)).toEqual([source("a").id]);
+    await controller.openEntry(entry("a"));
+    expect(controller.getQueue().entries.map((row) => row.id)).toEqual(["a", "b"]);
+    await controller.openEntry(entry("c"));
+    expect(controller.getQueue().currentId).toBe("c");
+    expect(controller.setUpcoming().map((row) => row.id)).toEqual(["b"]);
+  });
+
+  it("clearing a queue cancels a pending resume read and clears the active source", async () => {
+    const store = new FakeStore();
+    const { controller, engine } = setup({ store });
+    const changes: (string | undefined)[] = [];
+    controller.on("source-changed", ({ source }) => changes.push(source?.id));
+    const opening = controller.loadQueue([entry("a")]);
+    controller.clearQueue();
+    await opening;
+    expect(engine.loads).toHaveLength(0);
+    expect(changes).toEqual([undefined]);
+    controller.enqueueNext(entry("b"));
+    await settle();
+    controller.removeFromQueue("b");
+    await settle();
+    expect(changes).toEqual([undefined, source("b").id, undefined]);
+  });
+
+  it("records a direct open against the playing source, never the old queue cursor", async () => {
+    const store = new FakeStore();
+    const { controller, engine } = setup({ store });
+    await controller.loadQueue([entry("a"), entry("b")]);
+    await controller.openSource(source("direct"));
+    engine.timeUpdate(20);
+    engine.end();
+    await settle();
+    expect(store.saved.map((row) => row.sourceId)).toEqual([
+      source("direct").id,
+      source("direct").id,
+    ]);
+    expect(engine.loads.at(-1)?.source.id).toBe(source("direct").id);
+  });
+
+  it("keeps the library's resume offer even when metadata arrives in the final 30 seconds", async () => {
+    const store = Object.assign(new FakeStore(), { usesResumeOffers: true });
+    store.seed(progressFor("clip", { position: 80 }));
+    const { controller, engine } = setup({ store });
+    engine.duration = 100;
+    await controller.loadQueue([entry("clip")]);
+    expect(engine.seeks).toEqual([80]);
+  });
+
+  it("does not transfer an unfinished loop marker to the next track", async () => {
+    const { controller, engine } = setup();
+    await controller.loadQueue([entry("a"), entry("b")], { autoplay: false });
+    expect(controller.getState().status).toBe("ready");
+    engine.timeUpdate(15);
+    controller.markAbStart();
+    await controller.next();
+    expect(controller.getState().status).toBe("playing");
+    expect(controller.getAbRepeat().a).toBeUndefined();
+  });
+});

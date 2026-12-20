@@ -3,20 +3,8 @@ import { defineConfig, devices } from "@playwright/test";
 /**
  * End-to-end configuration.
  *
- * ## What is here and what is not
- *
- * One browser, one viewport, two servers. The suite exists to answer questions
- * the other three layers cannot: does the real application boot in a real
- * browser, does a real file actually play, and does layout happen at all. It is
- * not a second copy of the unit tests — there is no assertion here that a jsdom
- * test could have made, because those run in a quarter of a second and this
- * suite takes a minute.
- *
- * Chromium only, on purpose. § 81 is explicit that a platform the machine cannot
- * exercise is recorded as NOT VERIFIED rather than approximated, and Firefox and
- * WebKit are not installed here. Adding them to this file would produce a suite
- * that fails on the first run for a reason that has nothing to do with Luma.
- * `MEDIA_PIPELINE.md` and `PROJECT_STATUS.md` carry the same statement.
+ * Chromium runs the playback suite. In CI, WebKit also checks first launch,
+ * navigation and persistence against the same production build.
  *
  * ## Why the servers are built, not dev
  *
@@ -59,6 +47,11 @@ export default defineConfig({
   },
 
   projects: [
+    {
+      name: "webkit",
+      testMatch: /web-app\.spec\.ts$/,
+      use: { ...devices["Desktop Safari"] },
+    },
     {
       name: "chromium",
       use: {

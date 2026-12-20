@@ -31,7 +31,7 @@
  * The consequence a user can meet: the library lives in the WebView's own
  * storage, so clearing site data removes it, and the desktop app cannot open a
  * library a *browser* tab wrote even though both are on the same machine. It is
- * recorded in `PROJECT_STATUS.md` under known limitations.
+ * recorded in `docs/KNOWN_LIMITATIONS.md` under known limitations.
  *
  * When IndexedDB is missing entirely, the adapter falls back to the in-memory
  * repository and reports `persistentStorage: false` — the capability the UI is
@@ -91,7 +91,9 @@ export async function createDesktopPlatformAdapter(
     openStorage(options.hasIndexedDb ?? hasIndexedDb()),
   ]);
 
+  const system = new DesktopSystemAdapter({ bridge, info });
   const capabilities = desktopCapabilities({
+    mediaControls: system.mediaControls !== undefined,
     probeEngine: mediaTools.probeEngine,
     persistentStorage: storage.persistent,
   });
@@ -105,7 +107,6 @@ export async function createDesktopPlatformAdapter(
   });
 
   const dragDrop = new DesktopDragDropAdapter({ bridge });
-  const system = new DesktopSystemAdapter({ bridge, info });
 
   const scanning: ScanningPorts = {
     enumerator: new DesktopDirectoryEnumerator({

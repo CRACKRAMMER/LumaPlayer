@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { isMediaError, type MediaSource } from "@luma/media-core";
-import type { MediaJobHandle, RemuxContainer, TranscodePreset } from "@luma/platform";
+import type { MediaJobHandle, TranscodePreset } from "@luma/platform";
 import {
   Button,
   Drawer,
@@ -14,7 +14,7 @@ import {
 } from "@luma/ui";
 
 import { useI18n } from "../lib/i18n";
-import type { InspectionReport } from "../lib/playback-plan-runner";
+import { toMediaToolSourceInput, type InspectionReport } from "../lib/playback-plan-runner";
 import type { LumaSession } from "../lib/session";
 import { InfoIcon } from "./icons";
 
@@ -39,7 +39,24 @@ function formatDuration(seconds: number | undefined, fallback: string): string {
   return `${minutes}:${String(secs).padStart(2, "0")}`;
 }
 
-export function MediaInspectorDrawer({
+interface ConversionJob {
+  handle?: MediaJobHandle;
+}
+
+async function cancelJob(handle: MediaJobHandle): Promise<void> {
+  try {
+    await handle.cancel();
+  } catch {
+    // The shell may have already stopped. The caller has detached this job
+    // and observes its completion separately, even if cancellation fails.
+  }
+}
+
+export function MediaInspectorDrawer(props: MediaInspectorDrawerProps) {
+  return <SourceInspector key={props.source?.id} {...props} />;
+}
+
+function SourceInspector({
   open,
   onOpenChange,
   session,
@@ -47,125 +64,94 @@ export function MediaInspectorDrawer({
   report,
   onConverted,
 }: MediaInspectorDrawerProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const zh = locale === "zh-CN";
   const { toast } = useToast();
 
   const [jobPercent, setJobPercent] = useState<number | null>(null);
-  const [jobRunning, setJobRunning] = useState(false);
-  const handleRef = useRef<MediaJobHandle | undefined>(undefined);
-  const activeRunIdRef = useRef(0);
-  const mountedRef = useRef(true);
+  const activeJob = useRef<ConversionJob | undefined>(undefined);
+  const jobRunning = jobPercent !== null;
+  const durationSeconds = report?.probe?.info.file.duration;
+  const hasDuration =
+    durationSeconds !== undefined && Number.isFinite(durationSeconds) && durationSeconds > 0;
+  const progress = hasDuration || jobPercent === 100 ? jobPercent : null;
+  const progressLabel =
+    progress === null ? (zh ? "正在转换…" : "Converting…") : t.inspector.jobProgress(progress);
+  const tools = session.platform.mediaTools;
+  const input = report?.mediaToolInput;
+  const canConvert =
+    source !== undefined &&
+    input?.path !== undefined &&
+    input.path === toMediaToolSourceInput(source)?.path &&
+    tools.available.includes("ffmpeg") &&
+    (tools.startRemux !== undefined || tools.startTranscode !== undefined);
 
-  useEffect(() => {
-    mountedRef.current = true;
+  useLayoutEffect(() => {
     return () => {
-      mountedRef.current = false;
-      activeRunIdRef.current += 1;
-      handleRef.current = undefined;
+      const job = activeJob.current;
+      activeJob.current = undefined;
+      if (job?.handle) void cancelJob(job.handle);
     };
   }, []);
 
-  const durationSeconds = report?.probe?.info.file.duration;
-
-  const updateJobProgress = (seconds: number): void => {
-    if (!mountedRef.current) return;
-    if (durationSeconds !== undefined && durationSeconds > 0) {
-      const pct = Math.round((seconds / durationSeconds) * 100);
-      setJobPercent(Math.max(1, Math.min(99, pct)));
-      return;
-    }
-    setJobPercent((prev) => Math.max(prev ?? 1, Math.min(95, Math.round(seconds))));
+  const cancelActiveJob = (): void => {
+    const job = activeJob.current;
+    if (!job) return;
+    activeJob.current = undefined;
+    setJobPercent(null);
+    if (job.handle) void cancelJob(job.handle);
+    toast({ title: t.inspector.jobCancelledNotice, variant: "info" });
   };
 
-  const trackJob = (
-    runId: number,
-    handle: MediaJobHandle,
-    targetSource: MediaSource,
-  ): void => {
-    if (!mountedRef.current || activeRunIdRef.current !== runId) return;
-    handleRef.current = handle;
+  const convert = async (mode: "mp4" | TranscodePreset): Promise<void> => {
+    if (!canConvert || activeJob.current) return;
+    const job: ConversionJob = {};
+    activeJob.current = job;
+    setJobPercent(0);
+    const onProgress = (seconds: number) => {
+      if (activeJob.current !== job || !Number.isFinite(seconds)) return;
+      if (hasDuration) {
+        const pct = Math.round((seconds / durationSeconds) * 100);
+        setJobPercent(Math.max(1, Math.min(99, pct)));
+      }
+    };
 
-    void handle.done
-      .then((result) => {
-        if (!mountedRef.current || activeRunIdRef.current !== runId) return;
-        setJobRunning(false);
-        setJobPercent(100);
-        handleRef.current = undefined;
+    try {
+      const handle =
+        mode === "mp4"
+          ? await tools.startRemux?.(input, "mp4", onProgress)
+          : await tools.startTranscode?.(input, { preset: mode }, onProgress);
+      if (!handle) return;
+      // A cancellation or source change can precede the start IPC response.
+      // Observe done even then: the shell can deliver cancellation as a rejection.
+      if (activeJob.current !== job) {
+        void handle.done.catch(() => {});
+        void cancelJob(handle);
+        return;
+      }
+      job.handle = handle;
+      const result = await handle.done;
+      if (activeJob.current !== job) return;
+      job.handle = undefined;
+      setJobPercent(100);
+      await onConverted(source, result.streamUrl);
+      if (activeJob.current === job) {
         toast({ title: t.inspector.jobCompleteNotice, variant: "success" });
-        void onConverted(targetSource, result.streamUrl);
-      })
-      .catch((error: unknown) => {
-        if (!mountedRef.current || activeRunIdRef.current !== runId) return;
-        setJobRunning(false);
-        setJobPercent(null);
-        handleRef.current = undefined;
-        if (isMediaError(error) && error.kind === "aborted") {
-          toast({ title: t.inspector.jobCancelledNotice, variant: "info" });
-          return;
-        }
+      }
+    } catch (error: unknown) {
+      if (activeJob.current !== job) return;
+      if (isMediaError(error) && error.kind === "aborted") {
+        toast({ title: t.inspector.jobCancelledNotice, variant: "info" });
+      } else {
         const reason = error instanceof Error ? error.message : String(error);
         toast({ title: t.inspector.jobFailedNotice(reason), variant: "danger" });
-      });
-  };
-
-  const handleRemux = async (container: RemuxContainer): Promise<void> => {
-    const startRemux = session.platform.mediaTools.startRemux;
-    if (startRemux === undefined || source === undefined || report?.mediaToolInput === undefined) {
-      return;
+      }
+    } finally {
+      if (activeJob.current === job) {
+        activeJob.current = undefined;
+        setJobPercent(null);
+      }
     }
-    const runId = activeRunIdRef.current + 1;
-    activeRunIdRef.current = runId;
-    setJobRunning(true);
-    setJobPercent(0);
-    try {
-      const handle = await startRemux(report.mediaToolInput, container, (seconds) => {
-        if (activeRunIdRef.current === runId) updateJobProgress(seconds);
-      });
-      trackJob(runId, handle, source);
-    } catch (error: unknown) {
-      if (!mountedRef.current || activeRunIdRef.current !== runId) return;
-      setJobRunning(false);
-      setJobPercent(null);
-      const reason = error instanceof Error ? error.message : String(error);
-      toast({ title: t.inspector.jobFailedNotice(reason), variant: "danger" });
-    }
-  };
-
-  const handleTranscode = async (preset: TranscodePreset): Promise<void> => {
-    const startTranscode = session.platform.mediaTools.startTranscode;
-    if (
-      startTranscode === undefined ||
-      source === undefined ||
-      report?.mediaToolInput === undefined
-    ) {
-      return;
-    }
-    const runId = activeRunIdRef.current + 1;
-    activeRunIdRef.current = runId;
-    setJobRunning(true);
-    setJobPercent(0);
-    try {
-      const handle = await startTranscode(
-        report.mediaToolInput,
-        { preset },
-        (seconds) => {
-          if (activeRunIdRef.current === runId) updateJobProgress(seconds);
-        },
-      );
-      trackJob(runId, handle, source);
-    } catch (error: unknown) {
-      if (!mountedRef.current || activeRunIdRef.current !== runId) return;
-      setJobRunning(false);
-      setJobPercent(null);
-      const reason = error instanceof Error ? error.message : String(error);
-      toast({ title: t.inspector.jobFailedNotice(reason), variant: "danger" });
-    }
-  };
-
-  const cancelActiveJob = async (): Promise<void> => {
-    const handle = handleRef.current;
-    if (handle === undefined) return;
-    await handle.cancel();
   };
 
   const strategy = report?.plan.strategy ?? "direct";
@@ -185,13 +171,10 @@ export function MediaInspectorDrawer({
         ? "border-danger/30 bg-danger/10 text-danger"
         : "border-warning/30 bg-warning/10 text-warning";
 
-  const videoTrack = report?.probe?.tracks.video[0];
+  const blocker = report?.plan.blocker;
+  const blockerLabel = blocker?.codec ?? report?.containerName;
+  const videoTrack = report?.probe?.tracks.video.find((track) => !track.isAttachedPicture);
   const audioTrack = report?.probe?.tracks.audio[0];
-  const canConvert =
-    report?.mediaToolInput !== undefined &&
-    (session.platform.mediaTools.startRemux !== undefined ||
-      session.platform.mediaTools.startTranscode !== undefined);
-
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent side="right" className="flex w-full max-w-md flex-col gap-4 overflow-y-auto">
@@ -218,7 +201,9 @@ export function MediaInspectorDrawer({
             <span className="rounded-pill border border-border bg-surface-elevated px-2.5 py-0.5 text-xs font-medium text-text">
               {session.player.engineKind()}
             </span>
-            <span className={`rounded-pill border px-2.5 py-0.5 text-xs font-medium ${strategyClass}`}>
+            <span
+              className={`rounded-pill border px-2.5 py-0.5 text-xs font-medium ${strategyClass}`}
+            >
               {strategyLabel}
             </span>
           </div>
@@ -239,9 +224,7 @@ export function MediaInspectorDrawer({
           </div>
           <div className="min-w-0">
             <dt className="text-xs text-text-muted">{t.inspector.videoCodecLabel}</dt>
-            <dd className="truncate font-medium text-text">
-              {videoTrack?.codec ?? "—"}
-            </dd>
+            <dd className="truncate font-medium text-text">{videoTrack?.codec ?? "—"}</dd>
           </div>
           <div className="min-w-0">
             <dt className="text-xs text-text-muted">{t.inspector.resolutionLabel}</dt>
@@ -273,40 +256,47 @@ export function MediaInspectorDrawer({
             <h3 className="text-xs font-semibold uppercase tracking-wide text-warning">
               {t.inspector.blockersHeading}
             </h3>
-            <p className="font-medium text-text">{report.explanation.headline}</p>
-            {report.explanation.codecLine === undefined ? null : (
-              <p className="text-xs text-text-muted">{report.explanation.codecLine}</p>
-            )}
-            <p className="text-xs text-text-muted">{report.explanation.explanation}</p>
+            <p className="font-medium text-text">
+              {zh
+                ? `当前播放引擎无法直接播放 ${blockerLabel}。`
+                : `This player cannot play ${blockerLabel} directly.`}
+            </p>
+            {!canConvert ? (
+              <p className="text-xs text-text-muted">
+                {zh
+                  ? "转换需要使用本地媒体文件，并在桌面端安装 FFmpeg。"
+                  : "Conversion requires a local file and FFmpeg on the desktop."}
+              </p>
+            ) : null}
           </section>
         ) : null}
 
-        <section className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-            {t.inspector.suggestionHeading}
-          </h3>
+        {canConvert ? (
+          <section className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+              {t.inspector.suggestionHeading}
+            </h3>
 
-          {canConvert ? (
             <div className="flex flex-col gap-2">
-              {session.platform.mediaTools.startRemux !== undefined ? (
+              {tools.startRemux !== undefined ? (
                 <Button
                   type="button"
                   variant="secondary"
                   size="sm"
                   disabled={jobRunning}
-                  onClick={() => void handleRemux("mp4")}
+                  onClick={() => void convert("mp4")}
                 >
                   {t.inspector.remuxToMp4}
                 </Button>
               ) : null}
-              {session.platform.mediaTools.startTranscode !== undefined ? (
+              {tools.startTranscode !== undefined ? (
                 <>
                   <Button
                     type="button"
                     variant="secondary"
                     size="sm"
                     disabled={jobRunning}
-                    onClick={() => void handleTranscode("h264-balanced")}
+                    onClick={() => void convert("h264-balanced")}
                   >
                     {t.inspector.transcodeH264}
                   </Button>
@@ -315,34 +305,33 @@ export function MediaInspectorDrawer({
                     variant="ghost"
                     size="sm"
                     disabled={jobRunning}
-                    onClick={() => void handleTranscode("h264-small")}
+                    onClick={() => void convert("h264-small")}
                   >
                     {t.inspector.transcodeSmall}
                   </Button>
                 </>
               ) : null}
 
-              {jobRunning && jobPercent !== null ? (
+              {jobPercent !== null ? (
                 <div className="space-y-2 pt-2">
                   <div className="flex items-center justify-between text-xs text-text-muted">
-                    <span>{t.inspector.jobProgress(jobPercent)}</span>
+                    <span>{progressLabel}</span>
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => void cancelActiveJob()}
+                      disabled={jobPercent === 100}
+                      onClick={cancelActiveJob}
                     >
                       {t.inspector.cancelJob}
                     </Button>
                   </div>
-                  <Progress value={jobPercent} max={100} />
+                  <Progress label={progressLabel} value={progress} max={100} />
                 </div>
               ) : null}
             </div>
-          ) : (
-            <p className="text-xs text-text-muted">{t.inspector.desktopRequiredNote}</p>
-          )}
-        </section>
+          </section>
+        ) : null}
       </DrawerContent>
     </Drawer>
   );

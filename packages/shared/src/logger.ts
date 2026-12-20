@@ -1,7 +1,7 @@
 /**
  * Structured logging.
  *
- * Requirements this satisfies (project.md § Logging, § Privacy):
+ * Logging and privacy requirements:
  *  - Production builds must not be a `console.log` swamp: the default level is
  *    `warn`, so `info`/`debug` are silent unless explicitly enabled.
  *  - Records are structured (level, scope, time, fields) rather than string

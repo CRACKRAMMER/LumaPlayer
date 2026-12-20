@@ -21,7 +21,7 @@
  */
 
 import { filePathSource, fileHandleSource } from "@luma/media-core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MEDIA_SCHEME, createLocalSourceResolver, mediaUrl } from "./media-url";
 import { FakeShell, refuse } from "./testing/bridge";
 
@@ -41,6 +41,18 @@ describe("mediaUrl", () => {
   it("builds the one URL shape the protocol handler answers", () => {
     expect(MEDIA_SCHEME).toBe("luma");
     expect(mediaUrl(REAL_ID)).toBe(`luma://media/${REAL_ID}`);
+  });
+
+  it.each(["http", "https"])("uses the %s WebView2 origin without encoding path separators", scheme => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {
+      convertFileSrc: (path: string, protocol: string) =>
+        `${scheme}://${protocol}.localhost/${encodeURIComponent(path)}`,
+    });
+    try {
+      expect(mediaUrl(REAL_ID)).toBe(`${scheme}://luma.localhost/media/${REAL_ID}`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("refuses an id that is not one, loudly", () => {

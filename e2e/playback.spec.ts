@@ -72,7 +72,7 @@ test.describe("playback", () => {
     // The timeline is a range input; setting it is what a user dragging the
     // scrubber does. `fill` is not available on a range, so the value is set and
     // the event that a real drag would fire is dispatched.
-    const timeline = page.getByRole("slider").first();
+    const timeline = page.locator('[data-slot="media-timeline"]').getByRole("slider");
     await timeline.evaluate((node: HTMLInputElement) => {
       node.value = "4";
       node.dispatchEvent(new Event("input", { bubbles: true }));
@@ -104,7 +104,7 @@ test.describe("playback", () => {
 
     // Seek to where the ASS document has dialogue. Before this the cue list is
     // correct and nothing is on screen, which is the scheduler working.
-    const timeline = page.getByRole("slider").first();
+    const timeline = page.locator('[data-slot="media-timeline"]').getByRole("slider");
     await timeline.evaluate((node: HTMLInputElement) => {
       node.value = "4";
       node.dispatchEvent(new Event("input", { bubbles: true }));
@@ -112,7 +112,7 @@ test.describe("playback", () => {
     });
 
     const text = "Coloured, and the tags are not text.";
-    await expect(page.getByText(text, { exact: false })).toBeVisible();
+    await expect(overlay.getByText(text, { exact: false })).toBeVisible();
 
     // The author's `Comment:` cue is inside the same window and must never be
     // drawn. This is the assertion that would catch a parser that treats every

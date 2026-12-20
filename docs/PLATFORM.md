@@ -276,4 +276,4 @@ re-registers and returns the same id.
 
 § 81 requires that a platform the development machine cannot test be recorded as **NOT VERIFIED**
 rather than approximated. This table is that record, and it is repeated in
-[KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) and `PROJECT_STATUS.md`.
+[KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).

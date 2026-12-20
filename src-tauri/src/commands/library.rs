@@ -262,22 +262,42 @@ pub const OPENED_EVENT: &str = "luma://opened";
 /// A pull where the drop is a push, for the reason in [`OPENED_EVENT`]. Taking
 /// clears the list: a frontend that remounts — a hot reload, a navigation —
 /// would otherwise replay the launch files and reopen a film the user closed.
-#[derive(Default)]
-pub struct StartupMedia(Mutex<Vec<OpenedMedia>>);
+pub struct StartupMedia(Mutex<Option<Vec<OpenedMedia>>>);
+
+impl Default for StartupMedia {
+    fn default() -> Self {
+        Self(Mutex::new(Some(Vec::new())))
+    }
+}
 
 impl StartupMedia {
-    /// Store the launch files. Replaces anything already waiting.
+    /// Record command-line files before the renderer starts.
     pub fn put(&self, media: Vec<OpenedMedia>) {
         if let Ok(mut slot) = self.0.lock() {
-            *slot = media;
+            *slot = Some(media);
         }
     }
 
-    /// Take the launch files, leaving nothing behind.
+    /// Queue Finder events until the first pull, then use the live listener.
+    pub fn receive(&self, files: Vec<OpenedMedia>) -> Option<Vec<OpenedMedia>> {
+        if files.is_empty() {
+            return None;
+        }
+        let mut slot = self.0.lock().ok()?;
+        if let Some(waiting) = slot.as_mut() {
+            waiting.extend(files);
+            None
+        } else {
+            Some(files)
+        }
+    }
+
+    /// Atomically switch from startup buffering to live events.
     pub fn take(&self) -> Vec<OpenedMedia> {
         self.0
             .lock()
-            .map(|mut slot| std::mem::take(&mut *slot))
+            .ok()
+            .and_then(|mut slot| slot.take())
             .unwrap_or_default()
     }
 }
@@ -365,6 +385,13 @@ where
         .skip(1)
         .map(PathBuf::from)
         .filter(|path| path.is_file())
+        .filter_map(|path| {
+            if path.is_absolute() {
+                Some(path)
+            } else {
+                std::fs::canonicalize(path).ok()
+            }
+        })
         .collect()
 }
 
@@ -648,21 +675,33 @@ async fn blocking_folder_pick(
     app: &tauri::AppHandle,
     title: Option<String>,
 ) -> Result<Option<PathBuf>, MediaError> {
-    use tauri_plugin_dialog::DialogExt;
+    #[cfg(mobile)]
+    {
+        let _ = (app, title);
+        return Err(MediaError::new(
+            RefusalKind::Tool,
+            "Folder picking is unavailable on Android.",
+        ));
+    }
 
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut builder = app.dialog().file();
-        if let Some(title) = title.as_deref().filter(|value| !value.trim().is_empty()) {
-            builder = builder.set_title(title);
-        }
-        let picked = builder.blocking_pick_folder();
-        let _ = tx.send(picked.and_then(|path| path.into_path().ok()));
-    });
+    #[cfg(not(mobile))]
+    {
+        use tauri_plugin_dialog::DialogExt;
 
-    rx.await
-        .map_err(|_| MediaError::new(RefusalKind::Tool, "The folder dialog did not return."))
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut builder = app.dialog().file();
+            if let Some(title) = title.as_deref().filter(|value| !value.trim().is_empty()) {
+                builder = builder.set_title(title);
+            }
+            let picked = builder.blocking_pick_folder();
+            let _ = tx.send(picked.and_then(|path| path.into_path().ok()));
+        });
+
+        rx.await
+            .map_err(|_| MediaError::new(RefusalKind::Tool, "The folder dialog did not return."))
+    }
 }
 
 /// Run the file picker on a blocking thread. See [`blocking_folder_pick`].
@@ -1091,16 +1130,26 @@ mod tests {
     fn a_relative_argument_is_accepted_and_resolved() {
         use std::ffi::OsString;
 
-        let base = scratch("argv-relative");
-        let film = base.join("film.mkv");
-        std::fs::write(&film, b"x").unwrap();
+        let film = Path::new("Cargo.toml");
+        let arguments = [OsString::from("luma"), OsString::from(film)];
+        assert_eq!(
+            files_from_arguments(arguments),
+            vec![std::fs::canonicalize(film).unwrap()]
+        );
+    }
 
-        let arguments: Vec<OsString> = vec![
-            OsString::from("luma"),
-            OsString::from(film.to_string_lossy().as_ref()),
-        ];
-        assert_eq!(files_from_arguments(arguments), vec![film.clone()]);
-
-        let _ = std::fs::remove_dir_all(&base);
+    #[test]
+    fn finder_files_are_delivered_once_even_during_startup() {
+        let startup = StartupMedia::default();
+        let file = OpenedMedia {
+            id: "m1".into(),
+            path: "/movie.mp4".into(),
+            name: "movie.mp4".into(),
+            size: 1,
+        };
+        assert!(startup.receive(vec![file.clone()]).is_none());
+        assert_eq!(startup.take().len(), 1);
+        assert_eq!(startup.receive(vec![file]).unwrap().len(), 1);
+        assert!(startup.take().is_empty());
     }
 }

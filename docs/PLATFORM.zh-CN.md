@@ -196,4 +196,4 @@ mount(createSession({ platform, resolveLocalSource: createLocalSourceResolver() 
 | WebKit / Safari         | ⚠️ **NOT VERIFIED**——没有安装。                                                                |
 | Tauri **bundle**        | ⚠️ **NOT VERIFIED**——前端能构建、Rust workspace 能编译，但没有产出过、也没有运行过任何安装包。   |
 
-§ 81 要求：开发机测不了的平台，必须记录为 **NOT VERIFIED**，而不能用近似说法代替。这张表就是那份记录，同样的内容也重复出现在[已知限制](KNOWN_LIMITATIONS.zh-CN.md)和 `PROJECT_STATUS.md` 里。
+§ 81 要求：开发机测不了的平台，必须记录为 **NOT VERIFIED**，而不能用近似说法代替。这张表就是那份记录，同样的内容也重复出现在[已知限制](KNOWN_LIMITATIONS.zh-CN.md) 里。

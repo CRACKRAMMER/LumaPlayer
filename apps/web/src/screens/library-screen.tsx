@@ -2,10 +2,7 @@ import { useState } from "react";
 
 import type { LibraryItem, LibraryItemSort } from "@luma/library-core";
 import { itemTitle } from "@luma/library-core";
-import {
-  libraryItemView,
-  type LibraryItemView,
-} from "@luma/media-ui";
+import { libraryItemView, type LibraryItemView } from "@luma/media-ui";
 import {
   Button,
   cn,
@@ -51,6 +48,7 @@ import {
   RowsIcon,
   TrashIcon,
 } from "../components/icons";
+import { LibraryPagination } from "../components/library-pagination";
 import { useI18n } from "../lib/i18n";
 import type { LumaSession } from "../lib/session";
 import { useLibrary } from "../lib/use-library";
@@ -68,7 +66,11 @@ export interface LibraryScreenProps {
 
 type KindFilter = "all" | "video" | "audio" | "favourites";
 
-export function LibraryScreen({
+export function LibraryScreen(props: LibraryScreenProps) {
+  return <LibraryView key={props.mode} {...props} />;
+}
+
+function LibraryView({
   session,
   mode = "all",
   onOpen,
@@ -77,11 +79,14 @@ export function LibraryScreen({
   onOpenFile,
   onOpenUrl,
 }: LibraryScreenProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [folderId, setFolderId] = useState<string>("all");
-  const [sort, setSort] = useState<LibraryItemSort>("added-desc");
+  const [sort, setSort] = useState<LibraryItemSort | "last-played">(
+    mode === "continue" ? "last-played" : "added-desc",
+  );
   const [presentation, setPresentation] = useState<"grid" | "list">("grid");
 
   const effectiveKind =
@@ -95,6 +100,8 @@ export function LibraryScreen({
     items,
     rawItems,
     continueWatching,
+    total,
+    watched,
     playlists,
     state,
     scanning,
@@ -113,7 +120,9 @@ export function LibraryScreen({
     ...(effectiveKind === undefined ? {} : { kind: effectiveKind }),
     favouriteOnly: effectiveFavourite,
     ...(effectiveFolder === undefined ? {} : { folderId: effectiveFolder }),
-    sort,
+    ...(sort === "last-played" ? {} : { sort }),
+    offset,
+    continueOnly: mode === "continue",
   });
 
   const thumbnails = useThumbnails(session, rawItems);
@@ -134,8 +143,7 @@ export function LibraryScreen({
         ? t.favouritesScreen.subtitle
         : undefined;
 
-  const hasFiltersActive =
-    search.trim() !== "" || kindFilter !== "all" || folderId !== "all";
+  const hasFiltersActive = search.trim() !== "" || kindFilter !== "all" || folderId !== "all";
   const isCleanEmptyLibrary =
     mode === "all" &&
     folders.length === 0 &&
@@ -143,10 +151,17 @@ export function LibraryScreen({
     state.status !== "loading" &&
     !hasFiltersActive;
 
-  const renderMenuItems = (card: LibraryItemView, MenuItem: typeof ContextMenuItem, MenuSeparator: typeof ContextMenuSeparator, MenuSub: typeof ContextMenuSub, MenuSubTrigger: typeof ContextMenuSubTrigger, MenuSubContent: typeof ContextMenuSubContent) => {
+  const renderMenuItems = (
+    card: LibraryItemView,
+    MenuItem: typeof ContextMenuItem,
+    MenuSeparator: typeof ContextMenuSeparator,
+    MenuSub: typeof ContextMenuSub,
+    MenuSubTrigger: typeof ContextMenuSubTrigger,
+    MenuSubContent: typeof ContextMenuSubContent,
+  ) => {
     const raw = rawById.get(card.id);
-    const canReveal =
-      session.platform.capabilities.revealInFolder && raw?.source.kind === "file";
+    const finished = watched.has(card.id);
+    const canReveal = session.platform.capabilities.revealInFolder && raw?.source.kind === "file";
 
     return (
       <>
@@ -154,14 +169,10 @@ export function LibraryScreen({
           {card.resume ? t.library.resume : t.library.play}
         </MenuItem>
         {raw !== undefined && onPlayNext !== undefined ? (
-          <MenuItem onSelect={() => onPlayNext(raw)}>
-            {t.library.playNext}
-          </MenuItem>
+          <MenuItem onSelect={() => onPlayNext(raw)}>{t.library.playNext}</MenuItem>
         ) : null}
         {raw !== undefined && onEnqueue !== undefined ? (
-          <MenuItem onSelect={() => onEnqueue(raw)}>
-            {t.library.enqueue}
-          </MenuItem>
+          <MenuItem onSelect={() => onEnqueue(raw)}>{t.library.enqueue}</MenuItem>
         ) : null}
         <MenuSeparator />
         <MenuItem onSelect={() => void toggleFavourite(card.id)}>
@@ -169,10 +180,10 @@ export function LibraryScreen({
         </MenuItem>
         <MenuItem
           onSelect={() => {
-            void (card.resume ? markUnwatched(card.id) : markWatched(card.id));
+            void (finished ? markUnwatched(card.id) : markWatched(card.id));
           }}
         >
-          {card.resume ? t.library.markUnwatched : t.library.markWatched}
+          {finished ? t.library.markUnwatched : t.library.markWatched}
         </MenuItem>
         <MenuSub>
           <MenuSubTrigger>{t.library.addToPlaylist}</MenuSubTrigger>
@@ -208,9 +219,7 @@ export function LibraryScreen({
           </>
         ) : null}
         <MenuSeparator />
-        <MenuItem onSelect={() => void forgetItem(card.id)}>
-          {t.library.forgetItem}
-        </MenuItem>
+        <MenuItem onSelect={() => void forgetItem(card.id)}>{t.library.forgetItem}</MenuItem>
       </>
     );
   };
@@ -232,7 +241,9 @@ export function LibraryScreen({
             <button
               type="button"
               onClick={() => onOpen(card)}
-              aria-label={[card.title, card.subtitle, card.durationLabel].filter(Boolean).join(" · ")}
+              aria-label={[card.title, card.subtitle, card.durationLabel]
+                .filter(Boolean)
+                .join(" · ")}
               className="flex flex-1 flex-col text-start outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
             >
               <div className="relative aspect-video w-full overflow-hidden bg-background/80">
@@ -336,9 +347,7 @@ export function LibraryScreen({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 space-y-0.5">
           <h2 className="text-xl font-semibold tracking-tight text-text">{heading}</h2>
-          {subtitle === undefined ? null : (
-            <p className="text-sm text-text-muted">{subtitle}</p>
-          )}
+          {subtitle === undefined ? null : <p className="text-sm text-text-muted">{subtitle}</p>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -374,7 +383,7 @@ export function LibraryScreen({
                       size="sm"
                       variant="secondary"
                       onClick={() => void addFolder()}
-                      disabled={!session.platform.capabilities.directoryScanning}
+                      disabled={scanning || !session.platform.capabilities.directoryScanning}
                       className="h-7 px-2 text-xs"
                     >
                       {t.library.addFolder}
@@ -393,7 +402,12 @@ export function LibraryScreen({
                         size="icon-sm"
                         variant="ghost"
                         aria-label={`${t.library.removeFolder}: ${folder.name}`}
-                        onClick={() => void removeFolder(folder.id)}
+                        disabled={scanning}
+                        onClick={() => {
+                          if (folder.id === folderId || folders.length <= 2) setFolderId("all");
+                          setOffset(0);
+                          void removeFolder(folder.id);
+                        }}
                         className="size-7 text-danger"
                       >
                         <TrashIcon className="size-3.5" />
@@ -410,7 +424,7 @@ export function LibraryScreen({
               type="button"
               variant="secondary"
               size="sm"
-              disabled={!session.platform.capabilities.directoryScanning}
+              disabled={scanning || !session.platform.capabilities.directoryScanning}
               onClick={() => void addFolder()}
               className="gap-1.5"
             >
@@ -439,12 +453,10 @@ export function LibraryScreen({
         </div>
       ) : null}
 
-      {mode === "all" && continueWatching.length > 0 && !hasFiltersActive ? (
+      {mode === "all" && continueWatching.length > 0 && !hasFiltersActive && offset === 0 ? (
         <section className="space-y-2.5">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-text">
-              {t.library.continueWatchingHeading}
-            </h3>
+            <h3 className="text-sm font-semibold text-text">{t.library.continueWatchingHeading}</h3>
             <span className="text-xs text-text-muted">
               {t.common.itemsCount(continueWatching.length)}
             </span>
@@ -460,7 +472,10 @@ export function LibraryScreen({
           <div className="min-w-52 flex-1">
             <SearchField
               value={search}
-              onValueChange={setSearch}
+              onValueChange={(next) => {
+                setOffset(0);
+                setSearch(next);
+              }}
               placeholder={t.library.searchPlaceholder}
               aria-label={t.library.searchPlaceholder}
             />
@@ -485,7 +500,10 @@ export function LibraryScreen({
                     size="sm"
                     variant={active ? "secondary" : "ghost"}
                     aria-pressed={active}
-                    onClick={() => setKindFilter(filter)}
+                    onClick={() => {
+                      setOffset(0);
+                      setKindFilter(filter);
+                    }}
                     className="h-8 px-2.5 text-xs"
                   >
                     {label}
@@ -497,7 +515,13 @@ export function LibraryScreen({
 
           <div className="flex flex-wrap items-center gap-2">
             {mode === "all" && folders.length > 1 ? (
-              <Select value={folderId} onValueChange={setFolderId}>
+              <Select
+                value={folderId}
+                onValueChange={(next) => {
+                  setOffset(0);
+                  setFolderId(next);
+                }}
+              >
                 <SelectTrigger size="sm" className="w-36" aria-label={t.library.allFolders}>
                   <SelectValue />
                 </SelectTrigger>
@@ -512,13 +536,24 @@ export function LibraryScreen({
               </Select>
             ) : null}
 
-            <Select value={sort} onValueChange={(next) => setSort(next as LibraryItemSort)}>
+            <Select
+              value={sort}
+              onValueChange={(next) => {
+                setOffset(0);
+                setSort(next as typeof sort);
+              }}
+            >
               <SelectTrigger size="sm" className="w-36" aria-label={t.library.sortTitle}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="added-desc">{t.library.sortAdded}</SelectItem>
-                <SelectItem value="updated-desc">{t.library.sortRecent}</SelectItem>
+                {mode === "continue" && (
+                  <SelectItem value="last-played">{t.library.sortRecent}</SelectItem>
+                )}
+                <SelectItem value="updated-desc">
+                  {locale === "zh-CN" ? "最近更新" : "Recently updated"}
+                </SelectItem>
                 <SelectItem value="title-asc">{t.library.sortTitle}</SelectItem>
                 <SelectItem value="duration-desc">{t.library.sortDuration}</SelectItem>
               </SelectContent>
@@ -552,7 +587,14 @@ export function LibraryScreen({
         </div>
       ) : null}
 
-      {state.status === "error" ? (
+      <LibraryPagination offset={offset} total={total} onChange={setOffset} />
+      {state.status === "loading" ? (
+        <div
+          role="status"
+          aria-label={t.library.title}
+          className="h-36 animate-pulse rounded-2xl bg-surface"
+        />
+      ) : state.status === "error" ? (
         <div
           role="alert"
           className="flex items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger"
@@ -563,50 +605,72 @@ export function LibraryScreen({
           </Button>
         </div>
       ) : isCleanEmptyLibrary ? (
-        <div className="rounded-2xl border border-dashed border-border bg-surface/60 px-6 py-14 text-center">
-          <EmptyState
-            title={t.library.emptyTitle}
-            description={
-              session.platform.capabilities.directoryScanning
+        <section className="relative isolate flex min-h-[22rem] items-center overflow-hidden rounded-3xl bg-linear-to-br from-[#201932] via-[#302159] to-[#7146c4] p-6 text-white sm:min-h-[26rem] sm:p-12">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 400 400"
+            className="pointer-events-none absolute -right-28 -top-20 -z-10 w-80 opacity-30 sm:-right-10 sm:top-1/2 sm:w-1/2 sm:-translate-y-1/2 sm:opacity-100"
+          >
+            {Array.from({ length: 24 }, (_, i) => (
+              <circle
+                key={i}
+                cx="200"
+                cy="200"
+                r={76 + i * 5}
+                fill="none"
+                stroke="currentColor"
+                strokeOpacity={0.42 - i * 0.015}
+              />
+            ))}
+            <circle cx="200" cy="200" r="69" fill="white" fillOpacity=".14" />
+            <path
+              d="M184 171Q180 169 180 175V225Q180 231 184 229L229 204Q236 200 229 196Z"
+              fill="white"
+            />
+          </svg>
+          <div className="w-full sm:max-w-[58%]">
+            <MusicIcon className="mb-6 size-8 text-violet-200" />
+            <h3 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              {t.library.emptyTitle}
+            </h3>
+            <p className="mt-3 max-w-md text-sm leading-6 text-violet-100">
+              {session.platform.capabilities.directoryScanning
                 ? t.library.emptyBody
-                : t.library.emptyBrowserHint
-            }
-            action={
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={() => void addFolder()}
-                  disabled={!session.platform.capabilities.directoryScanning}
-                >
-                  {t.library.addFolder}
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={onOpenFile}
-                  className="gap-1.5"
-                >
-                  <FileVideoIcon className="size-4" />
-                  <span>{t.actions.openFile}</span>
-                </Button>
+                : t.library.emptyBrowserHint}
+            </p>
+            <div className="mt-7 flex flex-wrap gap-2">
+              <Button
+                type="button"
+                onClick={onOpenFile}
+                className="gap-2 rounded-full bg-white text-[#302159] hover:bg-violet-100"
+              >
+                <FileVideoIcon className="size-4" />
+                {t.actions.openFile}
+              </Button>
+              {session.platform.capabilities.directoryScanning && (
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
-                  onClick={onOpenUrl}
-                  className="gap-1.5"
+                  onClick={() => void addFolder()}
+                  className="gap-2 rounded-full bg-white/15 text-white hover:bg-white/25 hover:text-white"
                 >
-                  <LinkIcon className="size-4" />
-                  <span>{t.actions.openUrl}</span>
+                  <FolderPlusIcon className="size-4" />
+                  {t.library.addFolder}
                 </Button>
-              </div>
-            }
-          />
-          <p className="mt-4 text-xs text-text-muted">{t.library.dropHint}</p>
-        </div>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={onOpenUrl}
+                className="gap-2 rounded-full text-white hover:bg-white/15 hover:text-white"
+              >
+                <LinkIcon className="size-4" />
+                {t.actions.openUrl}
+              </Button>
+            </div>
+            <p className="mt-5 hidden text-xs text-violet-200 sm:block">{t.library.dropHint}</p>
+          </div>
+        </section>
       ) : displayedItems.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border bg-surface/50 px-6 py-12">
           <EmptyState
@@ -615,14 +679,18 @@ export function LibraryScreen({
                 ? t.library.noMatchesTitle
                 : mode === "continue"
                   ? t.continueScreen.emptyTitle
-                  : t.favouritesScreen.emptyTitle
+                  : mode === "all"
+                    ? t.library.noMatchesTitle
+                    : t.favouritesScreen.emptyTitle
             }
             description={
               hasFiltersActive
                 ? t.library.noMatchesBody
                 : mode === "continue"
                   ? t.continueScreen.emptyBody
-                  : t.favouritesScreen.emptyBody
+                  : mode === "all"
+                    ? t.library.noMatchesBody
+                    : t.favouritesScreen.emptyBody
             }
           />
         </div>
@@ -653,9 +721,7 @@ export function LibraryScreen({
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-text">
-                      {rawTitle}
-                    </span>
+                    <span className="block truncate text-sm font-medium text-text">{rawTitle}</span>
                     <span className="block truncate text-xs text-text-muted">
                       {card.metaLabel ?? card.subtitle ?? card.durationLabel}
                     </span>

@@ -23,7 +23,7 @@
  * never delivers one to the WebView anyway — the file list comes from Rust. So
  * the boundary under test is `luma://opened` with its payload, and everything
  * down to the native drag detection in `src-tauri` is unverified by this file.
- * It is recorded as NOT VERIFIED in `PROJECT_STATUS.md`; a green run here says
+ * It is recorded as NOT VERIFIED in `docs/KNOWN_LIMITATIONS.md`; a green run here says
  * the classification and the reads are right, not that dragging a file onto the
  * window works.
  */

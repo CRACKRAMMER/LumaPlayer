@@ -24,23 +24,21 @@ Four kinds of entry, and the difference is the point:
 
 ## 1. NOT VERIFIED
 
-Everything in this repository was verified on **Arch Linux x86_64**. Nothing else has been run.
+Local checks cover Arch Linux x86_64 and an Android x86_64 emulator.
 
 | # | Thing                              | Why it is unverified                                                            |
 | - | ---------------------------------- | --------------------------------------------------------------------------------- |
 | 1.1 | **Windows**                      | No machine. The drive-letter rule, `\\server\share`, Windows trailing-space stripping, the `%ProgramFiles%` ffmpeg search and the WebView2 `http://luma.localhost/` URI shape are all written and none has ever executed. |
 | 1.2 | **macOS**                        | No machine. The WKWebView URI shape and `minimumSystemVersion 10.15` are declared and untested. |
-| 1.3 | **Firefox**                      | Not installed.                                                                   |
-| 1.4 | **WebKit / Safari**              | Not installed. The HLS engine's native-fallback branch exists **specifically** for iOS Safari's native HLS playback and has never run. |
-| 1.5 | **The Tauri bundle**             | The frontend builds and the Rust workspace compiles. **No installer has been produced or run**, on any platform. |
+| 1.3 | Firefox | Full regression suite pending |
+| 1.4 | WebKit / Safari | Native HLS on macOS and iOS needs runtime testing |
+| 1.5 | Installers | Windows and macOS installation and Android production signing remain unverified |
 | 1.6 | **The OS drag on the desktop**   | jsdom has no `DataTransfer` carrying real files, and Tauri never delivers one to the WebView. A green test says the classification and the reads are right, not that dragging a file onto the window works. |
 | 1.7 | **`alwaysOnTop`, and delivery of a real `luma://opened` event** | No Tauri runtime in jsdom. The adapter *asks* correctly; nothing has confirmed the shell *answers*. |
 | 1.8 | **The refusal wire format**      | Asserted against a hand-written literal rather than against Rust's serialiser. If `MediaError::kind` changed its rename rule, the TypeScript tests would keep passing. `REFUSAL_KINDS` is the list both sides are written from; **a Rust test asserting the same nine strings is what would close this.** |
 | 1.9 | **Canvas taint and cross-origin capture** | Only detectable at runtime by design. A pre-check would refuse captures that would have worked and would still miss the real case, so there is nothing to verify statically. |
 | 1.10 | **`grep`-verified claims about Linux only** | Every `webkit2gtk-4.1` behaviour claim is a Linux claim. |
 
-Closing 1.1–1.5 requires machines or CI runners. There is **no CI at all** — no `.github/`, no
-workflow file.
 
 ---
 
@@ -64,8 +62,7 @@ the chosen strategy (`Direct`, `Remux`, `Transcode`), and see actionable fallbac
 `packages/platform/src/desktop/media-tools.ts`, and called by `inspectAndPlan`,
 `MediaInspectorDrawer`, and `useThumbnails`.
 
-*Remaining gap:* `generate_waveform` is still implemented in Rust with no frontend waveform
-visualisation caller yet.
+The player requests a waveform for local audio when FFmpeg is available.
 
 ### 2.3 Audio, music, queue, chapters, and stream menus — **Closed**
 
@@ -99,8 +96,8 @@ predicate.
 | 3.4 | **Web Media Session wired; native Rust OS bridge absent** | `WebMediaControls` (`packages/platform/src/web/system.ts`) detects `navigator.mediaSession` and wires OS media keys, metadata, and position state during playback when supported by the browser/WebView. A separate native Rust OS bridge is not implemented. |
 | 3.5 | **No SQLite storage**                   | `StorageKind` admits `"sqlite"`. It does not exist. Both platforms use IndexedDB, and the desktop adapter says so rather than pretending. |
 | 3.6 | **No updater, signing or notarisation** | Deliberately not faked — see § 5.3.                                                               |
-| 3.7 | **No CI**                               | No `.github/`, no workflow. `pnpm verify` is run by hand.                                         |
-| 3.8 | **No `fileAssociations`**               | Deliberately — see § 4.2.                                                                         |
+| 3.7 | CI | [GitHub Actions](../.github/workflows/pre-release.yml) configured, hosted results pending |
+| 3.8 | Desktop file associations | See § 4.2. Installed associations still require platform checks |
 | 3.9 | **No library folder persistence for web handles** | File System Access handles do not survive a reload. Re-granting a folder is a normal part of the web flow. |
 | 3.10 | **No visual regression tests**          | The brief's § 109 mentions visual tests; there are none. `e2e/showcase.spec.ts` asserts layout *relationships* (a grid's second card is right of the first) rather than pixel snapshots, which catch a different class of problem. |
 | 3.11 | **Browser-mode local-path M3U & FFmpeg limits** | In the browser runtime (`apps/web` outside Tauri), FFmpeg remux/transcode and thumbnail extraction are unavailable (`RequiresDesktop`), and imported M3U playlists cannot read arbitrary local disk paths without user selection (remote `http(s)` URLs and already-loaded library entries work). |
@@ -119,11 +116,9 @@ surface: nothing binds a port, so there is nothing for a hostile page on `127.0.
 `proxiedNetwork` is `false` on both platforms with a comment requiring it to flip in the same commit
 that would add a proxy.
 
-### 4.2 No file association, and no change to the default player
+### 4.2 Default player
 
-§ 47 forbids changing the default player at install time without consent. There is no
-`fileAssociations` entry and no installer step that touches a file-type registration. Registering
-Luma is the user's decision, in their OS.
+Desktop bundles declare Luma as an alternate handler for common formats. Users choose the default in their operating system. Android builds omit desktop file associations.
 
 ### 4.3 No symlink resolution in the TypeScript path guards
 
@@ -202,7 +197,6 @@ should not believe them.
 | ------------------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------ |
 | `packages/platform/src/adapter.ts` (header)      | `src/desktop/` does not exist; the Rust commands do not exist yet | Both exist.                                           |
 | `src-tauri/crates/luma-media/src/url.rs` (header) | Refers to a loopback registry in `stream.rs`             | There is no `stream.rs` and no loopback listener. The mechanism is `src-tauri/src/protocol.rs` over `crates/luma-stream/src/registry.rs`. |
-| `PROJECT_STATUS.md` (pre-2026-09-12 revision)    | The Tauri shell crate, `tauri.conf.json` and the capability file are "not written yet" | All three exist.                                        |
 | `packages/player-core/src/controller/resume.ts` (lines 19–21) | "`@luma/library-core` has a repository that satisfies it, and `@luma/platform` has adapters that do too" | Loose, and the second half is wrong. What actually implements `ProgressStore` is `apps/web/src/lib/progress-store.ts` — an **app-level** adapter over `LibraryService`, injected in `session.ts`. Neither the repository nor a platform adapter satisfies the interface structurally. **The feature works and resume does persist**; only the sentence is wrong. |
 
 These are stale comments, not stale code. They are listed rather than quietly fixed so that the
@@ -239,4 +233,4 @@ on another environment would notice:
    the Desktop FFmpeg backend, remux/transcode and thumbnail generation require Desktop, and imported
    M3U files cannot read arbitrary local disk paths silently.
 3. **§ 3.12, bitmap subtitles (PGS / VobSub)** — detected by container probing, without client-side
-   canvas/OCR rendering yet (`generate_waveform` in Rust § 2.2 also remains unwired).
+   canvas/OCR rendering yet.

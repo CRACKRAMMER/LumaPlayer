@@ -1,40 +1,31 @@
+import { PlaybackControls } from "../components/playback-controls";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { MediaSource } from "@luma/media-core";
+import { MediaError, resolveTarget, type MediaSource } from "@luma/media-core";
 import {
   AudioTrackMenu,
   ChapterMenu,
-  DEFAULT_SUBTITLE_LAYER_SETTINGS,
-  MediaTimeline,
-  NextButton,
-  NowPlaying,
+  PlayerLayout,
   PlaybackRateMenu,
-  PlayPauseButton,
   PlayerControllerProvider,
   PlayerRoot,
-  PreviousButton,
   QualityMenu,
-  StopButton,
   SubtitleLayerControls,
   SubtitleOverlay,
   subtitleTrackOptions,
   useCurrentTime,
   usePlayerAbRepeat,
   usePlayerState,
+  usePlayerQueue,
   usePlayerTracks,
   useTransportState,
-  VolumeControl,
-  type DualSubtitleSettings,
+  type PlayerLayoutPreset,
 } from "@luma/media-ui";
 import type { EngineQuality } from "@luma/player-core";
-import {
-  parseSubtitle,
-  styleFor,
-  stylePatchFromDefinition,
-  type Cue,
-  type SubtitleStylePatch,
-} from "@luma/subtitles";
-import type { PickedSubtitle } from "@luma/platform";
+import type { SubtitleSession } from "../lib/use-subtitle-session";
+import type { SleepTimer } from "../lib/use-sleep-timer";
+import { TimeNavigation } from "../components/time-navigation";
+import { currentEntry, orderedEntries, playbackPosition } from "@luma/player-core";
 import {
   Button,
   cn,
@@ -59,7 +50,7 @@ import {
   InfoIcon,
   LinkIcon,
   MusicIcon,
-  PlusIcon,
+  ClockIcon,
   QueueIcon,
   RepeatIcon,
   SubtitlesIcon,
@@ -67,76 +58,32 @@ import {
 } from "../components/icons";
 import { MediaInspectorDrawer } from "../components/media-inspector-drawer";
 import { useI18n } from "../lib/i18n";
-import { inspectAndPlan, type InspectionReport } from "../lib/playback-plan-runner";
+import {
+  inspectAndPlan,
+  isLikelyAudioSource,
+  type InspectionReport,
+} from "../lib/playback-plan-runner";
 import type { LumaSession } from "../lib/session";
-
-export interface DroppedSubtitles {
-  readonly token: number;
-  readonly files: readonly PickedSubtitle[];
-}
 
 export interface PlayerScreenProps {
   readonly session: LumaSession;
   readonly activeTitle: string;
   readonly source: MediaSource | undefined;
-  readonly viewMode: "video" | "music";
-  readonly onViewModeChange: (mode: "video" | "music") => void;
+  readonly layout: PlayerLayoutPreset;
+  readonly onLayoutChange: (layout: PlayerLayoutPreset) => void;
+  readonly mediaWidth: number;
+  readonly onMediaWidthChange: (width: number) => void;
+  readonly showLyrics: boolean;
+  readonly onShowLyricsChange: (show: boolean) => void;
   readonly loadError?: string;
-  readonly dropped?: DroppedSubtitles;
+  readonly subtitleSession: SubtitleSession;
+  readonly timer: SleepTimer;
   readonly onBack: () => void;
   readonly onRetryOpen?: () => void;
   readonly onOpenFile: () => void;
   readonly onOpenUrl: () => void;
   readonly onBrowseLibrary: () => void;
   readonly onOpenQueue: () => void;
-}
-
-type Slot = "primary" | "secondary";
-
-interface LoadedSubtitle {
-  readonly id: string;
-  readonly filename: string;
-  readonly cues: readonly Cue[];
-  readonly documentStyle?: SubtitleStylePatch;
-}
-
-function parseAll(files: readonly PickedSubtitle[]): {
-  loaded: LoadedSubtitle[];
-  error?: string;
-} {
-  const loaded: LoadedSubtitle[] = [];
-  let error: string | undefined;
-
-  for (const file of files) {
-    try {
-      const parsed = parseSubtitle(file.text, { filename: file.name });
-      if (!parsed.ok) {
-        error = parsed.error.message || file.name;
-        continue;
-      }
-      const defaultDef =
-        styleFor(parsed.value.document, "default") ??
-        parsed.value.document.styles.values().next().value;
-      const documentStyle =
-        defaultDef === undefined
-          ? undefined
-          : stylePatchFromDefinition(defaultDef, parsed.value.document.resolution);
-      loaded.push({
-        id: `external:${file.name}`,
-        filename: file.name,
-        cues: parsed.value.document.cues,
-        ...(documentStyle === undefined ? {} : { documentStyle }),
-      });
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : file.name;
-    }
-  }
-
-  return error === undefined ? { loaded } : { loaded, error };
-}
-
-function freeSlot(current: { primary?: LoadedSubtitle; secondary?: LoadedSubtitle }): Slot {
-  return current.primary === undefined ? "primary" : "secondary";
 }
 
 function formatClock(seconds: number): string {
@@ -151,10 +98,15 @@ export function PlayerScreen({
   session,
   activeTitle,
   source,
-  viewMode,
-  onViewModeChange,
+  layout,
+  onLayoutChange,
+  mediaWidth,
+  onMediaWidthChange,
+  showLyrics,
+  onShowLyricsChange,
   loadError,
-  dropped,
+  subtitleSession,
+  timer,
   onBack,
   onRetryOpen,
   onOpenFile,
@@ -162,7 +114,8 @@ export function PlayerScreen({
   onBrowseLibrary,
   onOpenQueue,
 }: PlayerScreenProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const zh = locale === "zh-CN";
   const { toast } = useToast();
   const { controller } = session.player;
 
@@ -213,55 +166,38 @@ export function PlayerScreen({
     };
   }, [controller]);
 
-  const [subtitles, setSubtitles] = useState<{
-    primary?: LoadedSubtitle;
-    secondary?: LoadedSubtitle;
-  }>({});
-  const [subtitleSettings, setSubtitleSettings] = useState<DualSubtitleSettings>(
-    DEFAULT_SUBTITLE_LAYER_SETTINGS,
-  );
-  const [subtitleError, setSubtitleError] = useState<string | undefined>(undefined);
+  const {
+    subtitles,
+    setSubtitles,
+    subtitleSettings,
+    setSubtitleSettings,
+    subtitleError,
+    openSubtitle,
+    clearSubtitleSlot,
+  } = subtitleSession;
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [report, setReport] = useState<InspectionReport | undefined>(undefined);
   const [artworkUrl, setArtworkUrl] = useState<string | undefined>(undefined);
   const [waveformUrl, setWaveformUrl] = useState<string | undefined>(undefined);
 
-  // Reset per-source external subtitle state and inspector report when media changes.
+  const [fit, setFit] = useState("contain");
+  const [rotation, setRotation] = useState(0);
+  const audioOnly = report?.isAudioOnly ?? (source !== undefined && isLikelyAudioSource(source));
+  const queue = usePlayerQueue(controller);
+  const ordered = useMemo(() => orderedEntries(queue), [queue]);
+  const currentIndex = ordered.findIndex((entry) => entry.id === queue.currentId);
+  const visibleQueue = ordered.slice(Math.max(currentIndex, 0), Math.max(currentIndex, 0) + 25);
+
   const [trackedSourceId, setTrackedSourceId] = useState<string | undefined>(source?.id);
   if (source?.id !== trackedSourceId) {
     setTrackedSourceId(source?.id);
-    setSubtitles({});
-    setSubtitleError(undefined);
+    setFit("contain");
+    setRotation(0);
     setReport(undefined);
     setArtworkUrl(undefined);
     setWaveformUrl(undefined);
-  }
-
-  // Absorb dropped subtitle files without mounting extra sliders or flashing stale state.
-  const [appliedDrop, setAppliedDrop] = useState<number | undefined>(undefined);
-  if (dropped !== undefined && dropped.token !== appliedDrop) {
-    setAppliedDrop(dropped.token);
-    const { loaded, error } = parseAll(dropped.files);
-    setSubtitleError(error);
-    if (loaded.length > 0) {
-      const next = { ...subtitles };
-      let enabledPrimary = false;
-      let enabledSecondary = false;
-      for (const file of loaded) {
-        const slot = freeSlot(next);
-        next[slot] = file;
-        if (slot === "primary") enabledPrimary = true;
-        else enabledSecondary = true;
-      }
-      setSubtitles(next);
-      if (enabledPrimary || enabledSecondary) {
-        setSubtitleSettings((prev) => ({
-          primary: enabledPrimary ? { ...prev.primary, enabled: true } : prev.primary,
-          secondary: enabledSecondary ? { ...prev.secondary, enabled: true } : prev.secondary,
-        }));
-      }
-    }
   }
 
   // Run container/codec compatibility inspection when source or probed engine tracks update.
@@ -276,19 +212,26 @@ export function PlayerScreen({
     };
   }, [source, session.platform, tracks]);
 
-  // Lazily fetch thumbnail/waveform art in Music Mode when Desktop tools exist.
+  // Lazily fetch artwork for audio; the same layout can show either audio or video.
   useEffect(() => {
-    if (viewMode !== "music" || source === undefined || report?.mediaToolInput === undefined) {
+    if (
+      !report?.isAudioOnly ||
+      source === undefined ||
+      report.mediaToolInput === undefined ||
+      !session.platform.mediaTools.available.includes("ffmpeg")
+    ) {
       return;
     }
     const input = report.mediaToolInput;
+    if (!("path" in input)) return;
     const thumbnailFn = session.platform.mediaTools.thumbnail;
     const waveformFn = session.platform.mediaTools.waveform;
     let cancelled = false;
     const created: string[] = [];
 
-    if (thumbnailFn !== undefined && !report.isAudioOnly) {
-      void thumbnailFn(input, { atSeconds: 5, width: 480 })
+    if (thumbnailFn !== undefined) {
+      void thumbnailFn
+        .call(session.platform.mediaTools, input, { atSeconds: 0, width: 640 })
         .then((bytes) => {
           if (cancelled || bytes.byteLength === 0) return;
           const copy = new Uint8Array(bytes.byteLength);
@@ -301,7 +244,8 @@ export function PlayerScreen({
     }
 
     if (waveformFn !== undefined) {
-      void waveformFn(input, { width: 720, height: 112 })
+      void waveformFn
+        .call(session.platform.mediaTools, input, { width: 720, height: 112 })
         .then((bytes) => {
           if (cancelled || bytes.byteLength === 0) return;
           const copy = new Uint8Array(bytes.byteLength);
@@ -319,39 +263,7 @@ export function PlayerScreen({
       setArtworkUrl(undefined);
       setWaveformUrl(undefined);
     };
-  }, [viewMode, source, report?.mediaToolInput, report?.isAudioOnly, session.platform.mediaTools.thumbnail, session.platform.mediaTools.waveform]);
-
-  const openSubtitle = useCallback(
-    async (slot: Slot): Promise<void> => {
-      const picked = await session.platform.dialogs.openSubtitle();
-      if (picked === undefined) return;
-      const { loaded, error } = parseAll([picked]);
-      setSubtitleError(error === undefined ? undefined : t.subtitles.parseError);
-      const file = loaded[0];
-      if (file !== undefined) {
-        setSubtitles((current) => ({ ...current, [slot]: file }));
-        if (!subtitleSettings[slot].enabled) {
-          setSubtitleSettings((prev) => ({
-            ...prev,
-            [slot]: { ...prev[slot], enabled: true },
-          }));
-        }
-      }
-    },
-    [session.platform.dialogs, subtitleSettings, t.subtitles.parseError],
-  );
-
-  const clearSubtitleSlot = useCallback(
-    (slot: Slot): void => {
-      setSubtitles((current) => {
-        const next = { ...current };
-        delete next[slot];
-        return next;
-      });
-      void controller.selectSubtitleTrack(null, slot);
-    },
-    [controller],
-  );
+  }, [source, report?.mediaToolInput, report?.isAudioOnly, session.platform.mediaTools]);
 
   const handleCapture = useCallback(
     (image: Blob): void => {
@@ -374,17 +286,28 @@ export function PlayerScreen({
 
   const handleConverted = useCallback(
     async (convertedSource: MediaSource, streamUrl: string): Promise<void> => {
-      const resumeAt = currentTime;
-      session.player.registerStreamOverride(convertedSource.id, streamUrl);
-      if (convertedSource.kind === "file") {
-        session.player.registerStreamOverride(convertedSource.path, streamUrl);
+      const entry = currentEntry(controller.getQueue());
+      const target = resolveTarget(convertedSource);
+      if (!entry || entry.source.id !== convertedSource.id || target.kind !== "file") {
+        throw new MediaError("aborted", "Source changed");
       }
-      await session.player.open(convertedSource, { autoplay: true });
+      const resumeAt = playbackPosition(controller.getState());
+      const undo = session.player.registerStreamOverride(target.path, streamUrl);
+      try {
+        await controller.openEntry(entry, true);
+        if (controller.getQueue().currentId !== entry.id)
+          throw new MediaError("aborted", "Source changed");
+        if (controller.getState().status === "error")
+          throw new Error(zh ? "无法播放转换结果" : "Could not play the converted media");
+      } catch (error) {
+        undo();
+        throw error;
+      }
       if (Number.isFinite(resumeAt) && resumeAt > 1) {
         await controller.seek(resumeAt);
       }
     },
-    [controller, currentTime, session.player],
+    [controller, zh, session.player],
   );
 
   const mergedChapters = useMemo(() => {
@@ -429,19 +352,135 @@ export function PlayerScreen({
   const subtitleOptions = useMemo(() => subtitleTrackOptions(mergedTracks), [mergedTracks]);
 
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+  const lyricSlot = subtitles.primary && subtitleSettings.primary.enabled ? "primary" : "secondary";
+  const lyricSource = subtitleSettings[lyricSlot].enabled ? subtitles[lyricSlot] : undefined;
   const lyricsCues = useMemo(
-    () => subtitles.primary?.cues ?? subtitles.secondary?.cues ?? [],
-    [subtitles.primary?.cues, subtitles.secondary?.cues],
+    () => (lyricSource?.cues ?? []).filter((cue) => cue.source !== "comment"),
+    [lyricSource],
   );
-  const primaryDelaySeconds = subtitleSettings.primary.delayMs / 1000;
+  const lyricDelaySeconds = subtitleSettings[lyricSlot].delayMs / 1000;
   const activeLyricIndex = useMemo(() => {
-    const adjusted = currentTime - primaryDelaySeconds;
+    const adjusted = currentTime - lyricDelaySeconds;
     return lyricsCues.findIndex((cue) => adjusted >= cue.start && adjusted < cue.end);
-  }, [lyricsCues, currentTime, primaryDelaySeconds]);
+  }, [lyricsCues, currentTime, lyricDelaySeconds]);
 
   useEffect(() => {
-    activeLyricRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const line = activeLyricRef.current;
+    const list = line?.parentElement;
+    if (!line || !list) return;
+    const delta = line.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    list.scrollTo?.({
+      top: list.scrollTop + delta - (list.clientHeight - line.clientHeight) / 2,
+      behavior: "smooth",
+    });
   }, [activeLyricIndex]);
+
+  useEffect(() => {
+    if (!source) return;
+    const keydown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.repeat
+      )
+        return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          'input,textarea,select,[role="textbox"],[role="slider"],[contenteditable="true"]',
+        )
+      )
+        return;
+      if (
+        document.querySelector(
+          'dialog[open],[role="dialog"]:not([data-state="closed"]),[role="alertdialog"],[role="menu"]',
+        )
+      )
+        return;
+      const key = event.key.toLowerCase();
+      const layoutEl = document.querySelector<HTMLElement>('[data-slot="player-layout"]');
+      const failed = () =>
+        toast({
+          title: zh ? "当前媒体无法执行此操作" : "Action unavailable for this media",
+          variant: "danger",
+        });
+      const run = (fn: () => Promise<unknown>) => {
+        event.preventDefault();
+        void fn().catch(failed);
+      };
+      switch (key) {
+        case "j":
+        case "l":
+          run(() => controller.seekBy(key === "j" ? -10 : 10));
+          break;
+        case "n":
+          run(() => session.player.nextEntry());
+          break;
+        case "p":
+          run(() => session.player.previousEntry());
+          break;
+        case "[":
+        case "]":
+          run(() =>
+            controller.setRate(
+              Math.max(
+                0.25,
+                Math.min(4, controller.getSnapshot().rate + (key === "[" ? -0.25 : 0.25)),
+              ),
+            ),
+          );
+          break;
+        case "s":
+          if (!audioOnly)
+            run(async () => {
+              const image = await controller.captureFrame();
+              if (image) handleCapture(image);
+              else toast({ title: t.player.captureFailedNotice, variant: "danger" });
+            });
+          break;
+        case "c":
+          event.preventDefault();
+          if (subtitles.primary) {
+            setSubtitleSettings((prev) => ({
+              ...prev,
+              primary: { ...prev.primary, enabled: !prev.primary.enabled },
+            }));
+          } else if (tracks.subtitle.length) {
+            run(() =>
+              controller.selectSubtitleTrack(
+                controller.getSnapshot().subtitles.primary
+                  ? null
+                  : (tracks.subtitle[0]?.id ?? null),
+                "primary",
+              ),
+            );
+          } else setSubtitlesOpen(true);
+          break;
+        case "f":
+          if (document.fullscreenElement) run(() => document.exitFullscreen());
+          else if (layoutEl?.requestFullscreen) run(() => layoutEl.requestFullscreen());
+          break;
+      }
+    };
+    document.addEventListener("keydown", keydown, true);
+    return () => document.removeEventListener("keydown", keydown, true);
+  }, [
+    audioOnly,
+    controller,
+    handleCapture,
+    session.player,
+    setSubtitleSettings,
+    source,
+    subtitles.primary,
+    t.player.captureFailedNotice,
+    toast,
+    tracks.subtitle,
+    zh,
+  ]);
 
   // Idle player route before any media has been opened: render clean onboarding state
   // without mounting the `<video>` element into the DOM.
@@ -466,15 +505,33 @@ export function PlayerScreen({
               description={t.player.idleBody}
               action={
                 <div className="flex flex-wrap justify-center gap-2">
-                  <Button type="button" variant="primary" size="sm" onClick={onOpenFile} className="gap-1.5">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={onOpenFile}
+                    className="gap-1.5"
+                  >
                     <FileVideoIcon className="size-4" />
                     <span>{t.player.idleOpenFile}</span>
                   </Button>
-                  <Button type="button" variant="secondary" size="sm" onClick={onOpenUrl} className="gap-1.5">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={onOpenUrl}
+                    className="gap-1.5"
+                  >
                     <LinkIcon className="size-4" />
                     <span>{t.player.idleOpenUrl}</span>
                   </Button>
-                  <Button type="button" variant="ghost" size="sm" onClick={onBrowseLibrary} className="gap-1.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onBrowseLibrary}
+                    className="gap-1.5"
+                  >
                     <FolderPlusIcon className="size-4" />
                     <span>{t.player.idleBrowseLibrary}</span>
                   </Button>
@@ -502,17 +559,40 @@ export function PlayerScreen({
   };
 
   return (
-    <div data-slot="player-screen" className="flex min-h-0 flex-1 flex-col gap-3">
+    <div
+      data-slot="player-screen"
+      data-fit={fit}
+      data-rotation={rotation}
+      className="flex min-w-0 min-h-0 flex-1 flex-col gap-3"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface/80 px-3 py-2 backdrop-blur-sm">
         <div className="flex min-w-0 items-center gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={onBack} className="shrink-0 gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onBack}
+            className="shrink-0 gap-1"
+          >
             <ChevronLeftIcon className="size-4" />
             <span>{t.player.backToLibrary}</span>
           </Button>
-          <span className="min-w-0 truncate text-sm font-medium text-text">{resolvedTitle}</span>
+          {timer.deadline !== null ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="gap-1 tabular-nums"
+              aria-label={zh ? "取消睡眠定时" : "Cancel sleep timer"}
+              onClick={() => timer.start(0)}
+            >
+              <ClockIcon className="size-4" />
+              {formatClock(timer.remaining)} ×
+            </Button>
+          ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <div
             role="group"
             aria-label={t.commandPalette.toggleMode}
@@ -520,27 +600,86 @@ export function PlayerScreen({
           >
             <Button
               type="button"
-              variant={viewMode === "video" ? "secondary" : "ghost"}
+              variant={layout === "theater" ? "secondary" : "ghost"}
               size="sm"
-              aria-pressed={viewMode === "video"}
-              onClick={() => onViewModeChange("video")}
+              aria-pressed={layout === "theater"}
+              onClick={() => onLayoutChange("theater")}
               className="h-7 gap-1 px-2 text-xs"
             >
               <FilmIcon className="size-3.5" />
-              <span>{t.player.videoMode}</span>
+              <span>{t.player.theaterLayout}</span>
             </Button>
             <Button
               type="button"
-              variant={viewMode === "music" ? "secondary" : "ghost"}
+              variant={layout === "listening" ? "secondary" : "ghost"}
               size="sm"
-              aria-pressed={viewMode === "music"}
-              onClick={() => onViewModeChange("music")}
+              aria-pressed={layout === "listening"}
+              onClick={() => onLayoutChange("listening")}
               className="h-7 gap-1 px-2 text-xs"
             >
               <MusicIcon className="size-3.5" />
-              <span>{t.player.musicMode}</span>
+              <span>{t.player.listeningLayout}</span>
             </Button>
           </div>
+
+          {layout === "listening" ? (
+            <label className="hidden items-center gap-2 px-2 text-xs text-text-muted sm:flex">
+              <span className="whitespace-nowrap">{t.player.mediaWidth}</span>
+              <input
+                type="range"
+                min="40"
+                max="75"
+                step="1"
+                value={mediaWidth}
+                onChange={(event) => onMediaWidthChange(Number(event.currentTarget.value))}
+                className="w-20 accent-accent"
+              />
+            </label>
+          ) : null}
+
+          <Button
+            type="button"
+            variant={showLyrics ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={showLyrics}
+            onClick={() => onShowLyricsChange(!showLyrics)}
+            className="h-7 gap-1 px-2 text-xs"
+          >
+            <SubtitlesIcon className="size-3.5" />
+            <span>{lyricsCues.length ? t.player.showLyrics : zh ? "侧栏" : "Side panel"}</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={advancedOpen}
+            onClick={() => setAdvancedOpen((open) => !open)}
+            className="h-8 rounded-full px-3 text-xs"
+          >
+            {t.player.moreOptions}
+          </Button>
+        </div>
+        <div
+          className={cn(
+            "flex-wrap items-center gap-1.5",
+            advancedOpen ? "flex w-full border-t border-border pt-2" : "hidden",
+          )}
+        >
+          {layout === "listening" ? (
+            <label className="flex w-full items-center gap-2 px-2 text-xs text-text-muted sm:hidden">
+              <span className="whitespace-nowrap">{t.player.mediaWidth}</span>
+              <input
+                type="range"
+                min="40"
+                max="75"
+                step="1"
+                value={mediaWidth}
+                onChange={(event) => onMediaWidthChange(Number(event.currentTarget.value))}
+                className="min-w-0 flex-1 accent-accent"
+              />
+            </label>
+          ) : null}
 
           <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5">
             <Button
@@ -575,6 +714,53 @@ export function PlayerScreen({
             ) : null}
           </div>
 
+          <TimeNavigation session={session} source={source} />
+          <label className="inline-flex items-center gap-1 rounded-lg bg-surface px-2 py-1 text-xs text-text">
+            <ClockIcon className="size-4" />
+            {zh ? "睡眠定时" : "Sleep timer"}
+            <select
+              className="h-7 rounded-md bg-background px-1"
+              value={timer.deadline ? "active" : "0"}
+              onChange={(event) => timer.start(Number(event.currentTarget.value))}
+            >
+              <option value="0">{zh ? "关闭" : "Off"}</option>
+              {timer.deadline ? (
+                <option value="active" disabled>
+                  {formatClock(timer.remaining)}
+                </option>
+              ) : null}
+              {[15, 30, 45, 60, 90].map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                  {zh ? " 分钟" : " min"}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!audioOnly && (
+            <>
+              <label className="inline-flex items-center gap-2 rounded-lg bg-surface px-2 py-1 text-xs text-text">
+                {zh ? "画面" : "Video fit"}
+                <select
+                  className="h-7 rounded-md bg-background px-1"
+                  value={fit}
+                  onChange={(event) => setFit(event.currentTarget.value)}
+                >
+                  <option value="contain">{zh ? "等比适应" : "Fit"}</option>
+                  <option value="cover">{zh ? "裁剪填充" : "Crop"}</option>
+                  <option value="fill">{zh ? "拉伸" : "Stretch"}</option>
+                </select>
+              </label>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setRotation((prev) => (prev + 90) % 360)}
+              >
+                {zh ? "旋转" : "Rotate"} · {rotation}°
+              </Button>
+            </>
+          )}
           {mergedChapters.length > 0 ? (
             <ChapterMenu
               chapters={mergedChapters}
@@ -634,20 +820,11 @@ export function PlayerScreen({
             <InfoIcon className="size-4" />
             <span>{t.player.inspectorButton}</span>
             {hasStrategyWarning ? (
-              <span
-                aria-hidden="true"
-                className="size-2 rounded-full bg-warning"
-              />
+              <span aria-hidden="true" className="size-2 rounded-full bg-warning" />
             ) : null}
           </Button>
 
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onOpenQueue}
-            className="gap-1.5"
-          >
+          <Button type="button" variant="ghost" size="sm" onClick={onOpenQueue} className="gap-1.5">
             <QueueIcon className="size-4" />
             <span>{t.player.queueButton}</span>
           </Button>
@@ -672,91 +849,180 @@ export function PlayerScreen({
         </div>
       ) : null}
 
-      {viewMode === "video" ? (
-        <PlayerRoot
-          controller={controller}
-          surface={session.player.element}
-          chapters={mergedChapters}
-          onCapture={handleCapture}
-          {...(transport.retryable && isErrorState ? { onRetry: handleRetry } : {})}
-          overlay={
-            <SubtitleOverlay
-              cues={{
-                primary: subtitles.primary?.cues ?? [],
-                secondary: subtitles.secondary?.cues ?? [],
-              }}
-              settings={subtitleSettings}
-              currentTime={currentTime}
-              {...(subtitles.primary?.documentStyle === undefined
-                ? {}
-                : { documentStyle: subtitles.primary.documentStyle })}
-              announce={subtitles.primary !== undefined}
-            />
-          }
-          className="min-h-80 flex-1 rounded-2xl border border-border"
-        />
-      ) : (
-        <PlayerControllerProvider controller={controller}>
-          <section
-            data-slot="music-mode-workbench"
-            className="flex min-h-0 flex-1 flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-5"
-          >
-            <div className="grid min-h-0 flex-1 gap-6 lg:grid-cols-2">
-              <div className="flex min-w-0 flex-col justify-between gap-4">
-                <NowPlaying
-                  title={resolvedTitle}
-                  {...(probeMeta?.artist === undefined ? {} : { artist: probeMeta.artist })}
-                  {...(probeMeta?.album === undefined ? {} : { album: probeMeta.album })}
-                  {...(probeMeta?.year === undefined ? {} : { year: probeMeta.year })}
-                  {...(artworkUrl === undefined ? {} : { artworkSrc: artworkUrl })}
-                  titleAs="h2"
-                  actions={
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => void openSubtitle("primary")}
-                        className="gap-1.5"
-                      >
-                        <SubtitlesIcon className="size-4" />
-                        <span>{t.player.loadSubtitleShortcut}</span>
-                      </Button>
-                    </div>
-                  }
-                />
-
-                {waveformUrl !== undefined ? (
-                  <div className="overflow-hidden rounded-xl border border-border bg-background/60 p-3">
-                    <img
-                      src={waveformUrl}
-                      alt={resolvedTitle}
-                      className="h-24 w-full object-contain"
-                    />
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="flex min-h-0 flex-col rounded-xl border border-border bg-background/60 p-4">
-                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-text-muted">
-                  {t.player.lyricsHeading}
-                </h3>
-                {lyricsCues.length === 0 ? (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-sm text-text-muted">
-                    <p>{t.player.noLyricsHint}</p>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void openSubtitle("primary")}
-                      className="gap-1.5"
-                    >
-                      <PlusIcon className="size-4" />
-                      <span>{t.subtitles.loadFile}</span>
-                    </Button>
+      <PlayerControllerProvider controller={controller}>
+        <PlayerLayout
+          preset={layout}
+          mediaWidth={mediaWidth}
+          className="rounded-3xl bg-linear-to-br from-accent/10 via-surface to-surface p-3 sm:p-6"
+          media={
+            <PlayerRoot
+              controller={controller}
+              surface={session.player.element}
+              chapters={mergedChapters}
+              onCapture={handleCapture}
+              {...(transport.retryable && isErrorState ? { onRetry: handleRetry } : {})}
+              controls={
+                layout === "listening" ? (
+                  <span className="sr-only">{resolvedTitle}</span>
+                ) : (
+                  <PlaybackControls
+                    theater
+                    frame={session.player}
+                    chapters={mergedChapters}
+                    onCapture={handleCapture}
+                  />
+                )
+              }
+              overlay={
+                audioOnly ? (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-gradient-to-br from-accent/30 via-background to-surface">
+                    {artworkUrl === undefined ? (
+                      <MusicIcon className="size-24 text-accent/70" />
+                    ) : (
+                      <img
+                        src={artworkUrl}
+                        alt=""
+                        className="max-h-full max-w-full rounded-xl object-contain shadow-2xl"
+                      />
+                    )}
                   </div>
                 ) : (
-                  <div className="flex-1 space-y-1.5 overflow-y-auto overscroll-contain pe-1">
+                  <SubtitleOverlay
+                    cues={{
+                      primary: subtitles.primary?.cues ?? [],
+                      secondary: subtitles.secondary?.cues ?? [],
+                    }}
+                    settings={subtitleSettings}
+                    currentTime={currentTime}
+                    {...(subtitles.primary?.documentStyle === undefined
+                      ? {}
+                      : { documentStyle: subtitles.primary.documentStyle })}
+                    announce={subtitles.primary !== undefined}
+                  />
+                )
+              }
+              className="luma-player-stage h-full rounded-2xl shadow-lg"
+            />
+          }
+          metadata={
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="min-w-0 max-w-full">
+                <h2 className="truncate text-xl font-semibold text-text">{resolvedTitle}</h2>
+                {probeMeta?.artist !== undefined ? (
+                  <p className="truncate text-sm text-text-muted">
+                    {probeMeta.artist}
+                    {probeMeta.album === undefined ? "" : ` · ${probeMeta.album}`}
+                  </p>
+                ) : null}
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void openSubtitle("primary")}
+                className="gap-1.5"
+              >
+                <SubtitlesIcon className="size-4" />
+                <span>{t.player.loadSubtitleShortcut}</span>
+              </Button>
+            </div>
+          }
+          transport={
+            layout === "listening" ? (
+              <PlaybackControls
+                frame={session.player}
+                chapters={mergedChapters}
+                onCapture={handleCapture}
+              />
+            ) : null
+          }
+          secondary={
+            showLyrics ? (
+              <div className="flex h-full min-h-0 flex-col rounded-2xl bg-surface-elevated/70 p-4 sm:p-5">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-text">
+                    {lyricsCues.length ? t.player.lyricsHeading : t.player.queueButton}
+                  </h3>
+                  {lyricsCues.length === 0 && (
+                    <Button
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                      onClick={onOpenQueue}
+                      className="gap-2 tabular-nums"
+                    >
+                      <QueueIcon className="size-4" />
+                      {currentIndex + 1} / {ordered.length}
+                    </Button>
+                  )}
+                </div>
+                {waveformUrl !== undefined && audioOnly ? (
+                  <img src={waveformUrl} alt="" className="mb-3 h-16 w-full object-contain" />
+                ) : null}
+                {lyricsCues.length === 0 ? (
+                  <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain">
+                    {visibleQueue.map((entry, index) => {
+                      const current = entry.id === queue.currentId;
+                      const title = entry.title ?? resolveTarget(entry.source).displayName;
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          aria-current={current ? "true" : undefined}
+                          onClick={() =>
+                            void session.player.jumpToEntry(entry.id).catch(() =>
+                              toast({
+                                title: zh ? "无法播放此项目" : "Could not play this item",
+                                variant: "danger",
+                              }),
+                            )
+                          }
+                          className={cn(
+                            "flex w-full items-center gap-3 rounded-xl p-3 text-start text-sm transition-colors",
+                            current ? "bg-accent/15 text-accent" : "text-text hover:bg-surface",
+                          )}
+                        >
+                          <span className="shrink-0 text-xs tabular-nums opacity-70">
+                            {String(currentIndex + index + 1).padStart(2, "0")}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            {current && (
+                              <span className="block text-xs font-medium">{t.nav.nowPlaying}</span>
+                            )}
+                            <span className="block truncate font-medium" title={title}>
+                              {title}
+                            </span>
+                          </span>
+                          {entry.duration !== undefined && (
+                            <span className="text-xs tabular-nums">
+                              {formatClock(entry.duration)}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    {ordered.length <= 1 ? (
+                      <div className="px-3 pt-4">
+                        <p className="mb-2 text-xs leading-relaxed text-text-muted">
+                          {zh
+                            ? "打开多首歌曲或视频可连续播放，也可以在这里显示同步歌词。"
+                            : "Open multiple tracks to play in sequence, or load lyrics to follow along here."}
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="gap-1.5"
+                          onClick={onOpenFile}
+                        >
+                          <FileVideoIcon className="size-4" />
+                          {t.player.idleOpenFile}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain pe-1">
                     {lyricsCues.map((cue, index) => {
                       const active = index === activeLyricIndex;
                       return (
@@ -765,11 +1031,10 @@ export function PlayerScreen({
                           ref={active ? activeLyricRef : null}
                           type="button"
                           onClick={() => {
-                            void controller.seek(cue.start);
+                            void controller.seek(Math.max(0, cue.start + lyricDelaySeconds));
                           }}
                           className={cn(
-                            "block w-full rounded-lg px-3 py-2 text-start text-sm transition-colors",
-                            "focus-visible:outline-2 focus-visible:outline-accent",
+                            "block w-full rounded-lg px-3 py-2 text-start text-base leading-relaxed transition-colors focus-visible:outline-2 focus-visible:outline-accent",
                             active
                               ? "bg-accent/15 font-semibold text-accent"
                               : "text-text-muted hover:bg-surface hover:text-text",
@@ -785,23 +1050,10 @@ export function PlayerScreen({
                   </div>
                 )}
               </div>
-            </div>
-
-            <div className="space-y-3 border-t border-border pt-4">
-              <MediaTimeline chapters={mergedChapters} />
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-1">
-                  <PreviousButton />
-                  <PlayPauseButton />
-                  <NextButton />
-                  <StopButton />
-                </div>
-                <VolumeControl />
-              </div>
-            </div>
-          </section>
-        </PlayerControllerProvider>
-      )}
+            ) : undefined
+          }
+        />
+      </PlayerControllerProvider>
 
       <Drawer open={subtitlesOpen} onOpenChange={setSubtitlesOpen}>
         <DrawerContent side="right" className="flex w-full max-w-md flex-col gap-4 overflow-y-auto">
@@ -886,9 +1138,36 @@ export function PlayerScreen({
                           clearSubtitleSlot(slot);
                           return;
                         }
-                        if (!nextId.startsWith("external:")) {
-                          void controller.selectSubtitleTrack(nextId, slot);
+                        const other = slot === "primary" ? "secondary" : "primary";
+                        if (nextId === loaded?.id) return;
+                        if (nextId === subtitles[other]?.id) {
+                          setSubtitles((prev) => {
+                            const next = { ...prev };
+                            const target = prev[other];
+                            if (!target) return prev;
+                            next[slot] = target;
+                            if (prev[slot]) next[other] = prev[slot];
+                            else delete next[other];
+                            return next;
+                          });
+                          setSubtitleSettings((prev) => ({
+                            ...prev,
+                            [slot]: { ...prev[slot], enabled: true },
+                          }));
+                          void controller.selectSubtitleTrack(null, slot).catch(() => {});
+                          return;
                         }
+                        void controller
+                          .selectSubtitleTrack(nextId, slot)
+                          .then(() => {
+                            setSubtitles((prev) => {
+                              if (!loaded || prev[slot] !== loaded) return prev;
+                              const next = { ...prev };
+                              delete next[slot];
+                              return next;
+                            });
+                          })
+                          .catch(() => toast({ title: t.subtitles.parseError, variant: "danger" }));
                       }}
                     />
                   </TabsContent>

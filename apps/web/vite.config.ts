@@ -15,7 +15,7 @@ export default defineConfig({
     // The desktop shell is a WebView the app ships with, and the web target is
     // an evergreen browser: both handle ES2022 and neither needs the downlevelling.
     target: "es2022",
-    sourcemap: true,
+    sourcemap: false,
   },
 
   server: {

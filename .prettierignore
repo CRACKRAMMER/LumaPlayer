@@ -25,7 +25,7 @@ fixtures/generated/
 # nobody edits and every future `pnpm install` writes back.
 pnpm-lock.yaml
 
-# The specification Luma is being built against. It is the input document, not
-# our source, and its `§` numbering and table layout are load-bearing — a
-# reformat would be a large diff on a file we do not own.
 project.md
+PROJECT_STATUS*.md
+docs/FINAL_REPORT*.md
+docs/PRE_RELEASE*.md

@@ -23,22 +23,22 @@
 
 ## 1. NOT VERIFIED
 
-本仓库的一切都在 **Arch Linux x86_64** 上验证过。其它平台一律没跑过。
+当前的验证环境为 Arch Linux x86_64 和 Android x86_64 模拟器。
 
 | # | 事项                              | 为什么没验证                                                                     |
 | - | --------------------------------- | -------------------------------------------------------------------------------- |
 | 1.1 | **Windows**                     | 没有机器。盘符规则、`\\server\share`、Windows 的尾随空格剥离、`%ProgramFiles%` 下的 ffmpeg 查找，以及 WebView2 的 `http://luma.localhost/` URI 形态，全都写好了，但一条都没执行过。 |
 | 1.2 | **macOS**                       | 没有机器。WKWebView 的 URI 形态和 `minimumSystemVersion 10.15` 只是声明了，没测过。 |
-| 1.3 | **Firefox**                     | 没有安装。                                                                       |
-| 1.4 | **WebKit / Safari**             | 没有安装。HLS 引擎的原生兜底分支**专门**为 iOS Safari 的原生 HLS 播放而存在，一次都没跑过。 |
-| 1.5 | **Tauri 安装包**                | 前端能构建，Rust workspace 能编译。**但没有产出过、也没有运行过任何安装包**，在任何平台上。 |
+| 1.3 | Firefox | 完整回归待验证 |
+| 1.4 | WebKit / Safari | macOS 和 iOS 的原生 HLS 待验证 |
+| 1.5 | 安装包 | Windows、macOS 安装和 Android 正式签名仍待验证 |
 | 1.6 | **桌面端的 OS 拖拽**            | jsdom 没有能携带真实文件的 `DataTransfer`，Tauri 也从不把它投递给 WebView。测试是绿的，只说明分类和读取是对的，不说明把文件拖到窗口上真的能用。 |
 | 1.7 | **`alwaysOnTop`，以及真实 `luma://opened` 事件的投递** | jsdom 里没有 Tauri 运行时。适配器*问*得是对的；但没有任何东西确认过外壳*答*得出来。 |
 | 1.8 | **拒绝信息的传输格式**          | 断言是拿手写的字面量做的，而不是拿 Rust 的序列化器做的。如果 `MediaError::kind` 改了重命名规则，TypeScript 测试照样会通过。`REFUSAL_KINDS` 是两边共同依据的清单；**能堵上这个缺口的，是一个断言同样这九个字符串的 Rust 测试。** |
 | 1.9 | **Canvas 污染与跨源捕获**       | 按设计只能在运行时检测。提前检查会拒掉本来能成功的捕获，而且照样漏掉真正会出问题的那种情况，所以静态上没有任何东西可验证。 |
 | 1.10 | **只靠 `grep` 验证、且仅对 Linux 成立的结论** | 每一条关于 `webkit2gtk-4.1` 行为的结论，都只是 Linux 上的结论。 |
 
-要堵上 1.1–1.5，需要机器或者 CI runner。而**这里根本没有 CI** —— 没有 `.github/`，也没有 workflow 文件。
+
 
 ---
 
@@ -54,7 +54,7 @@
 
 `probe`、`start_remux`、`start_transcode` 与 `generate_thumbnail` 现已通过 `MediaToolsContract`（`packages/platform/src/contracts/media-tools.ts`）和 `packages/platform/src/desktop/media-tools.ts` 暴露并被 `inspectAndPlan`、`MediaInspectorDrawer` 与 `useThumbnails` 调用。
 
-*剩余缺口：* Rust 里的 `generate_waveform` 仍暂无前端波形可视化调用方。
+桌面端在 FFmpeg 可用时为本地音频生成并展示波形。
 
 ### 2.3 音频、音乐模式、队列、章节与流菜单 —— **已关闭**
 
@@ -80,8 +80,8 @@
 | 3.4 | **Web 媒体会话已接线；独立 Rust 原生集成未实现** | `WebMediaControls`（`packages/platform/src/web/system.ts`）会检测 `navigator.mediaSession`，并在浏览器/WebView 支持时绑定系统媒体键、元数据与进度状态；暂未单独通过 Rust 实现原生操作系统 MPRIS/SMTC 桥接。 |
 | 3.5 | **没有 SQLite 存储**                           | `StorageKind` 允许 `"sqlite"`。但它并不存在。两个平台都用 IndexedDB，桌面端适配器如实说明这一点，而不是假装。 |
 | 3.6 | **没有更新器、签名和公证**                     | 故意不做假 —— 见 § 5.3。                                                                      |
-| 3.7 | **没有 CI**                                    | 没有 `.github/`，没有 workflow。`pnpm verify` 靠手工跑。                                      |
-| 3.8 | **没有 `fileAssociations`**                    | 故意的 —— 见 § 4.2。                                                                          |
+| 3.7 | CI | 已加入 [GitHub Actions](../.github/workflows/pre-release.yml)，远程运行结果待确认 |
+| 3.8 | 桌面文件关联 | 见 § 4.2，安装后各平台的实际关联仍需验证 |
 | 3.9 | **Web 端句柄没有媒体库文件夹持久化**           | File System Access 的句柄活不过一次刷新。重新授权一个文件夹是 Web 流程中的正常环节。          |
 | 3.10 | **没有视觉回归测试**                          | 任务书的 § 109 提到视觉测试；一个都没有。`e2e/showcase.spec.ts` 断言的是布局*关系*（网格的第二张卡片在第一张右边），而不是像素快照，两者能抓到的问题不是同一类。 |
 | 3.11 | **浏览器端本地路径 M3U 与 FFmpeg 限制**        | 在纯浏览器环境（非 Tauri 桌面端）下，没有后端 FFmpeg 可供执行封装转换/转码与缩略图提取（会显示 `RequiresDesktop` 说明）；同时浏览器的 M3U 导入无法静默读取本地磁盘绝对路径（支持远程 `http(s)` URL 与已加载的媒体库条目匹配）。 |
@@ -97,9 +97,9 @@
 
 § 十四 允许做一个。自定义的 `luma://` scheme 用严格更小的暴露面达成了同样的目的：没有任何东西绑定端口，所以 `127.0.0.1` 上的恶意页面没有东西可够到。两个平台上 `proxiedNetwork` 都是 `false`，并附有一条注释，要求它必须在引入代理的那次提交里一起翻转。
 
-### 4.2 没有文件关联，也不改默认播放器
+### 4.2 默认播放器
 
-§ 47 禁止在安装时未经同意更改默认播放器。没有 `fileAssociations` 条目，也没有任何安装步骤去碰文件类型注册。要不要注册 Luma 是用户自己的决定，在用户自己的操作系统里做。
+桌面安装包将 Luma 声明为常用媒体格式的候选播放器。默认应用由用户在系统中选择。Android 构建不继承桌面文件关联。
 
 ### 4.3 TypeScript 路径守卫里不做符号链接解析
 
@@ -157,7 +157,6 @@
 | ------------------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------ |
 | `packages/platform/src/adapter.ts`（文件头）      | `src/desktop/` does not exist; the Rust commands do not exist yet（`src/desktop/` 不存在；Rust 命令还没写） | 两者都存在。                                           |
 | `src-tauri/crates/luma-media/src/url.rs`（文件头） | Refers to a loopback registry in `stream.rs`（提到 `stream.rs` 里有一个回环地址注册表） | 没有 `stream.rs`，也没有回环监听器。真正的机制是 `src-tauri/src/protocol.rs` 跑在 `crates/luma-stream/src/registry.rs` 之上。 |
-| `PROJECT_STATUS.md`（2026-09-12 之前的版本）     | The Tauri shell crate, `tauri.conf.json` and the capability file are "not written yet"（Tauri shell crate、`tauri.conf.json` 和 capability 文件“尚未编写”） | 三者都已存在。                                         |
 | `packages/player-core/src/controller/resume.ts`（第 19–21 行） | "`@luma/library-core` has a repository that satisfies it, and `@luma/platform` has adapters that do too"（“`@luma/library-core` 有一个满足它的 repository，`@luma/platform` 也有满足它的适配器”） | 前半句含糊，后半句是错的。真正实现 `ProgressStore` 的是 `apps/web/src/lib/progress-store.ts` —— 一个**应用层**适配器，架在 `LibraryService` 之上，在 `session.ts` 里注入。那个 repository 和平台适配器都没有在结构上满足这个接口。**功能是好的，续播也确实会持久化**；错的只是那句话。 |
 
 这些是过时的注释，不是过时的代码。把它们列出来而不是悄悄改掉，是为了让“文档错了”和“代码错了”之间的区别保持可见。
@@ -185,4 +184,4 @@
 
 1. **§ 1.1–1.5，Linux 之外一律没跑过** —— 包括各平台的 Tauri 安装包。
 2. **§ 3.11，浏览器端本地路径 M3U 与 FFmpeg 限制** —— 独立 Web 端没有桌面端的 FFmpeg 后端，无法在浏览器内直接执行封装转换/转码与缩略图提取（将展示播放计划与 `RequiresDesktop` 说明）；同时浏览器的 M3U 导入无法静默读取任意本地磁盘路径。
-3. **§ 3.12，位图字幕（PGS / VobSub）** —— 容器探测可识别位图字幕流，但前端尚不支持位图渲染或 OCR（此外 § 2.2 中的 Rust `generate_waveform` 亦暂未接入前端调用）。
+3. **§ 3.12，位图字幕（PGS / VobSub）** —— 容器探测可识别位图字幕流，但前端尚不支持位图渲染或 OCR。

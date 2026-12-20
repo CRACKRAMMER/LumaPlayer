@@ -60,7 +60,7 @@ export function engineKindFor(source: MediaSource): PlaybackEngineKind {
 }
 
 export interface BuildEngineOptions {
-  readonly element: HTMLVideoElement;
+  readonly element: HTMLMediaElement;
   /** Absent on the web; supplied by the desktop entry point. */
   readonly resolveLocalSource?: LocalSourceResolver;
 }
@@ -119,7 +119,13 @@ export async function buildEngine(
       ]);
       // dash.js exports a factory rather than a class: `MediaPlayer()` returns
       // the player object the engine drives.
-      return createDashEngine({ ...shared, dash: MediaPlayer });
+      // A one-segment MPD hint can leave no complete segment ready at startup.
+      // Use dash.js's service description or segment-based buffer instead.
+      return createDashEngine({
+        ...shared,
+        dash: MediaPlayer,
+        config: { streaming: { delay: { useSuggestedPresentationDelay: false } } },
+      });
     }
   }
 }
@@ -133,7 +139,7 @@ export async function buildEngine(
  * from an absent one, and the check inside the engine is on absence.
  */
 function sharedOptions(options: BuildEngineOptions): BuildEngineOptions & {
-  readonly element: HTMLVideoElement;
+  readonly element: HTMLMediaElement;
 } {
   return {
     element: options.element,

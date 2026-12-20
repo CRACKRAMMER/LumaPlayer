@@ -94,7 +94,49 @@ describe("the Tauri configuration", () => {
 
     // scheme-source syntax, so the check is on the scheme and not on a host.
     const mediaSrc = /media-src([^;]*)/.exec(csp)?.[1] ?? "";
-    expect(mediaSrc).toMatch(/(^|\s)luma:/);
+    expect(mediaSrc.trim().split(/\s+/)).toEqual(
+      expect.arrayContaining(["luma:", "https:", "http:", "blob:"]),
+    );
+  });
+
+  it("keeps the desktop window maximized and Android sized by its host", () => {
+    expect(config.app.windows[0]).toMatchObject({ maximized: true });
+    const mobile = readJson<TauriConfig>("src-tauri/tauri.android.conf.json");
+    expect(mobile.app.windows[0]).toMatchObject({ maximized: false, dragDropEnabled: false });
+  });
+
+  it("keeps remote media separate from executable code and native file access", () => {
+    expect(config.app).toMatchObject({
+      withGlobalTauri: false,
+      security: { assetProtocol: { enable: false } },
+    });
+    const directives = (config.app.security.csp ?? "").split(";").map((d) => d.trim());
+    expect(directives).toEqual(
+      expect.arrayContaining([
+        "default-src 'self'",
+        "script-src 'self'",
+        "object-src 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'",
+      ]),
+    );
+  });
+
+  it("keeps Android cleartext traffic and debugging limited to development builds", () => {
+    const build = readFileSync(
+      path.join(repoRoot, "src-tauri/gen/android/app/build.gradle.kts"),
+      "utf8",
+    );
+    const manifest = readFileSync(
+      path.join(repoRoot, "src-tauri/gen/android/app/src/main/AndroidManifest.xml"),
+      "utf8",
+    );
+    expect(manifest).toContain('android:usesCleartextTraffic="${usesCleartextTraffic}"');
+    expect(build).toContain('manifestPlaceholders["usesCleartextTraffic"] = "false"');
+    const release = build.split('getByName("release")')[1];
+    expect(release).toBeDefined();
+    expect(release).not.toMatch(/is(?:Jni)?Debuggable\s*=\s*true|usesCleartextTraffic.*"true"/);
+    expect(release).toContain("isMinifyEnabled = true");
   });
 
   it("has a window to render into", () => {

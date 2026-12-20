@@ -26,9 +26,9 @@ members = ["crates/luma-media", "crates/luma-stream"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.89"
 license = "MIT"
-repository = "https://github.com/luma-player/luma"
+repository = "https://github.com/CRACKRAMMER/LumaPlayer"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -47,9 +47,7 @@ repository.workspace = true
 # The Tauri CLI and the bundler read this; the frontend never does.
 default-run = "luma-desktop"
 
-# `staticlib` and `cdylib` are for mobile targets, which Luma does not build
-# yet. They are listed because Tauri's own template lists them and a missing
-# crate-type is a confusing failure to diagnose on the day someone tries.
+# `staticlib` and `cdylib` are required by the Android target.
 [lib]
 name = "luma_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -63,7 +61,8 @@ tauri = { version = "2", features = [] }
 # File and folder pickers. The dialog is native, so the path it returns is one
 # the user chose with their own hands — which is what makes it the *only* thing
 # Luma grants the media registry access to.
-tauri-plugin-dialog = "2"
+# Let the desktop portal select the native file chooser (including KDE).
+tauri-plugin-dialog = { version = "2.7.3", default-features = false, features = ["xdg-portal"] }
 # OS integration: media keys, the app's own file associations, "Open With".
 tauri-plugin-opener = "2"
 

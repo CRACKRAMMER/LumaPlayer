@@ -259,6 +259,7 @@ export function compareProgress(
 export type HistorySort = "played-desc" | "played-asc";
 
 export interface HistoryQuery {
+  readonly text?: string;
   readonly mediaIds?: readonly string[];
   readonly since?: number;
   readonly until?: number;
@@ -268,6 +269,13 @@ export interface HistoryQuery {
 
 export function matchesHistoryQuery(entry: HistoryEntry, query: HistoryQuery = {}): boolean {
   if (query.mediaIds !== undefined && !query.mediaIds.includes(entry.mediaId)) return false;
+  const needle = query.text?.trim().toLowerCase();
+  if (
+    needle &&
+    !entry.title.toLowerCase().includes(needle) &&
+    !entry.artist?.toLowerCase().includes(needle)
+  )
+    return false;
   if (query.since !== undefined && entry.playedAt < query.since) return false;
   if (query.until !== undefined && entry.playedAt > query.until) return false;
   return true;

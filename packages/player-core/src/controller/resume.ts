@@ -49,6 +49,8 @@ export interface WatchProgress {
  * timestamp is worse than one that forgets.
  */
 export interface ProgressStore {
+  /** The store already checks a user-defined completion threshold on read. */
+  readonly usesResumeOffers?: boolean;
   get(sourceId: string): Promise<WatchProgress | undefined>;
   set(progress: WatchProgress): Promise<void>;
 }

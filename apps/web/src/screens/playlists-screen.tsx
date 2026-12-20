@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
-import {
-  type PlaylistDocument,
-  type PlaylistItem,
-  type PlaylistSummary,
-} from "@luma/library-core";
+import { type PlaylistDocument, type PlaylistItem, type PlaylistSummary } from "@luma/library-core";
 import { filePathSource, urlSource, type MediaSource } from "@luma/media-core";
 import { Button, cn, EmptyState, TextField, useToast } from "@luma/ui";
 
@@ -24,7 +20,9 @@ import type { LumaSession } from "../lib/session";
 export interface PlaylistsScreenProps {
   readonly session: LumaSession;
   readonly onPlayEntries: (entries: ReadonlyArray<{ source: MediaSource; title: string }>) => void;
-  readonly onEnqueueEntries: (entries: ReadonlyArray<{ source: MediaSource; title: string }>) => void;
+  readonly onEnqueueEntries: (
+    entries: ReadonlyArray<{ source: MediaSource; title: string }>,
+  ) => void;
 }
 
 function playlistItemToSource(entry: PlaylistItem): MediaSource {
@@ -47,9 +45,9 @@ export function PlaylistsScreen({
   onPlayEntries,
   onEnqueueEntries,
 }: PlaylistsScreenProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { toast } = useToast();
-  const importInputRef = useRef<HTMLInputElement>(null);
+  const request = useRef(0);
 
   const [summaries, setSummaries] = useState<readonly PlaylistSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
@@ -65,33 +63,37 @@ export function PlaylistsScreen({
 
   const refresh = useCallback(
     async (preferId?: string): Promise<void> => {
-      const page = await session.library.playlists({ page: { limit: 100 } });
-      setSummaries(page.items);
+      const token = ++request.current;
+      const summaries = await session.library.playlistSummaries();
+      if (token !== request.current) return;
+      setSummaries(summaries);
 
-      const nextId = preferId ?? selectedIdRef.current ?? page.items[0]?.id;
-      const targetId = page.items.some((pl) => pl.id === nextId) ? nextId : page.items[0]?.id;
+      const nextId = preferId ?? selectedIdRef.current ?? summaries[0]?.id;
+      const targetId = summaries.some((pl) => pl.id === nextId) ? nextId : summaries[0]?.id;
+      if (targetId !== selectedIdRef.current) setRenaming(false);
       setSelectedId(targetId);
 
       if (targetId === undefined) {
         setSelectedDoc(undefined);
       } else {
         const doc = await session.library.playlist(targetId);
-        setSelectedDoc(doc);
+        if (token === request.current) setSelectedDoc(doc);
       }
     },
     [session.library],
   );
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- awaits repository read
     void refresh();
   }, [refresh]);
 
   const selectPlaylist = async (id: string): Promise<void> => {
+    const token = ++request.current;
+    setSelectedDoc(undefined);
     setSelectedId(id);
     setRenaming(false);
     const doc = await session.library.playlist(id);
-    setSelectedDoc(doc);
+    if (token === request.current) setSelectedDoc(doc);
   };
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -103,33 +105,43 @@ export function PlaylistsScreen({
     await refresh(created.id);
   };
 
-  const handleImportFile = async (file: File | undefined): Promise<void> => {
-    if (file === undefined) return;
-    const text = await file.text();
-    const imported = await session.library.importPlaylist(text, { importedFrom: file.name });
-    toast({
-      title: t.playlists.importedNotice(
-        imported.document.entries.length,
-        imported.warnings.length,
-      ),
-      variant: "success",
-    });
-    await refresh(imported.document.id);
+  const handleImportFile = async (): Promise<void> => {
+    try {
+      const file = await session.platform.dialogs.openPlaylist();
+      if (!file) return;
+      const imported = await session.library.importPlaylist(file.text, { importedFrom: file.name });
+      toast({
+        title: t.playlists.importedNotice(
+          imported.document.entries.length,
+          imported.warnings.length,
+        ),
+        variant: "success",
+      });
+      await refresh(imported.document.id);
+    } catch {
+      toast({
+        title: locale === "zh-CN" ? "无法导入播放列表" : "Could not import playlist",
+        variant: "danger",
+      });
+    }
   };
 
   const handleExport = async (): Promise<void> => {
-    if (selectedDoc === undefined) return;
-    const text = await session.library.exportPlaylist(selectedDoc.id);
-    if (text === undefined) return;
-    const blob = new Blob([text], { type: "audio/x-mpegurl;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${selectedDoc.name || "playlist"}.m3u8`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!selectedDoc) return;
+    try {
+      const text = await session.library.exportPlaylist(selectedDoc.id);
+      if (text === undefined) return;
+      await session.platform.dialogs.saveText({
+        suggestedName: (selectedDoc.name || "playlist") + ".m3u8",
+        text,
+        mimeType: "audio/x-mpegurl;charset=utf-8",
+      });
+    } catch {
+      toast({
+        title: locale === "zh-CN" ? "无法导出播放列表" : "Could not export playlist",
+        variant: "danger",
+      });
+    }
   };
 
   const handleRenameSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -144,6 +156,16 @@ export function PlaylistsScreen({
 
   const handleDelete = async (): Promise<void> => {
     if (selectedDoc === undefined) return;
+    const confirmed = await session.platform.dialogs.confirm({
+      title: t.playlists.deletePlaylist,
+      message:
+        locale === "zh-CN"
+          ? "删除播放列表「" + selectedDoc.name + "」？原文件将保留。"
+          : "Delete “" + selectedDoc.name + "”? Your media files will be kept.",
+      confirmLabel: t.actions.delete,
+      destructive: true,
+    });
+    if (!confirmed) return;
     await session.library.deletePlaylist(selectedDoc.id);
     await refresh(undefined);
   };
@@ -163,22 +185,11 @@ export function PlaylistsScreen({
         </div>
 
         <div className="flex items-center gap-2">
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl"
-            className="hidden"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              void handleImportFile(file);
-            }}
-          />
           <Button
             type="button"
             variant="secondary"
             size="sm"
-            onClick={() => importInputRef.current?.click()}
+            onClick={() => void handleImportFile()}
             className="gap-1.5"
           >
             <UploadIcon className="size-4" />
@@ -187,7 +198,7 @@ export function PlaylistsScreen({
         </div>
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-5 lg:grid-cols-[300px_1fr]">
+      <div className="grid min-h-0 flex-1 gap-5 grid-cols-[minmax(0,1fr)] lg:grid-cols-[300px_minmax(0,1fr)]">
         <aside className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-3.5">
           <form onSubmit={handleCreate} className="flex gap-2">
             <TextField
@@ -210,7 +221,7 @@ export function PlaylistsScreen({
               className="py-10"
             />
           ) : (
-            <ul className="space-y-1 overflow-y-auto overscroll-contain">
+            <ul className="max-h-52 lg:max-h-[60vh] space-y-1 overflow-y-auto overscroll-contain">
               {summaries.map((summary) => {
                 const active = summary.id === selectedDoc?.id;
                 return (
@@ -230,9 +241,7 @@ export function PlaylistsScreen({
                         <ListMusicIcon className="size-4 shrink-0" />
                         <span className="truncate">{summary.name}</span>
                       </span>
-                      <span className="shrink-0 text-xs text-text-muted">
-                        {summary.entryCount}
-                      </span>
+                      <span className="shrink-0 text-xs text-text-muted">{summary.entryCount}</span>
                     </button>
                   </li>
                 );
@@ -251,9 +260,12 @@ export function PlaylistsScreen({
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 basis-full lg:flex-1">
                   {renaming ? (
-                    <form onSubmit={handleRenameSubmit} className="flex max-w-sm items-center gap-2">
+                    <form
+                      onSubmit={handleRenameSubmit}
+                      className="flex max-w-sm items-center gap-2"
+                    >
                       <TextField
                         autoFocus
                         value={renameDraft}
@@ -348,10 +360,7 @@ export function PlaylistsScreen({
               ) : (
                 <ul className="divide-y divide-border overflow-y-auto overscroll-contain pt-2">
                   {selectedDoc.entries.map((entry, index) => (
-                    <li
-                      key={entry.id}
-                      className="flex items-center justify-between gap-3 py-2.5"
-                    >
+                    <li key={entry.id} className="flex items-center justify-between gap-3 py-2.5">
                       <button
                         type="button"
                         onClick={() => onPlayEntries(toPlayableList(selectedDoc.entries, index))}
@@ -374,7 +383,7 @@ export function PlaylistsScreen({
 
                       <div className="flex shrink-0 items-center gap-1">
                         {entry.durationSeconds !== undefined ? (
-                          <span className="me-2 font-mono text-xs text-text-muted">
+                          <span className="me-2 hidden sm:inline font-mono text-xs text-text-muted">
                             {formatDuration(entry.durationSeconds)}
                           </span>
                         ) : null}

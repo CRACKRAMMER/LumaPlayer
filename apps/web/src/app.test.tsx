@@ -25,7 +25,7 @@ describe("App shell", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Library" })).toBeInTheDocument();
     expect(await screen.findByText("No library folders yet")).toBeInTheDocument();
 
-    const sidebar = screen.getByRole("navigation");
+    const sidebar = screen.getByRole("navigation", { name: "Toggle navigation" });
     fireEvent.click(sidebar.querySelector('button[aria-label="Playlists"]')!);
     expect(await screen.findByRole("heading", { level: 2, name: "Playlists" })).toBeInTheDocument();
 

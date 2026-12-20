@@ -337,6 +337,9 @@ importers:
       '@tailwindcss/cli':
         specifier: 'catalog:'
         version: 4.3.3
+      '@tauri-apps/cli':
+        specifier: 'catalog:'
+        version: 2.11.4
       '@testing-library/dom':
         specifier: 'catalog:'
         version: 10.4.1
@@ -370,6 +373,9 @@ importers:
       eslint-plugin-react-hooks:
         specifier: ^7.1.1
         version: 7.1.1(eslint@10.10.0(jiti@2.7.0))
+      fake-indexeddb:
+        specifier: 'catalog:'
+        version: 6.2.5
       globals:
         specifier: ^17.12.0
         version: 17.12.0
@@ -546,6 +552,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@crackrammer/prism-design-media':
+        specifier: file:../../vendor/crackrammer-prism-design-media-1.1.0-54f0476408.tgz
+        version: file:vendor/crackrammer-prism-design-media-1.1.0-54f0476408.tgz(react@19.3.0)
       '@luma/library-core':
         specifier: workspace:*
         version: link:../../packages/library-core
@@ -1028,6 +1037,12 @@ packages:
 
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
+
+  '@crackrammer/prism-design-media@file:vendor/crackrammer-prism-design-media-1.1.0-54f0476408.tgz':
+    resolution: {integrity: sha512-NgowyYre9j+ERo8x9yInqMziOBdjoTdXt0okXhVEW5c8c0ZPRi2lLnaKjNIHBMaeHvDHdoEO3Ljr3jIuAU1BoA==, tarball: file:vendor/crackrammer-prism-design-media-1.1.0-54f0476408.tgz}
+    version: 1.1.0
+    peerDependencies:
+      react: ^19.0.0
 
   '@csstools/color-helpers@6.1.1':
     resolution: {integrity: sha512-gLNsunvwf3mCi5u5o46/Z/JcJMnhbHSaZ69rkgPzNM3J4s8hWwpPUQB6/tt0EDFyCiWzxANlx+2LJwpYj4zS1w==}
@@ -3592,6 +3607,10 @@ snapshots:
     dependencies:
       hashery: 1.5.1
       keyv: 5.6.0
+
+  '@crackrammer/prism-design-media@file:vendor/crackrammer-prism-design-media-1.1.0-54f0476408.tgz(react@19.3.0)':
+    dependencies:
+      react: 19.3.0
 
   '@csstools/color-helpers@6.1.1': {}
 

@@ -26,6 +26,7 @@
  */
 
 @import "@luma/ui/styles.css";
+@import "./player/player-layout.css";
 
 @source "./";
 @source not "./**/*.test.{ts,tsx}";

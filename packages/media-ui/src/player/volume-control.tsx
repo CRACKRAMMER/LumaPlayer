@@ -51,7 +51,7 @@ export function VolumeControl({ className, compact = false }: VolumeControlProps
       {compact ? null : (
         <Slider
           className={cn(
-            "w-20",
+            "luma-volume-slider w-20",
             // The design system's track is an app-surface colour, which reads as
             // a bright bar on top of video. The fill stays the accent, which is
             // what makes the level readable at 80px wide.

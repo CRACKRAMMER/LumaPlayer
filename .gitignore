@@ -33,3 +33,50 @@ Thumbs.db
 
 # generated fixtures (regenerable via `pnpm fixtures`)
 fixtures/generated/
+
+# Local Android release identity and signing credentials
+/keystore/
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.key
+*.idsig
+**/keystore.properties
+**/key.properties
+
+# Local AI assistant instructions, scratch work and session history
+AGENTS.md
+AGENTS.override.md
+AGENT.md
+CLAUDE.md
+GEMINI.md
+.agent/
+.agents/
+.codex/
+.claude/
+.cursor/
+.cursorrules
+.gemini/
+.aider*
+/project.md
+/PROJECT_STATUS*.md
+/docs/FINAL_REPORT*.md
+/docs/PRE_RELEASE*.md
+
+# Local QA output (keep the test sources and CI configuration)
+*.log
+*.trace
+*.lcov
+.nyc_output/
+.test-results/
+playwright/.cache/
+playwright/.auth/
+test-reports/
+test-artifacts/
+screenshots/
+allure-results/
+allure-report/
+junit*.xml
+/reports/
+/tmp/

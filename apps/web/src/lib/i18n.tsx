@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 
 export type Locale = "en" | "zh-CN";
 
@@ -23,6 +31,7 @@ export interface Messages {
   };
   readonly nav: {
     readonly menuToggle: string;
+    readonly mobileNavigation: string;
     readonly collapseSidebar: string;
     readonly expandSidebar: string;
     readonly sectionLibrary: string;
@@ -161,6 +170,11 @@ export interface Messages {
     readonly backToLibrary: string;
     readonly videoMode: string;
     readonly musicMode: string;
+    readonly listeningLayout: string;
+    readonly theaterLayout: string;
+    readonly mediaWidth: string;
+    readonly showLyrics: string;
+    readonly moreOptions: string;
     readonly abRepeat: string;
     readonly abSetStart: string;
     readonly abSetEnd: string;
@@ -311,6 +325,7 @@ const EN_MESSAGES: Messages = {
   },
   nav: {
     menuToggle: "Toggle navigation",
+    mobileNavigation: "Mobile navigation",
     collapseSidebar: "Collapse sidebar",
     expandSidebar: "Expand sidebar",
     sectionLibrary: "Collections",
@@ -363,7 +378,7 @@ const EN_MESSAGES: Messages = {
     title: "Library",
     emptyTitle: "No library folders yet",
     emptyBody: "Add a folder to scan local media, or open files and network streams right away.",
-    emptyBrowserHint: "Folder scanning requires a browser with directory access or the Luma desktop app. You can still drop files onto this window or click Open file.",
+    emptyBrowserHint: "Choose a song or video on your device, or paste a link.",
     addFolder: "Add a folder",
     scanning: "Scanning folders...",
     continueWatchingHeading: "Continue watching",
@@ -450,6 +465,11 @@ const EN_MESSAGES: Messages = {
     backToLibrary: "Back to library",
     videoMode: "Video",
     musicMode: "Music",
+    listeningLayout: "Listening",
+    theaterLayout: "Theater",
+    mediaWidth: "Video size",
+    showLyrics: "Lyrics panel",
+    moreOptions: "More",
     abRepeat: "A-B",
     abSetStart: "Set A",
     abSetEnd: "Set B",
@@ -463,7 +483,8 @@ const EN_MESSAGES: Messages = {
     inspectorButton: "Inspector",
     queueButton: "Queue",
     idleTitle: "Ready to play",
-    idleBody: "Open a local video or audio file, paste an HLS or DASH stream URL, or pick an item from your library.",
+    idleBody:
+      "Open a local video or audio file, paste an HLS or DASH stream URL, or pick an item from your library.",
     idleOpenFile: "Open file",
     idleOpenUrl: "Open URL",
     idleBrowseLibrary: "Browse library",
@@ -550,7 +571,13 @@ const EN_MESSAGES: Messages = {
       { keys: "M", description: "Toggle mute", section: "transport" },
       { keys: "F", description: "Toggle fullscreen", section: "transport" },
       { keys: "ArrowUp / ArrowDown", description: "Adjust volume", section: "transport" },
-      { keys: "ArrowLeft / ArrowRight", description: "Seek 5 seconds back or forward", section: "timeline" },
+      {
+        keys: "ArrowLeft / ArrowRight",
+        description: "Seek 5 seconds back or forward",
+        section: "timeline",
+      },
+      { keys: "P / N", description: "Previous or next track", section: "transport" },
+      { keys: "Ctrl + T", description: "Jump to time and bookmarks", section: "timeline" },
       { keys: "J / L", description: "Seek 10 seconds back or forward", section: "timeline" },
       { keys: ". / ,", description: "Step one frame while paused", section: "timeline" },
       { keys: "[ / ]", description: "Decrease or increase playback speed", section: "timeline" },
@@ -571,7 +598,7 @@ const EN_MESSAGES: Messages = {
     nextTrack: "Next in Queue",
     previousTrack: "Previous in Queue",
     toggleMute: "Toggle Mute",
-    toggleMode: "Switch Video / Music View",
+    toggleMode: "Switch player layout",
     switchLanguage: "Switch Language (EN / 中文)",
     showShortcuts: "Keyboard Shortcuts",
   },
@@ -582,7 +609,7 @@ const EN_MESSAGES: Messages = {
     sectionLibrary: "Library Folders",
     sectionPlaybackPrivacy: "Playback & Privacy",
     sectionWindow: "Desktop Window",
-    sectionDiagnostics: "Runtime Diagnostics & Capabilities",
+    sectionDiagnostics: "Playback compatibility",
     themeLabel: "Color theme",
     languageLabel: "Interface language",
     foldersLabel: "Watched folders",
@@ -613,6 +640,7 @@ const ZH_MESSAGES: Messages = {
   },
   nav: {
     menuToggle: "切换导航栏",
+    mobileNavigation: "手机导航",
     collapseSidebar: "收起侧边栏",
     expandSidebar: "展开侧边栏",
     sectionLibrary: "媒体收藏",
@@ -663,9 +691,9 @@ const ZH_MESSAGES: Messages = {
   },
   library: {
     title: "媒体库",
-    emptyTitle: "尚未添加媒体文件夹",
-    emptyBody: "添加文件夹以扫描本地媒体，或直接打开本地文件与网络流。",
-    emptyBrowserHint: "目录扫描需要支持文件夹授权的浏览器或 Luma 桌面端。您仍可拖拽文件到此窗口或点击“打开文件”。",
+    emptyTitle: "从一首歌或一部电影开始",
+    emptyBody: "直接打开文件播放，或添加文件夹来整理音乐和视频。",
+    emptyBrowserHint: "选择设备上的音视频文件，或粘贴播放链接。",
     addFolder: "添加文件夹",
     scanning: "正在扫描媒体文件夹...",
     continueWatchingHeading: "继续观看",
@@ -752,6 +780,11 @@ const ZH_MESSAGES: Messages = {
     backToLibrary: "返回媒体库",
     videoMode: "视频模式",
     musicMode: "音乐模式",
+    listeningLayout: "沉浸布局",
+    theaterLayout: "影院布局",
+    mediaWidth: "画面宽度",
+    showLyrics: "歌词面板",
+    moreOptions: "更多",
     abRepeat: "A-B 复读",
     abSetStart: "设 A 点",
     abSetEnd: "设 B 点",
@@ -853,6 +886,8 @@ const ZH_MESSAGES: Messages = {
       { keys: "F", description: "切换全屏", section: "transport" },
       { keys: "ArrowUp / ArrowDown", description: "调节音量", section: "transport" },
       { keys: "ArrowLeft / ArrowRight", description: "快退或快进 5 秒", section: "timeline" },
+      { keys: "P / N", description: "上一项或下一项", section: "transport" },
+      { keys: "Ctrl + T", description: "跳转时间和书签", section: "timeline" },
       { keys: "J / L", description: "快退或快进 10 秒", section: "timeline" },
       { keys: ". / ,", description: "暂停状态下逐帧步进", section: "timeline" },
       { keys: "[ / ]", description: "减慢或加快播放倍速", section: "timeline" },
@@ -873,18 +908,18 @@ const ZH_MESSAGES: Messages = {
     nextTrack: "下一首",
     previousTrack: "上一首",
     toggleMute: "静音切换",
-    toggleMode: "切换视频 / 音乐模式",
+    toggleMode: "切换播放布局",
     switchLanguage: "切换界面语言 (中文 / EN)",
     showShortcuts: "查看快捷键",
   },
   settings: {
     title: "设置与诊断",
-    subtitle: "管理主题、媒体库文件夹、隐私策略并查看实时硬件与运行诊断。",
+    subtitle: "管理外观、媒体库和隐私，查看本机播放兼容性。",
     sectionAppearance: "外观与语言",
     sectionLibrary: "媒体库文件夹",
     sectionPlaybackPrivacy: "播放与隐私规则",
     sectionWindow: "桌面窗口",
-    sectionDiagnostics: "运行诊断与能力矩阵",
+    sectionDiagnostics: "播放兼容性",
     themeLabel: "界面主题",
     languageLabel: "界面语言",
     foldersLabel: "已监控文件夹",

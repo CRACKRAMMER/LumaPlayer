@@ -824,3 +824,55 @@ describe("clearAll", () => {
     expect(await service.settings()).toEqual(DEFAULT_LIBRARY_SETTINGS);
   });
 });
+
+describe("library consistency across pages", () => {
+  it("detaches every row including missing files while preserving history and progress", async () => {
+    const { service } = harness();
+    const folder = await service.addFolder("/library", { name: "Films" });
+    if (!folder) throw new Error("folder");
+    expect(await service.addFolder("/library")).toEqual(folder);
+    const rows = Array.from({ length: MAX_PAGE_LIMIT + 1 }, (_, i) => ({
+      ...itemFor("/library/" + i + ".mkv"),
+      folderId: folder.id,
+      ...(i === 0 ? { missingAt: 40 } : {}),
+    }));
+    const row = rows[0]!;
+    await service.saveItems([...rows, itemFor("/other/saved.mkv")]);
+    await service.recordPlay(
+      { mediaId: row.id, title: "" },
+      { update: { position: 45, duration: 600 } },
+    );
+    await service.detachFolder(folder.id);
+    expect(await service.itemCount({ missing: "include" })).toBe(1);
+    expect(await service.folders()).toEqual([]);
+    expect(await service.history()).toHaveLength(1);
+    expect(await service.resumeOffer(row.id)).toMatchObject({ position: 45 });
+  });
+  it("forgets history past the maximum page and timestamps a replay independently of its progress", async () => {
+    const { service, clock, repository } = harness();
+    await service.reportProgress({ mediaId: "a", position: 50, duration: 100 });
+    clock.set(3000);
+    const replay = await service.recordPlay({ mediaId: "a", title: "Dream" });
+    if (!replay) throw new Error("history");
+    expect(replay.playedAt).toBe(3000);
+    await repository.appendHistory(
+      Array.from({ length: MAX_PAGE_LIMIT }, (_, i) => ({ ...replay, id: String(i) })),
+    );
+    await service.recordPlay({ mediaId: "b", title: "Sea" });
+    expect((await service.historyPage({ text: "DREAM" })).total).toBe(MAX_PAGE_LIMIT + 1);
+    await service.purgeMedia(["a"]);
+    expect((await service.history()).map((row) => row.mediaId)).toEqual(["b"]);
+  });
+  it("filters resume rows using current rules and search before paging", async () => {
+    const { service } = harness();
+    const film = itemFor("/films/first.mp4");
+    const episode = itemFor("/films/second.mp4");
+    await service.saveItems([film, episode]);
+    await service.reportProgress({ mediaId: film.id, position: 3, duration: 700 });
+    await service.reportProgress({ mediaId: episode.id, position: 400, duration: 700 });
+    await service.updateSettings({ nearStartSeconds: 0 });
+    const page = await service.continueWatchingPage({ page: { limit: 1 }, text: "first" });
+    expect(page.items[0]?.item.id).toBe(film.id);
+    expect(page.total).toBe(1);
+  });
+});

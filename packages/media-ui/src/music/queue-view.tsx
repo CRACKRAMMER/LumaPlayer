@@ -34,10 +34,8 @@
  * thousand-entry queue costs the same as a five-entry one. `itemHeight` is given
  * rather than estimated: these rows are one line of title plus one line of
  * subtitle, always the same height, and a fixed height means the window never
- * shifts as rows mount. `height` is a prop with a default rather than something
- * measured, because the measured path needs a `ResizeObserver` — which jsdom
- * does not run — so a caller that supplies it gets a list that renders
- * identically in a test and on screen.
+ * shifts as rows mount. A fixed default also works in jsdom. Drawers can opt
+ * into the virtualiser’s ResizeObserver by passing height="fill".
  */
 
 import { Button, EmptyState, VirtualList, cn } from "@luma/ui";
@@ -78,7 +76,24 @@ const QUEUE_VIEWPORT_HEIGHT = 336;
 /** Rows painted beyond the viewport. Four, matching the design system's default. */
 const QUEUE_OVERSCAN = 4;
 
+interface QueueLabels {
+  readonly untitled: string;
+  readonly playing: string;
+  readonly moveUp: (title: string) => string;
+  readonly moveDown: (title: string) => string;
+  readonly remove: (title: string) => string;
+}
+
+const defaultLabels: QueueLabels = {
+  untitled: UNTITLED_TRACK,
+  playing: "Playing",
+  moveUp: (title) => `Move ${title} up`,
+  moveDown: (title) => `Move ${title} down`,
+  remove: (title) => `Remove ${title} from the queue`,
+};
+
 export interface QueueViewProps {
+  readonly labels?: QueueLabels;
   readonly entries: readonly QueueEntryView[];
   /** The entry being played, or `null` when nothing has been started. */
   readonly currentId: string | null;
@@ -95,7 +110,7 @@ export interface QueueViewProps {
    */
   readonly onMove?: (id: string, toIndex: number) => void;
   /** The list's viewport height. Defaults to about six rows. */
-  readonly height?: number;
+  readonly height?: number | "fill";
   /** Accessible name of the list. Defaults to "Play queue". */
   readonly label?: string;
   /** What to show instead of the list when the queue is empty. */
@@ -110,6 +125,7 @@ export function QueueView({
   onRemove,
   onMove,
   height = QUEUE_VIEWPORT_HEIGHT,
+  labels = defaultLabels,
   label = "Play queue",
   emptyState,
   className,
@@ -129,7 +145,7 @@ export function QueueView({
     <div
       data-slot="queue-view"
       data-empty={isEmpty ? "true" : undefined}
-      className={cn("min-w-0", className)}
+      className={cn("min-w-0", height === "fill" && "h-full", className)}
     >
       {isEmpty ? (
         // `EmptyState` from the design system, never a hand-rolled one. The
@@ -149,13 +165,14 @@ export function QueueView({
           items={entries}
           getKey={(entry) => entry.id}
           itemHeight={QUEUE_ROW_HEIGHT}
-          height={height}
+          {...(height === "fill" ? { className: "h-full" } : { height })}
           overscan={QUEUE_OVERSCAN}
           label={label}
         >
           {(entry, index) => (
             <QueueRow
               entry={entry}
+              labels={labels}
               index={index}
               count={entries.length}
               isCurrent={entry.id === currentId}
@@ -171,6 +188,7 @@ export function QueueView({
 }
 
 interface QueueRowProps {
+  readonly labels: QueueLabels;
   readonly entry: QueueEntryView;
   readonly index: number;
   readonly count: number;
@@ -180,19 +198,35 @@ interface QueueRowProps {
   readonly onMove: ((id: string, toIndex: number) => void) | undefined;
 }
 
-function QueueRow({ entry, index, count, isCurrent, onSelect, onRemove, onMove }: QueueRowProps) {
-  const title = entry.title?.trim() ? entry.title : UNTITLED_TRACK;
+function QueueRow({
+  labels,
+  entry,
+  index,
+  count,
+  isCurrent,
+  onSelect,
+  onRemove,
+  onMove,
+}: QueueRowProps) {
+  const title = entry.title?.trim() ? entry.title : labels.untitled;
   const subtitle = entry.subtitle?.trim();
   const duration = entry.duration;
 
   const body = (
     <>
-      <span className="flex min-w-0 flex-col text-left">
-        <span data-slot="queue-row-title" className="truncate text-sm text-text">
+      <span className="flex min-w-0 flex-1 flex-col text-left">
+        <span data-slot="queue-row-title" title={title} className="truncate text-sm text-text">
           {title}
         </span>
-        {subtitle !== undefined && subtitle !== "" ? (
-          <span className="truncate text-xs text-text-muted">{subtitle}</span>
+        {isCurrent || subtitle ? (
+          <span className="flex min-w-0 items-center gap-1.5 text-xs text-text-muted">
+            {isCurrent && (
+              <span data-slot="queue-row-marker" className="shrink-0 font-medium text-accent">
+                {labels.playing}
+              </span>
+            )}
+            {subtitle && <span className="truncate">{subtitle}</span>}
+          </span>
         ) : null}
       </span>
       {duration !== undefined ? (
@@ -217,8 +251,8 @@ function QueueRow({ entry, index, count, isCurrent, onSelect, onRemove, onMove }
       // colour alone is not an indicator for anyone.
       aria-current={isCurrent ? "true" : undefined}
       className={cn(
-        "flex h-full items-center gap-2 px-2",
-        isCurrent ? "bg-surface-hover" : "bg-transparent",
+        "flex h-full items-center gap-0.5 px-1",
+        isCurrent ? "bg-accent/10" : "bg-transparent",
       )}
     >
       {onSelect !== undefined ? (
@@ -239,48 +273,76 @@ function QueueRow({ entry, index, count, isCurrent, onSelect, onRemove, onMove }
         <div className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5">{body}</div>
       )}
 
-      {isCurrent ? (
-        <span data-slot="queue-row-marker" className="shrink-0 text-xs text-accent">
-          Playing
-        </span>
-      ) : null}
-
-      {onMove !== undefined ? (
+      {onMove !== undefined && count > 1 ? (
         <>
           <Button
+            type="button"
             variant="ghost"
-            size="sm"
+            size="icon-md"
             disabled={index === 0}
-            // Named for the screen reader, because "Up" beside a row is
-            // ambiguous out of context and the visible label is deliberately
-            // short to keep the row from turning into a toolbar.
-            aria-label={`Move ${title} up`}
+            title={labels.moveUp(title)}
+            aria-label={labels.moveUp(title)}
             onClick={() => onMove(entry.id, index - 1)}
           >
-            Up
+            <svg
+              viewBox="0 0 24 24"
+              className="size-4"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="m6 15 6-6 6 6" />
+            </svg>
           </Button>
           <Button
+            type="button"
             variant="ghost"
-            size="sm"
+            size="icon-md"
             disabled={index === count - 1}
-            aria-label={`Move ${title} down`}
+            title={labels.moveDown(title)}
+            aria-label={labels.moveDown(title)}
             onClick={() => onMove(entry.id, index + 1)}
           >
-            Down
+            <svg
+              viewBox="0 0 24 24"
+              className="size-4"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
           </Button>
         </>
       ) : null}
-
-      {onRemove !== undefined ? (
+      {onRemove && (
         <Button
+          type="button"
           variant="ghost"
-          size="sm"
-          aria-label={`Remove ${title} from the queue`}
+          size="icon-md"
+          className="hover:text-danger"
+          title={labels.remove(title)}
+          aria-label={labels.remove(title)}
           onClick={() => onRemove(entry.id)}
         >
-          Remove
+          <svg
+            viewBox="0 0 24 24"
+            className="size-4"
+            aria-hidden="true"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          >
+            <path d="M6 6l12 12M6 18 18 6" />
+          </svg>
         </Button>
-      ) : null}
+      )}
     </div>
   );
 }

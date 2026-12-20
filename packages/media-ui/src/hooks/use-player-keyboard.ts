@@ -83,6 +83,14 @@ export function usePlayerKeyboard(options: PlayerKeyboardOptions): void {
     if (node === null) return;
 
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (
+        typeof document !== "undefined" &&
+        document.querySelector(
+          'dialog[open],[role="dialog"]:not([data-state="closed"]),[role="alertdialog"],[role="menu"]',
+        )
+      )
+        return;
       const focused = typeof document === "undefined" ? null : document.activeElement;
       const command = resolvePlayerCommand({
         key: event.key,
@@ -144,10 +152,7 @@ function runCommand(
       // every player that has ever existed. The controller remembers the volume
       // from before the mute, so unmuting restores it and then the step applies.
       if (muted) invoke(() => controller.setMuted(false), "unmute");
-      invoke(
-        () => controller.setVolume(clampVolume(volume + command.delta)),
-        "volume-by",
-      );
+      invoke(() => controller.setVolume(clampVolume(volume + command.delta)), "volume-by");
       return;
     }
 

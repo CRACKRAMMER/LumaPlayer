@@ -2,7 +2,9 @@
 
 # Luma
 
-一个本地音视频播放器和媒体库：**在浏览器里是可安装的 PWA**，**在桌面端是 Tauri 2 应用**。两者共用同一套代码，平台之间的差异交给适配器处理，而不是假装差异不存在。
+音频和视频使用独立节点，共用队列。通用控制条通过 PrismDesign 本地归档接入，详见[内核与控制条](docs/PLAYER_V1.zh-CN.md#播放内核与控制条)。
+
+一个本地音视频播放器和媒体库：**Web/PWA 与 Android、Windows、macOS、Linux 的 Tauri 2 应用**共用播放内核和界面。Android 首版通过系统文件选择器授权的文件句柄或 File/Blob 播放；桌面端使用原生路径注册和媒体工具。各端实际验证范围见[首版重构说明](docs/PLAYER_V1.zh-CN.md)。
 
 Luma 播放的是你本来就有的东西。没有账号，没有上传，没有遥测，也没有任何一个会带上文件名的网络请求。
 
@@ -20,19 +22,17 @@ apps/desktop┘
 
 ## 状态
 
-截至 2026-09-12，如实记录。持续更新的进度见 [`PROJECT_STATUS.zh-CN.md`](PROJECT_STATUS.zh-CN.md)，汇总清单见 [`docs/KNOWN_LIMITATIONS.zh-CN.md`](docs/KNOWN_LIMITATIONS.zh-CN.md)。
+2026-12-20 本地候选版本。详见[已知限制](docs/KNOWN_LIMITATIONS.zh-CN.md)。
 
-|                        | 状态                                                                        |
-| ---------------------- | --------------------------------------------------------------------------- |
-| `pnpm verify`          | ✅ lint、typecheck、styles，**145 文件 / 3 209 测试**                        |
-| `pnpm test:e2e`        | ✅ 真实 Chromium 中 **17 个测试**，包含真实的 H.264 播放                     |
-| `cargo test --workspace` | ✅ **173 个测试**，不依赖 Tauri，无需 GUI 即可运行                         |
-| Web 构建               | ✅ 生产构建由 Playwright 起服务并驱动                                        |
-| 桌面构建               | ✅ 前端可构建、Rust workspace 可编译；**安装包 NOT VERIFIED**                |
-| Windows / macOS        | ⚠️ **NOT VERIFIED** —— 没有可测试的机器                                      |
-| Firefox / WebKit       | ⚠️ **NOT VERIFIED** —— 只装了 Chromium                                       |
-
-在 Arch Linux x86_64 上完成验证。本仓库不做任何它无法实际验证的平台声明。
+| 检查项 | 范围 |
+| --- | --- |
+| `pnpm verify` | GitHub 归档校验、ESLint、类型、样式与单元测试 |
+| `pnpm test:e2e` | Chromium 真实播放、文件句柄、窄屏、字幕、队列与播放工具 |
+| `cargo test --workspace --locked` | 在 `src-tauri` 下运行 Rust 工作区测试 |
+| Linux | Arch Linux x86_64，KDE Wayland，AppImage |
+| Android | [本地签名的 ARM64 与 x86_64 通用 APK](releases/README.md)，待 ARM64 真机验证 |
+| Windows 与 macOS | 已配置构建工作流，仍需验证安装及播放 |
+| Firefox 和 Safari | Firefox 153 通过窄屏导航与 WebM 播放抽查，Safari 未验证 |
 
 ---
 
@@ -61,7 +61,7 @@ pnpm desktop:dev      # 运行 Tauri 应用（会打开一个窗口）
 ### 验证
 
 ```bash
-pnpm verify           # lint + typecheck + styles:check + test
+pnpm verify           # verify:prism + lint + typecheck + styles:check + test
 pnpm test:e2e         # Playwright —— 需要先执行 `pnpm fixtures`（见下）
 ```
 
@@ -134,8 +134,8 @@ media-core  ←  library-core  ←  platform storage adapters  ←  apps
 | `pnpm desktop:dev`    | `tauri dev` —— 桌面窗口。                                            |
 | `pnpm desktop:build`  | 构建桌面端前端。加 `pnpm --filter @luma/desktop tauri:build` 出安装包。|
 | `pnpm build`          | 依次构建各 package、web、showcase。                                  |
-| `pnpm verify`         | `lint && typecheck && styles:check && test`。验证关卡。              |
-| `pnpm test`           | Vitest —— 六个项目共 145 个文件。                                    |
+| `pnpm verify`         | `verify:prism && lint && typecheck && styles:check && test`。验证关卡。              |
+| `pnpm test`           | Vitest，覆盖六个项目。                                    |
 | `pnpm test:e2e`       | Playwright，在真实浏览器里驱动已构建的应用。                          |
 | `pnpm fixtures`       | 用 ffmpeg 生成 E2E 媒体素材。                                        |
 | `pnpm styles:check`   | 用真实的 Tailwind 编译器编译设计系统的样式表。                        |
@@ -158,13 +158,10 @@ media-core  ←  library-core  ←  platform storage adapters  ←  apps
 | [`docs/DEVELOPMENT.zh-CN.md`](docs/DEVELOPMENT.zh-CN.md)       | 工具链，以及 TypeScript 7 是 Go 二进制这件事逼出来的决定。           |
 | [`docs/PACKAGING.zh-CN.md`](docs/PACKAGING.zh-CN.md)           | Web 与桌面产物的构建与分发。                                        |
 | [`docs/KNOWN_LIMITATIONS.zh-CN.md`](docs/KNOWN_LIMITATIONS.zh-CN.md) | 缺什么、什么没验证过、什么是故意不做的。                      |
-| [`docs/FINAL_REPORT.zh-CN.md`](docs/FINAL_REPORT.zh-CN.md)     | 以上全部的浓缩版——架构、媒体支持、性能、测试、限制与后续工作。       |
-| [`PROJECT_STATUS.zh-CN.md`](PROJECT_STATUS.zh-CN.md)           | 已完成、进行中、以及刻意不做的事。                                   |
-| [`project.md`](project.md)                                     | **项目最初的中文需求文档**（历史文档，不是当前实现说明）。           |
 
 ### 中文术语约定
 
-中文文档里，标识符——package 名、类型名、函数名、变量名、文件名、命令、配置项——一律保留英文原样；概念性词汇按下表统一。这套译名优先沿用 [`project.md`](project.md) 中已有的说法，而不是从英文回译。
+中文文档里，标识符——package 名、类型名、函数名、变量名、文件名、命令、配置项——一律保留英文原样；概念性词汇按下表统一。
 
 | 英文                    | 中文               | 英文                     | 中文             |
 | ----------------------- | ------------------ | ------------------------ | ---------------- |
@@ -188,7 +185,7 @@ media-core  ←  library-core  ←  platform storage adapters  ←  apps
 | NOT VERIFIED            | NOT VERIFIED（未验证） | deliberately absent  | 故意不做         |
 | built but not connected | 已实现但没接线     | Showcase                 | Showcase         |
 
-`NOT VERIFIED` 保留英文字面，因为 [`project.md`](project.md) § 八十一 明确要求用这个标记记录未能验证的平台。
+`NOT VERIFIED` 表示尚未在对应平台验证。
 
 ---
 

@@ -1,0 +1,51 @@
+[data-slot="player-screen"] [data-pd-media] {
+  --pd-media-accent: #bba2ff;
+  --pd-media-on-accent: #22183c;
+}
+
+[data-slot="player-screen"] [data-slot="player-surface"] {
+  position: relative;
+  container-type: size;
+  overflow: hidden;
+}
+
+[data-fit="cover"] [data-slot="player-surface"] video {
+  object-fit: cover;
+}
+[data-fit="fill"] [data-slot="player-surface"] video {
+  object-fit: fill;
+}
+
+[data-rotation="180"] [data-slot="player-surface"] video {
+  transform: rotate(180deg);
+}
+[data-rotation="90"] {
+  --luma-turn: 90deg;
+}
+[data-rotation="270"] {
+  --luma-turn: 270deg;
+}
+:is([data-rotation="90"], [data-rotation="270"]) [data-slot="player-surface"] video {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100cqh;
+  height: 100cqw;
+  transform: translate(-50%, -50%) rotate(var(--luma-turn));
+}
+
+/* Leave room for transport and fullscreen even on small touch screens. */
+@container (max-width: 23rem) {
+  [data-slot="player-screen"] [data-pd-media] [data-slot="media-volume"] input {
+    display: none;
+  }
+}
+@container (max-width: 19.5rem) {
+  [data-slot="player-screen"] [data-pd-media] [data-slot="media-actions"] {
+    justify-content: center;
+    gap: 1px;
+  }
+  [data-slot="player-screen"] [data-pd-media] [data-slot="media-actions"] > span:empty {
+    display: none;
+  }
+}

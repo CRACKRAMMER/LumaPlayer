@@ -50,7 +50,7 @@
 import type { HistoryEntry } from "../history";
 import type { LibraryFolder } from "../library-folder";
 import type { LibraryItem } from "../media-item";
-import type { PlaybackProgress } from "../progress";
+import type { PlaybackProgress, ProgressRules } from "../progress";
 import type { PlaylistDocument, PlaylistSummary } from "../playlist";
 import type { LibrarySettingsPatch, SettingsRecord } from "../settings/settings";
 import type { Page, PageRequest } from "./paging";
@@ -64,6 +64,9 @@ export interface ContinueWatchingEntry {
 
 /** Options for the joined Continue Watching read. */
 export interface ContinueWatchingOptions {
+  readonly rules?: ProgressRules;
+  readonly text?: string;
+  readonly sort?: LibraryItemQuery["sort"];
   /** Omit rows whose item a scan could not find. Defaults to `true`. */
   readonly excludeMissing?: boolean;
   readonly page?: PageRequest;

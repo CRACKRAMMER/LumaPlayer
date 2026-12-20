@@ -183,7 +183,9 @@ function countingFactory(): { factory: IDBFactory; opens: () => number } {
   return { factory, opens: () => count };
 }
 
-async function failureFrom(run: Promise<unknown>): Promise<{ kind: string; retryable: boolean; message: string }> {
+async function failureFrom(
+  run: Promise<unknown>,
+): Promise<{ kind: string; retryable: boolean; message: string }> {
   try {
     await run;
   } catch (error) {
@@ -210,11 +212,7 @@ describe("items", () => {
 
   it("resolves a batch in the order it was asked for, dropping what is not there", async () => {
     const library = repository();
-    const [a, b, c] = [
-      item("/media/a.mkv"),
-      item("/media/b.mkv"),
-      item("/media/c.mkv"),
-    ];
+    const [a, b, c] = [item("/media/a.mkv"), item("/media/b.mkv"), item("/media/c.mkv")];
     await library.upsertItems([a, b, c]);
 
     expect(idsOf(await library.getItems([c.id, "gone", a.id]))).toEqual([c.id, a.id]);
@@ -299,9 +297,7 @@ describe("items", () => {
 
   it("reports the total of the matches, not of the page", async () => {
     const library = repository();
-    await library.upsertItems(
-      Array.from({ length: 5 }, (_, index) => item(`/media/${index}.mkv`)),
-    );
+    await library.upsertItems(Array.from({ length: 5 }, (_, index) => item(`/media/${index}.mkv`)));
 
     const first = await library.listItems({ page: { limit: 2 } });
     expect(first.items.length).toBe(2);
@@ -453,7 +449,10 @@ describe("progress", () => {
 
     for (const [sort, expected] of orders) {
       const page = await library.listProgress({ sort });
-      expect(page.items.map((row) => row.mediaId), sort).toEqual(expected);
+      expect(
+        page.items.map((row) => row.mediaId),
+        sort,
+      ).toEqual(expected);
     }
   });
 });
@@ -500,6 +499,24 @@ describe("continue watching", () => {
     // Newest first, so the missing one leads — the option exists for the view
     // that wants to show the user what an unmounted drive cost them.
     expect(idsOf(included.items.map((row) => row.item))).toEqual([gone.id, here.id]);
+  });
+
+  it("applies the user resume threshold and text filter before paging", async () => {
+    const library = repository();
+    const here = item("/media/Here.mkv");
+    const other = item("/media/Elsewhere.mkv");
+    await library.upsertItems([here, other]);
+    await library.putProgress([
+      progress({ mediaId: here.id, position: 2, duration: 600, lastPlayedAt: 10 }),
+      progress({ mediaId: other.id, lastPlayedAt: 20 }),
+    ]);
+    const page = await library.listContinueWatching({
+      rules: { completionThreshold: 0.95, nearStartSeconds: 0, nearStartRatio: 0.02 },
+      text: here.metadata.title,
+      page: { limit: 1 },
+    });
+    expect(page.items[0]?.item.id).toBe(here.id);
+    expect(page.total).toBe(1);
   });
 
   it("pages the joined rows", async () => {
@@ -648,7 +665,10 @@ describe("playlists", () => {
 
     for (const [sort, expected] of orders) {
       const page = await library.listPlaylists({ sort });
-      expect(page.items.map((row) => row.name), sort).toEqual(expected);
+      expect(
+        page.items.map((row) => row.name),
+        sort,
+      ).toEqual(expected);
     }
   });
 });

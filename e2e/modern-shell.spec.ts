@@ -5,6 +5,32 @@ import { dropFiles, fixture, mediaElement, readManifest, watchConsole } from "./
 const BASE = "http://localhost:4173";
 
 test.describe("the modern shell", () => {
+  test("keeps video visible in the listening layout on a portrait screen", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(BASE);
+    await dropFiles(page, [await fixture("direct-play.mp4")]);
+
+    const layout = page.locator('[data-slot="player-layout"]');
+    await expect(layout).toHaveAttribute("data-preset", "listening");
+    const stage = layout.locator('[data-slot="player-layout-media"]');
+    await expect(stage.locator("video")).toBeVisible();
+    await expect(layout.getByRole("button", { name: "Fullscreen" })).toBeVisible();
+    const stageBox = await stage.boundingBox();
+    expect(stageBox).not.toBeNull();
+    expect(Math.abs((stageBox?.width ?? 0) - (stageBox?.height ?? 0))).toBeLessThan(8);
+
+    await page.getByRole("button", { name: "More" }).click();
+    const mediaWidth = page.getByRole("slider", { name: "Video size" });
+    await expect(mediaWidth).toBeVisible();
+    await mediaWidth.press("ArrowRight");
+    await expect(mediaWidth).toHaveValue("59");
+    expect((await stage.boundingBox())?.width).toBeGreaterThan(stageBox?.width ?? 0);
+
+    await page.getByRole("button", { name: "Theater" }).click();
+    await expect(layout).toHaveAttribute("data-preset", "theater");
+    await expect(stage.locator("video")).toBeVisible();
+  });
+
   test("navigates sidebar views, toggles language at runtime, and opens Command Palette", async ({
     page,
   }) => {
@@ -32,6 +58,13 @@ test.describe("the modern shell", () => {
     await expect(
       page.getByRole("heading", { level: 2, name: "设置与诊断", exact: true }),
     ).toBeVisible();
+
+    const diagnostics = page.locator('[data-slot="playback-diagnostics"]');
+    await expect(diagnostics.getByText("视频编码")).toBeVisible();
+    await expect(diagnostics.getByText("H264", { exact: false })).toBeVisible();
+    await diagnostics.getByText("系统集成与运行环境").click();
+    await expect(diagnostics.getByText("系统媒体键")).toBeVisible();
+    await expect(diagnostics).not.toContainText("directoryScanning");
 
     await page.reload();
     await sidebar.getByRole("button", { name: "设置与诊断" }).waitFor();
@@ -66,7 +99,9 @@ test.describe("the modern shell", () => {
     await expect(page.locator('[data-slot="mini-player-bar"]')).toHaveCount(0);
 
     await page.getByRole("button", { name: "Back to library" }).click();
-    await expect(page.getByRole("heading", { level: 2, name: "Library", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Library", exact: true }),
+    ).toBeVisible();
 
     const miniBar = page.locator('[data-slot="mini-player-bar"]');
     await expect(miniBar).toBeVisible();

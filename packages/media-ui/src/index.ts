@@ -269,6 +269,8 @@ export type {
 
 // --- music mode ---
 export { AlbumArt, safeArtworkUrl } from "./music/album-art";
+export { PlayerLayout } from "./player/player-layout";
+export type { PlayerLayoutPreset, PlayerLayoutProps } from "./player/player-layout";
 export type { AlbumArtProps, AlbumArtSize } from "./music/album-art";
 export { NowPlaying, UNTITLED_TRACK, describeTrack } from "./music/now-playing";
 export type { NowPlayingProps, TrackDescription } from "./music/now-playing";

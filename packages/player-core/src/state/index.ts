@@ -50,7 +50,7 @@ import {
 } from "@luma/media-core";
 
 /**
- * The nine states, as named by the brief (§ 十 of project.md).
+ * The nine playback states.
  *
  * A plain union of the *names* is exported alongside the state union so that
  * exhaustive switches over a status — which do not need the payload — stay

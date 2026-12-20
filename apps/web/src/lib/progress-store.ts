@@ -63,6 +63,7 @@ export function createLibraryProgressStore(
   now: () => number = () => Date.now(),
 ): resume.ProgressStore {
   return {
+    usesResumeOffers: true,
     async get(sourceId: string): Promise<resume.WatchProgress | undefined> {
       const offer = await library.resumeOffer(sourceId);
       if (offer === undefined) return undefined;

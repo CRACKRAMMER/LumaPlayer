@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { HistoryEntry } from "@luma/library-core";
 import type { MediaSource } from "@luma/media-core";
 import { Button, EmptyState, SearchField, Switch } from "@luma/ui";
 
 import { PlayCircleIcon, TrashIcon } from "../components/icons";
+import { LibraryPagination, LIBRARY_PAGE_SIZE } from "../components/library-pagination";
 import { useI18n } from "../lib/i18n";
 import type { LumaSession } from "../lib/session";
 
@@ -14,36 +15,43 @@ export interface HistoryScreenProps {
 }
 
 export function HistoryScreen({ session, onPlaySource }: HistoryScreenProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [replayable, setReplayable] = useState<ReadonlySet<string>>(new Set());
+  const token = useRef(0);
   const [entries, setEntries] = useState<readonly HistoryEntry[]>([]);
   const [recordingEnabled, setRecordingEnabled] = useState(true);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
 
   const reload = useCallback(async (): Promise<void> => {
+    const current = ++token.current;
     const [list, privacy] = await Promise.all([
-      session.library.history({ page: { limit: 250 } }),
+      session.library.historyPage({ text: search, page: { limit: LIBRARY_PAGE_SIZE, offset } }),
       session.library.historySettings(),
     ]);
-    setEntries(list);
+    const items = await session.library.itemsById([
+      ...new Set(list.items.map((entry) => entry.mediaId)),
+    ]);
+    if (current !== token.current) return;
+    if (list.items.length === 0 && offset > 0) {
+      setOffset(Math.max(0, offset - LIBRARY_PAGE_SIZE));
+      return;
+    }
+    setReplayable(
+      new Set(items.filter((item) => item.missingAt === undefined).map((item) => item.id)),
+    );
+    setTotal(list.total);
+    setEntries(list.items);
     setRecordingEnabled(privacy.recordNewPlays);
     setLoading(false);
-  }, [session.library]);
+  }, [session.library, search, offset]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- awaits repository read
     void reload();
   }, [reload]);
-
-  const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (query === "") return entries;
-    return entries.filter(
-      (entry) =>
-        entry.title.toLowerCase().includes(query) ||
-        (entry.artist?.toLowerCase().includes(query) ?? false),
-    );
-  }, [entries, search]);
 
   const handleToggleRecording = async (enabled: boolean): Promise<void> => {
     setRecordingEnabled(enabled);
@@ -78,13 +86,28 @@ export function HistoryScreen({ session, onPlaySource }: HistoryScreenProps) {
             />
             <span>{t.history.recordingEnabled}</span>
           </label>
-          {entries.length > 0 ? (
+          {entries.length > 0 && search === "" ? (
             <Button
               type="button"
               size="sm"
               variant="ghost"
               onClick={() => {
-                void session.library.clearHistory().then(() => reload());
+                void session.platform.dialogs
+                  .confirm({
+                    title: t.history.clearAll,
+                    message:
+                      locale === "zh-CN"
+                        ? "清除所有播放历史？这不会删除续播进度。"
+                        : "Clear all history? Resume positions will be kept.",
+                    confirmLabel: t.actions.confirm,
+                    destructive: true,
+                  })
+                  .then(async (confirmed) => {
+                    if (!confirmed) return;
+                    await session.library.clearHistory();
+                    if (offset === 0) await reload();
+                    else setOffset(0);
+                  });
               }}
               className="gap-1.5 text-danger"
             >
@@ -101,24 +124,31 @@ export function HistoryScreen({ session, onPlaySource }: HistoryScreenProps) {
         </div>
       ) : null}
 
-      {entries.length > 0 ? (
+      {entries.length > 0 || search !== "" ? (
         <div className="max-w-md">
           <SearchField
             value={search}
-            onValueChange={setSearch}
+            onValueChange={(next) => {
+              setOffset(0);
+              setSearch(next);
+            }}
             placeholder={t.history.searchPlaceholder}
             aria-label={t.history.searchPlaceholder}
           />
         </div>
       ) : null}
 
-      {loading ? null : filtered.length === 0 ? (
+      <LibraryPagination offset={offset} total={total} onChange={setOffset} />
+      {loading ? null : entries.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border bg-surface/60 px-6 py-14">
-          <EmptyState title={t.history.emptyTitle} description={t.history.emptyBody} />
+          <EmptyState
+            title={search ? t.library.noMatchesTitle : t.history.emptyTitle}
+            description={search ? t.library.noMatchesBody : t.history.emptyBody}
+          />
         </div>
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
-          {filtered.map((entry) => {
+          {entries.map((entry) => {
             const canReplay = session.sourceForId(entry.mediaId) !== undefined;
             return (
               <li
@@ -150,7 +180,7 @@ export function HistoryScreen({ session, onPlaySource }: HistoryScreenProps) {
                     size="sm"
                     variant="secondary"
                     onClick={() => void handleReplay(entry)}
-                    disabled={!canReplay && entry.origin !== "library"}
+                    disabled={!canReplay && !replayable.has(entry.mediaId)}
                     className="gap-1.5"
                   >
                     <PlayCircleIcon className="size-4" />

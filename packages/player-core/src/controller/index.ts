@@ -79,7 +79,6 @@ import {
   NO_AB_REPEAT,
   abLoopTarget,
   clearAbRepeat,
-  isAbActive,
   setAbEnd,
   setAbStart,
   type AbRepeat,
@@ -131,6 +130,8 @@ export type SubtitleSlot = "primary" | "secondary";
 
 export interface PlayerControllerOptions {
   readonly engine: PlaybackEngine;
+  /** Called before every load, including ended, queue jumps and history. */
+  readonly prepareEngine?: (source: MediaSource) => Promise<void>;
   /**
    * Where watch positions are kept. Omit to disable resume entirely.
    *
@@ -218,12 +219,18 @@ export class PlayerController {
   /** Guards the A-B loop against issuing a second seek while one is in flight. */
   private abSeekPending = false;
   private pendingResume: PendingResume | undefined;
+  // A queue cursor moves before a slow engine swap finishes. Progress belongs
+  // to the source already loaded, even while another row is selected.
+  private loadedSource: MediaSource | undefined;
   /** Bumped per load, so a slow resume lookup cannot clobber a newer load. */
   private loadToken = 0;
+  private preparationError: PlaybackState | undefined;
+  private readonly prepareEngine: PlayerControllerOptions["prepareEngine"];
   private destroyed = false;
 
   constructor(options: PlayerControllerOptions) {
     this.engine = options.engine;
+    this.prepareEngine = options.prepareEngine;
     this.store = options.progressStore;
     this.now = options.now ?? (() => Date.now());
     this.capacity = options.historyCapacity ?? DEFAULT_HISTORY_CAPACITY;
@@ -235,7 +242,7 @@ export class PlayerController {
   // --- Reads ---------------------------------------------------------------
 
   getState(): PlaybackState {
-    return this.engine.getState();
+    return this.preparationError ?? this.engine.getState();
   }
 
   getQueue(): PlaybackQueue {
@@ -341,13 +348,12 @@ export class PlayerController {
   /**
    * Replace the queue and start playing its first entry.
    *
-   * Entries are taken as given: the caller is responsible for unique ids,
-   * because the caller is what knows what an entry *is* — a file, a stream, a
-   * playlist row — and therefore which two of them are the same thing.
+   * Repeated ids refer to the same row. A playlist can repeat a source by
+   * assigning distinct ids to each occurrence.
    */
   async loadQueue(
     entries: readonly QueueEntry[],
-    options: { startAtId?: string } = {},
+    options: { startAtId?: string; autoplay?: boolean } = {},
   ): Promise<void> {
     this.queue = createQueue(entries, {
       // Repeat and shuffle are user preferences about *how* to play, so they
@@ -358,7 +364,26 @@ export class PlayerController {
       ...(options.startAtId === undefined ? {} : { startAtId: options.startAtId }),
     });
     this.emitQueueChanged();
-    await this.playCurrent();
+    await this.playCurrent(options.autoplay);
+  }
+
+  /** Select a single file without losing the rest of the queue. */
+  async openEntry(entry: QueueEntry, autoplay = this.autoplayEnabled): Promise<void> {
+    this.assertAlive();
+    if (this.queue.entries.some((row) => row.id === entry.id)) {
+      // A retry may refer to a new file object with the same identity.
+      this.queue = {
+        ...this.queue,
+        entries: this.queue.entries.map((row) =>
+          row.id === entry.id ? { ...row, ...entry } : row,
+        ),
+      };
+    } else {
+      this.queue = enqueueNextEntries(this.queue, entry);
+    }
+    this.queue = jumpQueueTo(this.queue, entry.id);
+    this.emitQueueChanged();
+    await this.playCurrent(autoplay);
   }
 
   /** Add to the end of the queue. Starts playing only if nothing was current. */
@@ -371,8 +396,10 @@ export class PlayerController {
 
   /** Insert directly after the current entry — "play next". */
   enqueueNext(entries: QueueEntry | readonly QueueEntry[]): void {
+    const before = this.queue.currentId;
     this.queue = enqueueNextEntries(this.queue, entries);
     this.emitQueueChanged();
+    if (this.queue.currentId !== before) void this.playCurrent();
   }
 
   /**
@@ -470,6 +497,8 @@ export class PlayerController {
 
   async stop(): Promise<void> {
     this.assertAlive();
+    this.loadToken++;
+    this.pendingResume = undefined;
     await this.engine.stop();
   }
 
@@ -756,16 +785,10 @@ export class PlayerController {
     const position = await this.resumePositionFor(source);
     // A slow store read must not finish after the user has moved on and drag
     // playback back to what they abandoned.
-    if (token !== this.loadToken) return;
+    if (token !== this.loadToken || this.destroyed) return;
 
     this.rememberDeparturePoint();
-    this.history = pushHistory(
-      this.history,
-      { source, position, openedAt: this.now() },
-      this.capacity,
-    );
-
-    await this.load(source, position, options.autoplay ?? this.autoplayEnabled);
+    await this.load(source, position, options.autoplay ?? this.autoplayEnabled, true);
   }
 
   // --- Lifecycle -----------------------------------------------------------
@@ -813,6 +836,7 @@ export class PlayerController {
       return;
     }
 
+    this.preparationError = undefined;
     this.engine = engine;
     this.engineOff = engine.subscribe((event) => this.onEngineEvent(event));
 
@@ -839,6 +863,7 @@ export class PlayerController {
   async destroy(): Promise<void> {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.loadToken++;
 
     await this.flushProgress();
     this.engineOff();
@@ -863,9 +888,60 @@ export class PlayerController {
    * of the three paths that load something (queue advance, history navigation,
    * direct open).
    */
-  private async load(source: MediaSource, position: number, autoplay: boolean): Promise<void> {
+  private async load(
+    source: MediaSource,
+    position: number,
+    autoplay: boolean,
+    addToHistory = false,
+  ): Promise<void> {
+    const token = this.loadToken;
+    if (this.prepareEngine) {
+      try {
+        await this.prepareEngine(source);
+      } catch (error) {
+        if (this.destroyed || token !== this.loadToken) return;
+        // Construction can fail before there is a live engine to report a state.
+        const previous = this.getState();
+        const failure =
+          error instanceof MediaError
+            ? error
+            : new MediaError("unknown", "The playback engine could not be prepared.", {
+                cause: error,
+              });
+        this.preparationError = {
+          status: "error",
+          source,
+          error: failure,
+          retryable: isRetryable(failure),
+        };
+        this.emitter.emit("state-changed", {
+          previous,
+          state: this.preparationError,
+          reason: "engine-unavailable",
+        });
+        this.reportLoadFailure(failure);
+        return;
+      }
+      if (this.destroyed || token !== this.loadToken) return;
+    }
+    if (addToHistory) {
+      this.history = pushHistory(
+        this.history,
+        { source, position, openedAt: this.now() },
+        this.capacity,
+      );
+    }
+    if (this.loadedSource?.id !== source.id) {
+      this.clearAbRepeat();
+      this.audioTrackId = null;
+      this.primarySubtitleId = null;
+      this.secondarySubtitleId = null;
+    }
+    this.loadedSource = source;
+    this.preparationError = undefined;
     this.emitter.emit("source-changed", { source });
-    this.pendingResume = position > 0 ? { sourceId: source.id, position } : undefined;
+    if (this.destroyed || token !== this.loadToken) return;
+    this.pendingResume = addToHistory && position > 0 ? { sourceId: source.id, position } : undefined;
 
     try {
       await this.engine.load(source, {
@@ -881,14 +957,20 @@ export class PlayerController {
       // rejection there is an unhandled promise rejection, which is a console
       // error the user can do nothing about. The state machine is already in
       // `error` (the engine put it there), so the UI has what it needs.
-      this.reportLoadFailure(error);
+      if (!this.destroyed && token === this.loadToken) this.reportLoadFailure(error);
     }
   }
 
   /** Play whatever entry is current, or stop when the queue is empty. */
-  private async playCurrent(): Promise<void> {
+  private async playCurrent(autoplay = this.autoplayEnabled): Promise<void> {
     const entry = currentEntry(this.queue);
     if (entry === undefined) {
+      this.loadToken++;
+      this.loadedSource = undefined;
+      this.pendingResume = undefined;
+      this.preparationError = undefined;
+      this.clearAbRepeat();
+      this.emitter.emit("source-changed", { source: undefined });
       // A failed stop has nowhere to go: there is nothing to play, nothing was
       // requested, and the engine is being torn down or already is. Logged so
       // it is not silent, and not surfaced as an error the user cannot act on.
@@ -899,12 +981,13 @@ export class PlayerController {
       });
       return;
     }
-    await this.openSource(entry.source, { autoplay: this.autoplayEnabled });
+    await this.openSource(entry.source, { autoplay });
   }
 
   private async restoreHistoryEntry(): Promise<void> {
     const entry = historyCurrent(this.history);
     if (entry === undefined) return;
+    this.loadToken++;
     await this.load(entry.source, entry.position, this.autoplayEnabled);
   }
 
@@ -1105,17 +1188,27 @@ export class PlayerController {
     const pending = this.pendingResume;
     if (pending === undefined) return;
     this.pendingResume = undefined;
+    if (pending.sourceId !== this.loadedSource?.id) return;
+    // An explicit library offer already uses the user's completion threshold.
+    if (this.store?.usesResumeOffers && pending.position < duration) return;
     if (!isCompleted(duration, pending.position)) return;
-    void this.engine.seek(0);
+    void this.engine.seek(0).catch(() => log.warn("resume correction failed"));
   }
 
   private async onEnded(): Promise<void> {
-    await this.recordCompletion();
+    const token = this.loadToken;
+    const source = this.loadedSource;
+    this.recordCompletion();
+    if (!source || this.destroyed || token !== this.loadToken) return;
 
     // An A-B section does not outlive the item it was marked in. Carrying it
     // over would apply timestamps the user chose in one media to another, and
     // the loop would jump somewhere they never asked for.
-    if (isAbActive(this.abRepeat)) this.clearAbRepeat();
+    this.clearAbRepeat();
+    if (currentEntry(this.queue)?.source.id !== source.id) {
+      this.emitter.emit("ended", { source });
+      return;
+    }
 
     const result = advanceQueue(this.queue, "auto");
     if (result.entry === undefined) {
@@ -1128,14 +1221,19 @@ export class PlayerController {
     this.queue = result.queue;
     this.emitQueueChanged();
     this.emitter.emit("queue-entry-changed", { index: currentPosition(this.queue) });
+    if (this.destroyed || token !== this.loadToken) return;
 
     // Repeat-one of a *finite* item seeks and plays rather than reloading: the
     // bytes are already decoded, and reloading a large local file flashes black
     // while the container is re-read. A live stream has no start to seek to, so
     // that case reloads instead.
     if (result.reason === "repeat-one" && !isLiveState(this.getState())) {
-      await this.engine.seek(0);
-      await this.engine.play();
+      try {
+        await this.engine.seek(0);
+        if (!this.destroyed && token === this.loadToken) await this.engine.play();
+      } catch (error) {
+        if (!this.destroyed && token === this.loadToken) this.reportLoadFailure(error);
+      }
       return;
     }
 
@@ -1172,7 +1270,7 @@ export class PlayerController {
 
   private maybeRecordProgress(position: number, duration: number): void {
     if (this.store === undefined) return;
-    const sourceId = this.activeSourceId();
+    const sourceId = this.loadedSource?.id;
     if (sourceId === undefined) return;
     if (!shouldRecordProgress(position, this.lastWritten.get(sourceId))) return;
 
@@ -1180,9 +1278,9 @@ export class PlayerController {
     this.write(playbackProgress(sourceId, position, duration, this.now()));
   }
 
-  private async recordCompletion(): Promise<void> {
+  private recordCompletion(): void {
     if (this.store === undefined) return;
-    const sourceId = this.activeSourceId();
+    const sourceId = this.loadedSource?.id;
     if (sourceId === undefined) return;
 
     const duration = durationOf(this.getState());
@@ -1190,18 +1288,6 @@ export class PlayerController {
 
     this.lastWritten.set(sourceId, duration);
     this.write(completedProgress(sourceId, duration, this.now()));
-  }
-
-  /**
-   * Which source progress should be attributed to.
-   *
-   * The queue's current entry, or — when a source was opened directly and the
-   * queue is empty or elsewhere — whatever the history says is current. Without
-   * the fallback, a file opened from a dialog would never remember its
-   * position.
-   */
-  private activeSourceId(): string | undefined {
-    return currentEntry(this.queue)?.source.id ?? historyCurrent(this.history)?.source.id;
   }
 
   /**

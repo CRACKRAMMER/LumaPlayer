@@ -59,6 +59,12 @@ describe("construction", () => {
     expect(currentEntry(queue)?.id).toBe("a");
   });
 
+  it("keeps a usable cursor when an initial list repeats ids or omits its start entry", () => {
+    const queue = createQueue(queueOf("a", "a", "b"), { startAtId: "gone" });
+    expect(queue.currentId).toBe("a");
+    expect(queue.entries.map((row) => row.id)).toEqual(["a", "b"]);
+  });
+
   it("honours startAtId", () => {
     expect(createQueue(queueOf("a", "b", "c"), { startAtId: "c" }).currentId).toBe("c");
   });

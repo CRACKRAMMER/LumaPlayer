@@ -316,6 +316,24 @@ describe("WebPlaybackEngine loading", () => {
     expect(h.engine.getState().status).toBe("playing");
   });
 
+  it("ignores an autoplay rejection from a superseded source", async () => {
+    const h = harness();
+    let refuse = (_: unknown): void => {};
+    const first = new Promise<void>((_, reject) => {
+      refuse = reject;
+    });
+    vi.spyOn(h.element, "play").mockImplementationOnce(() => first);
+    await h.engine.load(urlSource(FILM, { origin: "url" }), { autoplay: true });
+    await h.engine.load(urlSource("https://example.com/b.mp4", { origin: "url" }), {
+      autoplay: true,
+    });
+    h.element.emitMetadata({ duration: 120 });
+    refuse(notAllowedError());
+    await settle();
+    expect(h.engine.getState().status).toBe("playing");
+    expect(payloadOf(h.events, "error")).toBeUndefined();
+  });
+
   it("reports a refused autoplay on the event stream without failing the load", async () => {
     const h = harness();
     h.element.playRejection = notAllowedError();
@@ -375,13 +393,45 @@ describe("the local source resolver", () => {
     };
   }
 
-  it("is not consulted at all when no resolver was supplied", async () => {
+  it("plays granted handles without a desktop resolver and releases their object URLs", async () => {
     const h = harness();
-
     await expect(h.engine.load(PATH)).rejects.toThrow(/desktop app/);
+    const revoke = vi.spyOn(URL, "revokeObjectURL");
+    await h.engine.load(fileHandleSource(fakeHandle(), { origin: "picker" }));
+    const url = h.element.src;
+    expect(url).toMatch(/^blob:/);
+    await h.engine.destroy();
+    expect(revoke).toHaveBeenCalledWith(url);
+  });
+
+  it("does not let a slow file handle revoke a newer selection", async () => {
+    const h = harness({ resolveLocalSource: () => undefined });
+    let finish!: (file: File) => void;
+    const file = new Promise<File>((resolve) => {
+      finish = resolve;
+    });
+    const old = h.engine.load(
+      fileHandleSource({ ...fakeHandle(), getFile: () => file }, { origin: "picker" }),
+    );
+    const revoke = vi.spyOn(URL, "revokeObjectURL");
+    await h.engine.load(blobSource(new Blob(["new"]), { origin: "drop" }));
+    const current = h.element.src;
+    finish(new File(["old"], "slow.mp4"));
+    await old;
+    expect(h.element.src).toBe(current);
+    expect(revoke).not.toHaveBeenCalledWith(current);
+    await h.engine.destroy();
+  });
+
+  it("reports expired access without requesting permissions on its own", async () => {
+    const h = harness();
+    const handle = {
+      ...fakeHandle(),
+      getFile: () => Promise.reject(new DOMException("Denied", "NotAllowedError")),
+    };
     await expect(
-      h.engine.load(fileHandleSource(fakeHandle(), { origin: "picker" })),
-    ).rejects.toThrow(/file handle/);
+      h.engine.load(fileHandleSource(handle, { origin: "picker" })),
+    ).rejects.toMatchObject({ kind: "permission" });
   });
 
   it("points the element at the URL the platform named", async () => {
@@ -476,6 +526,36 @@ describe("the local source resolver", () => {
     // the engine changed its mind about object URL lifetimes.
     expect(asked).toEqual([]);
     expect(h.element.src).not.toBe("luma://media/should-not-be-used");
+  });
+
+  it("silences the previous source even if the replacement file cannot be resolved", async () => {
+    const h = harness();
+    await h.engine.load(urlSource(FILM, { origin: "url" }), { autoplay: true });
+    h.element.emitMetadata({ duration: 120 });
+    expect(h.element.paused).toBe(false);
+    await expect(h.engine.load(PATH)).rejects.toThrow();
+    expect(h.element.paused).toBe(true);
+    expect(h.engine.getState().status).toBe("error");
+  });
+
+  it("ignores a slow local resolver after a new source and releases the old blob", async () => {
+    let finish!: (url: string) => void;
+    const h = harness({
+      resolveLocalSource: () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    const slow = h.engine.load(PATH);
+    const revoke = vi.spyOn(URL, "revokeObjectURL");
+    await h.engine.load(blobSource(new Blob(["next"]), { origin: "drop" }));
+    const next = h.element.src;
+    finish("luma://media/late");
+    await slow;
+    expect(h.element.src).toBe(next);
+    await h.engine.load(urlSource("https://example.test/clip.mp4", { origin: "url" }));
+    expect(revoke).toHaveBeenCalledWith(next);
+    await h.engine.destroy();
   });
 
   it("does not touch a released element when the engine dies mid-resolution", async () => {

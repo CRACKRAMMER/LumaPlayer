@@ -13,7 +13,7 @@
  *     rather than resolved against a meaningless CWD is a deliberate narrowing
  *     with a reason.
  *  3. **An absence is a supported answer, not a failure.** `notify` resolves
- *     `false`, `mediaControls` is `undefined`, `tempDirectory` is `undefined`.
+ *     `false`, `mediaControls` depends on Media Session, and `tempDirectory` is optional.
  *     Each is a value the contract defines, so the UI can branch on it rather
  *     than discovering it by catching a throw.
  *
@@ -22,20 +22,19 @@
  * `window` and `launch.subscribe` reach `@tauri-apps/api/window` and
  * `@tauri-apps/api/event` through dynamic imports, and there is no Tauri runtime
  * in a jsdom process — so the two window methods and the *delivery* of a
- * `luma://opened` event to a subscriber are not covered here. What is covered is
+ * `luma://launch` event to a subscriber are not covered here. What is covered is
  * everything up to that boundary: the subscription is attached on the first
  * subscriber, detached with the last, and a subscriber that arrives after the
  * teardown does not leave a listener behind.
  *
  * A real window's always-on-top state and a real double-clicked file are manual
- * checks. They are recorded as NOT VERIFIED in `PROJECT_STATUS.md`, which is the
+ * checks. They are recorded as NOT VERIFIED in `docs/KNOWN_LIMITATIONS.md`, which is the
  * honest place for them — a green suite here says the adapter asks correctly,
  * not that the shell answers.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DesktopSystemAdapter, desktopPlatformInfo, readPlatformInfo } from "./system";
-import { desktopCapabilities } from "./capabilities";
 import { FakeShell } from "./testing/bridge";
 import type { PlatformInfo } from "../contracts/system";
 
@@ -202,18 +201,30 @@ describe("an absence, which is an answer", () => {
     ).resolves.toBe(false);
   });
 
-  it("has no media controls, and says so in the capability record too", () => {
-    const system = systemOn(new FakeShell());
+  it("leaves media controls unavailable when the WebView lacks Media Session", () => {
+    expect(systemOn(new FakeShell()).mediaControls).toBeUndefined();
+  });
 
-    expect(system.mediaControls).toBeUndefined();
-    // The two have to agree: a UI that reads the capability never asks, and one
-    // that asks anyway gets the same answer. They are separate fields because
-    // `PlatformCapabilities` has no place for `undefined` — a capability record
-    // is what a UI branches on before it renders, so every field is a yes or a
-    // no, and "no" is the honest one here.
-    expect(
-      desktopCapabilities({ probeEngine: "ffprobe", persistentStorage: true }).mediaControls,
-    ).toBe(false);
+  it("wires desktop media keys and cleans up even if an action is rejected", () => {
+    const handlers = new Map<string, (() => void) | null>();
+    const mediaSession = {
+      setActionHandler(action: string, handler: (() => void) | null) {
+        if (action === "seekforward") throw new Error("unsupported");
+        handlers.set(action, handler);
+      },
+    };
+    vi.stubGlobal("navigator", { mediaSession });
+    try {
+      const system = systemOn(new FakeShell());
+      const listener = vi.fn();
+      const unsubscribe = system.mediaControls?.onCommand(listener);
+      handlers.get("play")?.();
+      expect(listener).toHaveBeenCalledWith("play");
+      unsubscribe?.();
+      expect(handlers.get("play")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -239,6 +250,18 @@ describe("launch", () => {
     await expect(systemOn(shell).launch.initialLocations()).resolves.toEqual([]);
   });
 
+  it("does not feed dragged subtitles or media into launch handling a second time", async () => {
+    const shell = new FakeShell();
+    const handler = vi.fn();
+    const remove = systemOn(shell).launch.subscribe(handler);
+    await shell.settle();
+    shell.emit("luma://opened", [opened("a.srt"), opened("movie.mp4")]);
+    expect(handler).not.toHaveBeenCalled();
+    shell.emit("luma://launch", [opened("movie.mp4")]);
+    expect(handler).toHaveBeenCalledOnce();
+    remove();
+  });
+
   it("attaches one shell listener for many subscribers, and drops it with the last", async () => {
     const shell = new FakeShell();
     const { launch } = systemOn(shell);
@@ -246,19 +269,19 @@ describe("launch", () => {
     const first = launch.subscribe(() => {});
     const second = launch.subscribe(() => {});
     await shell.settle();
-    expect(shell.listenerCount("luma://opened")).toBe(1);
+    expect(shell.listenerCount("luma://launch")).toBe(1);
 
     // One subscriber leaving is not the end of the subscription.
     first();
     await shell.settle();
-    expect(shell.listenerCount("luma://opened")).toBe(1);
+    expect(shell.listenerCount("luma://launch")).toBe(1);
 
     second();
     await shell.settle();
     // Dropped rather than kept for the process's lifetime: an app that unmounts
     // its player would otherwise leave an IPC listener and a closure over its
     // store alive.
-    expect(shell.listenerCount("luma://opened")).toBe(0);
+    expect(shell.listenerCount("luma://launch")).toBe(0);
   });
 
   it("reports a failure to subscribe without failing the caller's mount", async () => {
@@ -287,7 +310,7 @@ describe("launch", () => {
 
     // Without the generation counter this is 1: the removal function resolves
     // after the teardown and is stored on an object that already gave up.
-    expect(shell.listenerCount("luma://opened")).toBe(0);
+    expect(shell.listenerCount("luma://launch")).toBe(0);
   });
 
   it("is a working no-op removal for a subscriber that arrives afterwards", async () => {
@@ -303,10 +326,10 @@ describe("launch", () => {
     // rather than the subscription being permanently dead.
     const second = launch.subscribe(() => {});
     await shell.settle();
-    expect(shell.listenerCount("luma://opened")).toBe(1);
+    expect(shell.listenerCount("luma://launch")).toBe(1);
     second();
     await shell.settle();
-    expect(shell.listenerCount("luma://opened")).toBe(0);
+    expect(shell.listenerCount("luma://launch")).toBe(0);
   });
 });
 

@@ -1,0 +1,161 @@
+.luma-player-layout {
+  display: grid;
+  grid-template-columns: minmax(0, var(--luma-media-width, 58%)) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-areas: "media secondary" "metadata secondary" "transport secondary";
+  gap: 1rem 1.5rem;
+  height: clamp(33rem, calc(100dvh - 13rem), 64rem);
+  width: 100%;
+}
+
+.luma-player-layout__media {
+  grid-area: media;
+  min-width: 0;
+  min-height: 0;
+}
+.luma-player-layout__metadata {
+  grid-area: metadata;
+  min-width: 0;
+}
+.luma-player-layout__transport {
+  grid-area: transport;
+  min-width: 0;
+}
+.luma-player-layout[data-preset="listening"] .luma-player-layout__transport {
+  container-type: inline-size;
+  border-radius: 1rem;
+  background: linear-gradient(115deg, #282437, #181820);
+  color: #fff;
+  padding: 0.75rem 1rem;
+}
+.luma-player-layout__secondary {
+  grid-area: secondary;
+  min-width: 0;
+  min-height: 0;
+}
+.luma-player-layout__media > [data-slot="player-root"] {
+  width: 100%;
+}
+
+.luma-player-layout[data-preset="theater"] {
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 22%);
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: "media secondary" "metadata transport";
+}
+
+.luma-player-layout[data-preset="theater"] .luma-player-layout__transport:empty {
+  display: none;
+}
+
+.luma-player-layout[data-preset="theater"][data-secondary="false"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "media" "metadata" "transport";
+}
+
+.luma-player-layout[data-preset="listening"][data-secondary="false"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "media" "metadata" "transport";
+}
+
+@media (min-width: 901px) {
+  .luma-player-layout[data-preset="listening"][data-secondary="false"] > * {
+    width: min(100%, calc(var(--luma-media-width, 58%) + 25%));
+    justify-self: center;
+  }
+}
+
+@media (max-width: 700px), (orientation: portrait) and (max-width: 900px) {
+  .luma-player-layout,
+  .luma-player-layout[data-preset="theater"] {
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .luma-player-layout__media {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .luma-player-layout[data-preset="listening"] .luma-player-layout__media {
+    align-self: center;
+    width: min(100%, calc(var(--luma-media-width, 58%) + 25%));
+  }
+  .luma-player-layout[data-preset="listening"]
+    .luma-player-layout__media
+    > [data-slot="player-root"] {
+    height: auto;
+    aspect-ratio: 1;
+    min-height: 0;
+  }
+  .luma-player-layout[data-preset="theater"]
+    .luma-player-layout__media
+    > [data-slot="player-root"] {
+    height: auto;
+    aspect-ratio: 16 / 9;
+    min-height: 0;
+  }
+  .luma-player-layout__metadata {
+    order: 1;
+  }
+  .luma-player-layout__transport {
+    order: 2;
+  }
+  .luma-player-layout__secondary {
+    order: 3;
+    height: clamp(13rem, 40dvh, 26rem);
+  }
+}
+
+[data-slot="player-controls"] {
+  container-type: inline-size;
+}
+
+@container (max-width: 42rem) {
+  [data-slot="player-controls"] > div {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem;
+  }
+  [data-slot="player-controls"] [data-slot="media-timeline"] {
+    flex-basis: 100%;
+    order: -1;
+  }
+}
+
+@container (max-width: 30rem) {
+  .luma-player-layout__transport .luma-volume-slider,
+  [data-slot="player-controls"] .luma-volume-slider,
+  [data-slot="player-controls"] .luma-extra-control,
+  .luma-player-layout__transport .luma-extra-control {
+    display: none;
+  }
+}
+
+/* Preserve subtitles and transport while the entire layout is fullscreen. */
+.luma-player-layout[data-preset]:fullscreen {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  background: #000;
+}
+.luma-player-layout[data-preset]:fullscreen .luma-player-layout__metadata,
+.luma-player-layout[data-preset]:fullscreen .luma-player-layout__secondary {
+  display: none;
+}
+.luma-player-layout[data-preset]:fullscreen .luma-player-layout__media {
+  flex: 1;
+  width: 100%;
+}
+.luma-player-layout[data-preset]:fullscreen .luma-player-layout__transport,
+.luma-player-layout[data-preset]:fullscreen .luma-player-layout__media > [data-slot="player-root"] {
+  width: 100%;
+  border-radius: 0;
+}
+.luma-player-layout[data-preset]:fullscreen .luma-player-layout__media > [data-slot="player-root"] {
+  height: 100%;
+  aspect-ratio: auto;
+}

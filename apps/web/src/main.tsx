@@ -13,6 +13,8 @@
 
 import { createWebPlatformAdapter } from "@luma/platform/web";
 
+import "./styles.css";
+
 import { createSession } from "./lib/session";
 import { mount } from "./mount";
 

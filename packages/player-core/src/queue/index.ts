@@ -112,10 +112,10 @@ export function createQueue(
   options: QueueOptions = {},
 ): PlaybackQueue {
   const base: PlaybackQueue = {
-    entries: [...entries],
+    entries: withoutDuplicates(EMPTY_QUEUE, entries),
     // `startAtId` needs no special handling below: the current entry is tracked
     // by id, so it survives being permuted by an initial shuffle.
-    currentId: options.startAtId ?? entries[0]?.id ?? null,
+    currentId: entries.find((entry) => entry.id === options.startAtId)?.id ?? entries[0]?.id ?? null,
     repeat: options.repeat ?? "off",
     shuffle: {
       enabled: false,

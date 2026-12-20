@@ -65,7 +65,7 @@ export const MEDIA_SCHEME = "luma";
  */
 const MEDIA_ID_PATTERN = /^m[0-9a-f]{1,63}$/;
 
-/** `luma://media/<id>` — the only URL shape the protocol handler answers. */
+/** Use Tauri's WebView-specific protocol origin for both originals and conversion results. */
 export function mediaUrl(id: string): string {
   if (!MEDIA_ID_PATTERN.test(id)) {
     throw new MediaError(
@@ -76,6 +76,15 @@ export function mediaUrl(id: string): string {
         "that shows a black rectangle and logs nothing.",
       { retryable: false, details: { scheme: MEDIA_SCHEME } },
     );
+  }
+  // WebView2 needs http(s)://luma.localhost. Ask Tauri for the origin
+  // using only the id because convertFileSrc encodes slashes in its input.
+  const runtime = globalThis as typeof globalThis & {
+    __TAURI_INTERNALS__?: { convertFileSrc?: (file: string, protocol: string) => string };
+  };
+  const mapped = runtime.__TAURI_INTERNALS__?.convertFileSrc?.(id, MEDIA_SCHEME);
+  if (mapped?.startsWith("http://") || mapped?.startsWith("https://")) {
+    return new URL(`/media/${id}`, mapped).href;
   }
   return `${MEDIA_SCHEME}://media/${id}`;
 }

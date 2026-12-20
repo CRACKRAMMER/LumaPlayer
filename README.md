@@ -2,9 +2,12 @@ English | [简体中文](README.zh-CN.md)
 
 # Luma
 
-A local audio/video player and media library that runs **in a browser as an installable PWA**, and
-**on the desktop as a Tauri 2 application** — from one codebase, with the differences between the
-two handled by adapters instead of by pretending they do not exist.
+Audio and video use separate playback elements with one queue. The shared controls use a local PrismDesign archive. See the [integration notes](docs/PLAYER_V1.zh-CN.md).
+
+A local audio/video player and media library. The Web/PWA and Tauri 2 apps for Android, Windows,
+macOS, and Linux share one player and UI. Android opens File/Blob media in the WebView; desktop uses
+the native path registry and media tools. See the [v1 refactor notes](docs/PLAYER_V1.zh-CN.md) for
+the verified scope.
 
 Luma plays what you already have. There is no account, no upload, no telemetry, and no request that
 carries a filename anywhere.
@@ -23,20 +26,17 @@ apps/desktop┘
 
 ## Status
 
-Honest, as of 2026-09-12. See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) for the running log and
-[`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) for the consolidated list.
+Local release candidate, 2026-12-20. See [known limitations](docs/KNOWN_LIMITATIONS.md).
 
-|                        | State                                                                       |
-| ---------------------- | --------------------------------------------------------------------------- |
-| `pnpm verify`          | ✅ lint, typecheck, styles, **145 files / 3 209 tests**                      |
-| `pnpm test:e2e`        | ✅ **17 tests** in a real Chromium, including real H.264 playback            |
-| `cargo test --workspace` | ✅ **173 tests** (66 + 71 + 36), no Tauri dependency, no GUI needed to run them |
-| Web build              | ✅ production build served and driven by Playwright                          |
-| Desktop build          | ✅ frontend builds and the Rust workspace compiles; **the bundle is NOT VERIFIED** |
-| Windows / macOS        | ⚠️ **NOT VERIFIED** — no machine to test on                                  |
-| Firefox / WebKit       | ⚠️ **NOT VERIFIED** — only Chromium is installed                             |
-
-Verified on Arch Linux x86_64. Nothing in this repository claims a platform it could not exercise.
+| Check | Scope |
+| --- | --- |
+| `pnpm verify` | GitHub archive verification, ESLint, type checking, styles and unit tests |
+| `pnpm test:e2e` | Chromium playback, file handles, portrait layout, subtitles, queues and playback tools |
+| `cargo test --workspace --locked` | Rust workspace tests from `src-tauri` |
+| Linux | Arch Linux x86_64, KDE Wayland, AppImage |
+| Android | [Locally signed universal APK](releases/README.md) for ARM64 and x86_64. ARM64 hardware testing is pending |
+| Windows and macOS | Build jobs configured. Installation and playback still require validation |
+| Firefox and Safari | Firefox 153 passed a portrait navigation and WebM smoke test. Safari is unverified |
 
 ---
 
@@ -66,7 +66,7 @@ directly. `pnpm build` exists for a production bundle, not for the inner loop.
 ### Verify
 
 ```bash
-pnpm verify           # lint + typecheck + styles:check + test
+pnpm verify           # verify:prism + lint + typecheck + styles:check + test
 pnpm test:e2e         # Playwright — needs `pnpm fixtures` first (see below)
 ```
 
@@ -150,8 +150,8 @@ union per file set. They are a **build-time** guarantee: `pnpm lint` fails, not 
 | `pnpm desktop:dev`    | `tauri dev` — the desktop window.                                    |
 | `pnpm desktop:build`  | Builds the desktop frontend. Add `pnpm --filter @luma/desktop tauri:build` for a bundle. |
 | `pnpm build`          | Packages, then web, then showcase.                                   |
-| `pnpm verify`         | `lint && typecheck && styles:check && test`. The gate.               |
-| `pnpm test`           | Vitest — 145 files across six projects.                              |
+| `pnpm verify`         | `verify:prism && lint && typecheck && styles:check && test`. The gate.               |
+| `pnpm test`           | Vitest across six projects.                              |
 | `pnpm test:e2e`       | Playwright against built apps in a real browser.                     |
 | `pnpm fixtures`       | Generate the E2E media with ffmpeg.                                  |
 | `pnpm styles:check`   | Compile the design system's stylesheet with the real Tailwind compiler. |
@@ -174,8 +174,6 @@ union per file set. They are a **build-time** guarantee: `pnpm lint` fails, not 
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)       | The toolchain, and the decisions forced by TypeScript 7 being a Go binary.|
 | [`docs/PACKAGING.md`](docs/PACKAGING.md)           | Building and shipping the web and desktop artifacts.                      |
 | [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) | What is missing, what is unverified, and what was cut on purpose.  |
-| [`docs/FINAL_REPORT.md`](docs/FINAL_REPORT.md)     | All of the above, condensed — architecture, media support, performance, tests, limitations and what comes next. |
-| [`PROJECT_STATUS.md`](PROJECT_STATUS.md)           | What is done, in flight, and deliberately not done.                       |
 
 ---
 

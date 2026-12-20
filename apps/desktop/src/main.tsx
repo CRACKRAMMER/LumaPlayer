@@ -1,9 +1,10 @@
 /**
- * The desktop entry point.
+ * The Tauri entry point for desktop and Android.
  *
  * The same application as the web build — `@luma/web`'s `App`, its screens, its
- * session — over a different backend. Two lines differ, and both of them are
- * here:
+ * session — over a platform backend. Desktop uses the native adapter; Android
+ * uses the File/Blob adapter because its document picker returns content URIs.
+ * The native desktop choices are:
  *
  *  1. `createDesktopPlatformAdapter()` in place of the web one. It reaches Tauri
  *     for dialogs, storage, drag-and-drop and the shell's own diagnostics.
@@ -29,9 +30,21 @@
  */
 
 import { createDesktopPlatformAdapter, createLocalSourceResolver } from "@luma/platform/desktop";
+import { createWebPlatformAdapter } from "@luma/platform/web";
 import { createSession, mount } from "@luma/web";
 
+import "./styles.css";
+
 async function main(): Promise<void> {
+  // Android's document picker returns content URIs, not filesystem paths. The
+  // desktop registry is path based, so use the File/Blob adapter until a native
+  // Android document bridge can own those URI permissions and media streams.
+  // This still runs inside Tauri, with the same playback UI and controller.
+  if (/android/i.test(navigator.userAgent)) {
+    mount(createSession({ platform: createWebPlatformAdapter() }));
+    return;
+  }
+
   const platform = await createDesktopPlatformAdapter();
 
   mount(

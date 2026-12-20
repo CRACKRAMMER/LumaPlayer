@@ -111,7 +111,7 @@ describe("detectCapabilities", () => {
     };
 
     expect(() => detectCapabilities(throwing, environment())).not.toThrow();
-    expect(detectCapabilities(throwing, environment()).video["h264"]).toBe("unsupported");
+    expect(detectCapabilities(throwing, environment()).video["h264"]).toBe("unknown");
   });
 
   it("derives API support from features, not from the user agent", () => {

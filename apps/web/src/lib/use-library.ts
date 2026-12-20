@@ -12,10 +12,8 @@
  *
  * `libraryItemView` needs a resume affordance per item, and the resumable
  * decision is library-core's — `library.resumeOffer` applies the near-start
- * window, the completion threshold and the finished flag. Asking for one per
- * item means one read per item, which is why this happens once per load rather
- * than once per paint: a grid that re-read progress on every render would issue
- * hundreds of reads a second while the user scrolls.
+ * window, the completion threshold and the finished flag. The hook reads the
+ * page's progress in a batch and applies those rules once per page.
  *
  * ## Why a scan is followed by a reload
  *
@@ -27,6 +25,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { resumeOffer } from "@luma/library-core";
 import type {
   LibraryFolder,
   LibraryItem,
@@ -37,10 +36,13 @@ import type {
 import { libraryItemView, libraryState } from "@luma/media-ui";
 import type { LibraryItemView, LibraryLoadState } from "@luma/media-ui";
 
+import { LIBRARY_PAGE_SIZE } from "../components/library-pagination";
 import type { LumaSession } from "./session";
 
 export interface LibraryFilterOptions {
   readonly search?: string;
+  readonly offset?: number;
+  readonly continueOnly?: boolean;
   readonly kind?: LibraryItemKind;
   readonly favouriteOnly?: boolean;
   readonly folderId?: string;
@@ -49,6 +51,8 @@ export interface LibraryFilterOptions {
 
 export interface LibraryViewState {
   readonly folders: readonly LibraryFolder[];
+  readonly total: number;
+  readonly watched: ReadonlySet<string>;
   readonly state: LibraryLoadState<LibraryItemView>;
   /** The items as loaded, so a screen can find the one behind an id. */
   readonly items: readonly LibraryItemView[];
@@ -79,27 +83,34 @@ export interface LibraryViewState {
   addItemToPlaylist(playlistId: string, itemId: string): Promise<boolean>;
 }
 
-/**
- * How many items the grid loads.
- *
- * A page rather than everything: the repository paginates, and a folder of ten
- * thousand files would otherwise put ten thousand cards in the DOM on the first
- * paint. Paging the grid is a screen concern that has not been built yet, so
- * this is a ceiling and not a page — the honest thing today is to load what a
- * person can scroll through and stop.
- */
-const PAGE_LIMIT = 500;
+export async function scanLibraryFolders(session: LumaSession, folderId?: string): Promise<void> {
+  const ids =
+    folderId === undefined
+      ? (await session.library.folders()).map((folder) => folder.id)
+      : [folderId];
+  const failures: string[] = [];
+  for (const id of ids) {
+    const result = await session.scanner.scan({ folderId: id, mode: "incremental" });
+    if (result.failure) failures.push(result.failure.message);
+    if (result.state === "cancelled") break;
+  }
+  if (failures.length) throw new Error(failures.join(" · "));
+}
 
 export function useLibrary(
   session: LumaSession,
   filters: LibraryFilterOptions = {},
 ): LibraryViewState {
-  const { library, scanner, scanStatus } = session;
+  const { library, scanStatus } = session;
   const search = filters.search?.trim() || undefined;
   const kind = filters.kind;
   const favouriteOnly = filters.favouriteOnly === true ? true : undefined;
   const folderId = filters.folderId;
-  const sort = filters.sort ?? "added-desc";
+  const sort = filters.sort;
+  const offset = filters.offset ?? 0;
+  const continueOnly = filters.continueOnly ?? false;
+  const [total, setTotal] = useState(0);
+  const [watched, setWatched] = useState<ReadonlySet<string>>(new Set());
 
   const [folders, setFolders] = useState<readonly LibraryFolder[]>([]);
   const [items, setItems] = useState<readonly LibraryItemView[]>([]);
@@ -126,43 +137,53 @@ export function useLibrary(
   const reload = useCallback(async (): Promise<void> => {
     const token = ++loadToken.current;
     try {
-      const [nextFolders, page, cwEntries, nextPlaylists] = await Promise.all([
+      const pagination = { limit: LIBRARY_PAGE_SIZE, offset };
+      const [nextFolders, page, cwPage, nextPlaylists, rules] = await Promise.all([
         library.folders(),
-        library.items({
-          ...(search === undefined ? {} : { text: search }),
-          ...(kind === undefined ? {} : { kind }),
-          ...(favouriteOnly === undefined ? {} : { favourite: favouriteOnly }),
-          ...(folderId === undefined ? {} : { folderId }),
-          sort,
-          page: { limit: PAGE_LIMIT },
-        }),
-        library.continueWatching({ page: { limit: 24 } }),
-        library.playlists({ page: { limit: 100 } }),
-      ]);
-
-      // One read per item, but only per load — see the header. They are
-      // independent, so they go out together rather than in sequence.
-      const [cards, cwCards] = await Promise.all([
-        Promise.all(
-          page.items.map(async (item) => {
-            const offer = await library.resumeOffer(item.id);
-            return libraryItemView(item, offer === undefined ? {} : { resume: offer });
-          }),
+        continueOnly
+          ? undefined
+          : library.items({
+              ...(search === undefined ? {} : { text: search }),
+              ...(kind === undefined ? {} : { kind }),
+              ...(favouriteOnly === undefined ? {} : { favourite: favouriteOnly }),
+              ...(folderId === undefined ? {} : { folderId }),
+              sort: sort ?? "added-desc",
+              page: pagination,
+            }),
+        library.continueWatchingPage(
+          continueOnly
+            ? {
+                ...(search ? { text: search } : {}),
+                ...(sort ? { sort } : {}),
+                page: pagination,
+              }
+            : { page: { limit: 24 } },
         ),
-        Promise.all(
-          cwEntries.map(async (entry) => {
-            const offer = await library.resumeOffer(entry.item.id);
-            return libraryItemView(entry.item, offer === undefined ? {} : { resume: offer });
-          }),
-        ),
+        library.playlistSummaries(),
+        library.progressRules(),
       ]);
-
       if (token !== loadToken.current || !mounted.current) return;
+      const rows = page?.items ?? [];
+      const progress = new Map(cwPage.items.map((entry) => [entry.item.id, entry.progress]));
+      if (rows.length > 0) {
+        for (const row of await library.getProgressBatch(rows.map((item) => item.id)))
+          progress.set(row.mediaId, row);
+      }
+      if (token !== loadToken.current || !mounted.current) return;
+      const view = (item: LibraryItem) => {
+        const resume = resumeOffer(progress.get(item.id), rules);
+        return libraryItemView(item, resume ? { resume } : {});
+      };
+      const cwItems = cwPage.items.map((entry) => entry.item);
       setFolders(nextFolders);
-      setRawItems(page.items);
-      setItems(cards);
-      setContinueWatching(cwCards);
-      setPlaylists(nextPlaylists.items);
+      setTotal(page?.total ?? cwPage.total);
+      setWatched(
+        new Set([...progress.values()].filter((row) => row.finished).map((row) => row.mediaId)),
+      );
+      setRawItems([...new Map([...rows, ...cwItems].map((item) => [item.id, item])).values()]);
+      setItems(rows.map(view));
+      setContinueWatching(cwItems.map(view));
+      setPlaylists(nextPlaylists);
       setError(undefined);
     } catch (cause) {
       if (token !== loadToken.current || !mounted.current) return;
@@ -172,7 +193,13 @@ export function useLibrary(
     } finally {
       if (token === loadToken.current && mounted.current) setLoading(false);
     }
-  }, [library, search, kind, favouriteOnly, folderId, sort]);
+  }, [library, search, kind, favouriteOnly, folderId, sort, offset, continueOnly]);
+
+  // A mutation may finish after the user has changed pages or filters.
+  const latestReload = useRef(reload);
+  useEffect(() => {
+    latestReload.current = reload;
+  }, [reload]);
 
   // The first read.
   //
@@ -195,6 +222,7 @@ export function useLibrary(
   // The scanner's own signal, so the banner reflects a scan this tab did not
   // start — the same `ScanStatus` instance is handed to both.
   useEffect(() => {
+    let initial = true;
     const off = scanStatus.subscribe((progress) => {
       const busy = progress?.state === "scanning" || progress?.state === "cancelling";
       setScanning(busy);
@@ -205,105 +233,82 @@ export function useLibrary(
       // Every terminal state reloads, not just `completed`: a cancelled scan has
       // still committed whatever it found, and a failed one has still written
       // the items it got through before it stopped.
-      if (progress !== undefined && !busy) void reload();
+      if (!initial && progress !== undefined && !busy) void reload();
+      initial = false;
     });
     return off;
   }, [scanStatus, reload]);
 
   const runScan = useCallback(
-    async (folderId?: string): Promise<void> => {
+    async (id?: string) => {
       setScanError(undefined);
-      const targets =
-        folderId === undefined
-          ? (await library.folders()).map((folder) => folder.id)
-          : [folderId];
-
-      for (const id of targets) {
-        // Sequential, not parallel: the scanner is already concurrent inside a
-        // folder, and two folders at once is two walks competing for the same
-        // disk and the same probe budget.
-        try {
-          // A scan that fails *as a scan* — an unreadable subdirectory, a probe
-          // that timed out — does not throw: it resolves to a failed
-          // `ScanResult` and the banner reads it off `ScanStatus`. What throws
-          // here is the storage layer, and that is worth saying out loud rather
-          // than showing an empty grid as if the folder were empty.
-          await scanner.scan({ folderId: id, mode: "incremental" });
-        } catch (cause) {
-          if (!mounted.current) return;
-          setScanError(cause instanceof Error ? cause.message : "A folder could not be scanned.");
-          return;
-        }
+      try {
+        await scanLibraryFolders(session, id);
+      } catch (cause) {
+        setScanError(cause instanceof Error ? cause.message : "A folder could not be scanned.");
       }
     },
-    [library, scanner],
+    [session],
   );
 
   const addFolder = useCallback(async (): Promise<LibraryFolder | undefined> => {
-    const picked = await session.platform.dialogs.pickDirectory({ title: "Add a library folder" });
-    if (picked === undefined) return undefined;
-
-    const folder = await library.addFolder(picked.root, { name: picked.name });
-    if (folder === undefined) return undefined;
-
-    await runScan(folder.id);
-    await reload();
-    return folder;
-  }, [session.platform.dialogs, library, runScan, reload]);
+    try {
+      const picked = await session.platform.dialogs.pickDirectory();
+      if (!picked) return undefined;
+      const folder = await library.addFolder(picked.root, {
+        name: picked.name,
+        caseInsensitive: picked.caseInsensitive,
+      });
+      if (!folder) return undefined;
+      await runScan(folder.id);
+      return folder;
+    } catch (cause) {
+      setScanError(cause instanceof Error ? cause.message : "A folder could not be opened.");
+      return undefined;
+    }
+  }, [session.platform.dialogs, library, runScan]);
 
   const removeFolder = useCallback(
     async (id: string): Promise<void> => {
-      // The items are removed with it — the folder is gone, so a grid still
-      // listing its contents would be showing files the user just detached.
-      // Progress and history are deliberately kept; see `removeItems`'s doc.
-      const page = await library.items({ folderId: id, page: { limit: PAGE_LIMIT } });
-      const ids = page.items.map((item) => item.id);
-      await library.removeItems(ids);
-      await library.removeFolder(id);
-      await reload();
+      await library.detachFolder(id);
+      await latestReload.current();
     },
-    [library, reload],
+    [library],
   );
 
-  const rescan = useCallback(
-    async (folderId?: string): Promise<void> => {
-      await runScan(folderId);
-      await reload();
-    },
-    [runScan, reload],
-  );
+  const rescan = runScan;
 
   const toggleFavourite = useCallback(
     async (id: string): Promise<boolean> => {
       const next = await library.toggleFavourite(id);
-      await reload();
+      await latestReload.current();
       return next;
     },
-    [library, reload],
+    [library],
   );
 
   const markWatched = useCallback(
     async (id: string): Promise<void> => {
       await library.markWatched(id);
-      await reload();
+      await latestReload.current();
     },
-    [library, reload],
+    [library],
   );
 
   const markUnwatched = useCallback(
     async (id: string): Promise<void> => {
       await library.markUnwatched(id);
-      await reload();
+      await latestReload.current();
     },
-    [library, reload],
+    [library],
   );
 
   const forgetItem = useCallback(
     async (id: string): Promise<void> => {
       await library.purgeMedia([id]);
-      await reload();
+      await latestReload.current();
     },
-    [library, reload],
+    [library],
   );
 
   const addItemToPlaylist = useCallback(
@@ -318,7 +323,7 @@ export function useLibrary(
             : undefined;
       if (location === undefined) return false;
 
-      await library.addPlaylistItems(playlistId, [
+      const added = await library.addPlaylistItems(playlistId, [
         {
           location,
           title: item.metadata.title,
@@ -326,19 +331,22 @@ export function useLibrary(
           ...(item.facts.duration === undefined ? {} : { durationSeconds: item.facts.duration }),
         },
       ]);
-      await reload();
+      if (!added || added.rejected.length) return false;
+      await latestReload.current();
       return true;
     },
-    [library, reload],
+    [library],
   );
 
   return {
     folders,
+    total,
+    watched,
     items,
     rawItems,
     continueWatching,
     playlists,
-    state: libraryState(items, {
+    state: libraryState(continueOnly ? continueWatching : items, {
       loading,
       ...(error === undefined ? {} : { error }),
     }),

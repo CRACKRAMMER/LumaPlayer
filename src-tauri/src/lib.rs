@@ -56,18 +56,40 @@ pub mod protocol;
 pub mod state;
 pub mod tool_run;
 
+#[cfg(target_os = "linux")]
+mod linux_window;
+
+#[cfg(not(target_os = "android"))]
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
+#[cfg(not(target_os = "android"))]
 use crate::commands::library::StartupMedia;
+#[cfg(not(target_os = "android"))]
 use crate::state::AppState;
+#[cfg(not(target_os = "android"))]
 use crate::tool_run::ToolPaths;
 
-/// Build and run the application.
+/// Android uses the WebView document picker and File/Blob playback. Avoid
+/// initializing desktop command handlers, filesystem tools or GTK plugins.
+#[cfg(target_os = "android")]
+#[tauri::mobile_entry_point]
+pub fn run() {
+    tauri::Builder::default()
+        .run(tauri::generate_context!())
+        .expect("Luma could not start");
+}
+
+/// Build and run the desktop application.
+#[cfg(not(target_os = "android"))]
 ///
 /// Called from `main.rs`, which does nothing else — keeping the entry point this
 /// thin is what lets the desktop build and the mobile-capable lib coexist, and
 /// it is why `cargo test` here links a library rather than an application.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    linux_window::configure_decorations();
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         // See the module header: the JS link interception is off because every
@@ -84,10 +106,6 @@ pub fn run() {
         .setup(|app| {
             let cache_dir = app.path().app_cache_dir()?;
             let state = AppState::new(cache_dir);
-            // A previous run that was killed — or that lost power — leaves its
-            // generated files behind. This is the sweep that collects them; the
-            // other one runs at exit. See `AppState::sweep` for why both.
-            state.sweep();
 
             // The executable's own directory comes first in the search path, so
             // a build that ships ffmpeg beside the binary uses that one. See
@@ -175,6 +193,18 @@ pub fn run() {
             let opened = commands::library::open_paths(&state, paths);
             if !opened.is_empty() {
                 let _ = handle.emit(commands::library::OPENED_EVENT, opened);
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            let paths = urls
+                .into_iter()
+                .filter_map(|url| url.to_file_path().ok())
+                .collect();
+            let opened = commands::library::open_paths(&handle.state::<AppState>(), paths);
+            if let Some(files) = handle.state::<StartupMedia>().receive(opened) {
+                let _ = handle.emit("luma://launch", files);
             }
         }
 

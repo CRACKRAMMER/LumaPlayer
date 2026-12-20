@@ -21,6 +21,7 @@
     "typecheck": "tsc -b"
   },
   "dependencies": {
+    "@crackrammer/prism-design-media": "file:../../vendor/crackrammer-prism-design-media-1.1.0-54f0476408.tgz",
     "@luma/library-core": "workspace:*",
     "@luma/media-core": "workspace:*",
     "@luma/media-ui": "workspace:*",

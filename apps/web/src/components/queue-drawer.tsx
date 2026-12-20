@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { MAX_PLAYLIST_ITEMS, type PlaylistItemInit } from "@luma/library-core";
 import { resolveTarget } from "@luma/media-core";
 import { QueueView, usePlayerQueue, type QueueEntryView } from "@luma/media-ui";
 import { orderedEntries, type RepeatMode } from "@luma/player-core";
@@ -30,13 +32,10 @@ function nextRepeat(current: RepeatMode): RepeatMode {
   return REPEAT_CYCLE[(index + 1) % REPEAT_CYCLE.length] ?? "off";
 }
 
-export function QueueDrawer({
-  open,
-  onOpenChange,
-  session,
-  onPlaylistSaved,
-}: QueueDrawerProps) {
-  const { t } = useI18n();
+export function QueueDrawer({ open, onOpenChange, session, onPlaylistSaved }: QueueDrawerProps) {
+  const { t, locale } = useI18n();
+  const zh = locale === "zh-CN";
+  const [saving, setSaving] = useState(false);
   const { toast } = useToast();
   const { controller } = session.player;
   const queue = usePlayerQueue(controller);
@@ -44,11 +43,24 @@ export function QueueDrawer({
   const ordered = orderedEntries(queue);
   const currentId = queue.currentId;
 
+  const items: PlaylistItemInit[] = [];
   const views: readonly QueueEntryView[] = ordered.map((entry) => {
     const artist = entry.source.kind === "playlist-entry" ? entry.source.artist : undefined;
+    const resolved = resolveTarget(entry.source);
+    const title = entry.title ?? resolved.displayName;
+    if (resolved.kind === "file" || resolved.kind === "url") {
+      items.push({
+        title,
+        location: resolved.kind === "file" ? resolved.path : resolved.url,
+        ...(artist === undefined ? {} : { artist }),
+        ...(entry.duration === undefined ? {} : { durationSeconds: entry.duration }),
+        ...(resolved.kind === "url" && resolved.stream ? { isStream: true } : {}),
+      });
+    }
     return {
       id: entry.id,
-      title: entry.title ?? resolveTarget(entry.source).displayName,
+      title,
+      ...(entry.duration === undefined ? {} : { duration: entry.duration }),
       ...(artist === undefined ? {} : { subtitle: artist }),
     };
   });
@@ -60,37 +72,33 @@ export function QueueDrawer({
         ? t.queue.repeatOne
         : t.queue.repeatOff;
 
+  const omitted = ordered.length - items.length;
+  const tooMany = items.length > MAX_PLAYLIST_ITEMS;
+  const canSave = !saving && items.length > 0 && !tooMany;
   const handleSaveAsPlaylist = async (): Promise<void> => {
-    const items = ordered
-      .map((entry) => {
-        const resolved = resolveTarget(entry.source);
-        const location =
-          resolved.kind === "file"
-            ? resolved.path
-            : resolved.kind === "url"
-              ? resolved.url
-              : undefined;
-        if (location === undefined) return undefined;
-        const artist = entry.source.kind === "playlist-entry" ? entry.source.artist : undefined;
-        return {
-          location,
-          title: entry.title ?? resolved.displayName,
-          ...(artist === undefined ? {} : { artist }),
-        };
-      })
-      .filter((item): item is NonNullable<typeof item> => item !== undefined);
-
-    if (items.length === 0) return;
-    const timestamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    const name = `Queue ${timestamp}`;
-    await session.library.createPlaylist({ name, items });
+    if (!canSave) return;
+    setSaving(true);
+    const timestamp = new Date().toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+    const name = (zh ? "播放队列 " : "Queue ") + timestamp;
+    try {
+      await session.library.createPlaylist({ name, items });
+    } catch {
+      toast({ title: zh ? "播放列表保存失败" : "Could not save playlist", variant: "danger" });
+      return;
+    } finally {
+      setSaving(false);
+    }
     onPlaylistSaved?.();
     toast({ title: t.queue.savedPlaylistNotice(name), variant: "success" });
   };
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent side="right" className="flex w-full max-w-md flex-col gap-4">
+      <DrawerContent
+        side="right"
+        showClose={false}
+        className="w-full max-w-md p-3 sm:p-5 [&>[data-slot=dialog-body]]:flex-1"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <DrawerTitle className="flex items-center gap-2 text-base font-semibold">
@@ -100,7 +108,7 @@ export function QueueDrawer({
                 {ordered.length}
               </span>
             </DrawerTitle>
-            <DrawerDescription className="text-xs text-text-muted">
+            <DrawerDescription className="sr-only">
               {t.common.queueCount(ordered.length)}
             </DrawerDescription>
           </div>
@@ -111,12 +119,13 @@ export function QueueDrawer({
           </DrawerClose>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Button
             type="button"
             variant={queue.shuffle.enabled ? "secondary" : "ghost"}
             size="sm"
             aria-pressed={queue.shuffle.enabled}
+            disabled={ordered.length < 2 && !queue.shuffle.enabled}
             onClick={() => controller.setShuffle(!queue.shuffle.enabled)}
             className="gap-1.5"
           >
@@ -133,40 +142,23 @@ export function QueueDrawer({
             <RepeatIcon className="size-4" />
             <span>{repeatLabel}</span>
           </Button>
-          <div className="ms-auto flex items-center gap-1.5">
-            {orderedEntries.length > 0 ? (
-              <>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void handleSaveAsPlaylist()}
-                  className="gap-1.5"
-                >
-                  <PlusIcon className="size-4" />
-                  <span>{t.queue.saveAsPlaylist}</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void controller.clearQueue()}
-                  aria-label={t.queue.clear}
-                  className="gap-1.5 text-danger"
-                >
-                  <TrashIcon className="size-4" />
-                  <span>{t.queue.clear}</span>
-                </Button>
-              </>
-            ) : null}
-          </div>
         </div>
-
-        <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-surface/60">
+        <div className="min-h-28 flex-1 overflow-auto rounded-xl border border-border bg-surface/60">
           <QueueView
             entries={views}
             currentId={currentId}
-            height={420}
+            height="fill"
+            {...(zh
+              ? {
+                  labels: {
+                    untitled: "未命名曲目",
+                    playing: "当前播放",
+                    moveUp: (title: string) => "上移「" + title + "」",
+                    moveDown: (title: string) => "下移「" + title + "」",
+                    remove: (title: string) => "从队列移除「" + title + "」",
+                  },
+                }
+              : {})}
             label={t.queue.title}
             onSelect={(id) => {
               void session.player.jumpToEntry(id);
@@ -186,6 +178,51 @@ export function QueueDrawer({
             }
           />
         </div>
+        {ordered.length > 0 && (
+          <div className="shrink-0 space-y-2">
+            {(tooMany || omitted > 0) && (
+              <p role="status" className="text-xs leading-5 text-text-muted">
+                {tooMany
+                  ? zh
+                    ? `播放列表最多可保存 ${MAX_PLAYLIST_ITEMS} 项。`
+                    : `Playlists can hold up to ${MAX_PLAYLIST_ITEMS} items.`
+                  : zh
+                    ? `${omitted} 项临时文件仅在本次会话可用，无法保存到播放列表。`
+                    : `${omitted} temporary file(s) cannot be saved to a playlist. They remain available in this session.`}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={!canSave}
+                size="sm"
+                onClick={() => void handleSaveAsPlaylist()}
+                className="gap-1.5"
+              >
+                <PlusIcon className="size-4" />
+                <span>
+                  {omitted > 0 && items.length > 0
+                    ? zh
+                      ? `仅保存 ${items.length} 项`
+                      : `Save ${items.length} only`
+                    : t.queue.saveAsPlaylist}
+                </span>
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void controller.clearQueue()}
+                aria-label={t.queue.clear}
+                className="gap-1.5 text-danger"
+              >
+                <TrashIcon className="size-4" />
+                <span>{t.queue.clear}</span>
+              </Button>
+            </div>
+          </div>
+        )}
       </DrawerContent>
     </Drawer>
   );

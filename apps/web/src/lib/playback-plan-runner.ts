@@ -6,6 +6,7 @@ import {
   detectCapabilities,
   EMPTY_TRACKS,
   explainUnsupported,
+  isAudioOnly,
   isAudioOnlyContainer,
   mediaKindFromMimeType,
   mediaKindFromPath,
@@ -21,7 +22,7 @@ import {
   type ProbeResult,
   type UnsupportedExplanation,
 } from "@luma/media-core";
-import type { MediaToolSourceInput, PlatformAdapter } from "@luma/platform";
+import type { PlatformAdapter } from "@luma/platform";
 
 const AUDIO_EXTENSIONS = new Set([
   "aac",
@@ -77,23 +78,21 @@ export function extensionOf(location: string): string {
 
 export function isLikelyAudioSource(source: MediaSource, probe?: ProbeResult): boolean {
   if (probe !== undefined) {
-    if (probe.tracks.video.length === 0 && probe.tracks.audio.length > 0) return true;
-    if (probe.tracks.video.length > 0) return false;
+    if (!isAudioOnly(probe.tracks)) return false;
+    if (probe.tracks.audio.length > 0) return true;
   }
 
   const resolved = resolveTarget(source);
+  const byMime = mediaKindFromMimeType(resolved.mimeType);
+  if (byMime === "audio") return true;
+  if (byMime === "video") return false;
+
   const location = sourceLocation(resolved);
   const ext = extensionOf(location);
   if (ext !== "" && AUDIO_EXTENSIONS.has(ext)) return true;
 
   if (mediaKindFromPath(location) === "audio") return true;
   if (isAudioOnlyContainer(containerFromPath(location))) return true;
-
-  if (resolved.kind === "blob" || resolved.kind === "memory") {
-    const byMime = mediaKindFromMimeType(resolved.mimeType);
-    if (byMime === "audio") return true;
-    if (byMime === "video") return false;
-  }
 
   return false;
 }
@@ -118,7 +117,10 @@ const KNOWN_CONTAINERS: ReadonlySet<string> = new Set<ContainerFormat>([
   "unknown",
 ]);
 
-function resolveProbeContainer(raw: string | undefined, fallback: ContainerFormat): ContainerFormat {
+function resolveProbeContainer(
+  raw: string | undefined,
+  fallback: ContainerFormat,
+): ContainerFormat {
   if (raw === undefined || raw.trim() === "") return fallback;
   const normalized = raw.trim().toLowerCase();
   if (normalized === "unknown") return fallback;
@@ -135,15 +137,19 @@ function resolveProbeContainer(raw: string | undefined, fallback: ContainerForma
   return mapped === "unknown" ? fallback : mapped;
 }
 
-export function toMediaToolSourceInput(source: MediaSource): MediaToolSourceInput | undefined {
+type LocalMediaInput = { readonly path: string };
+
+// The player already fetches network media. Neither inspection nor artwork
+// extraction should start a second request through the desktop tools.
+export function toMediaToolSourceInput(source: MediaSource): LocalMediaInput | undefined {
   const resolved = resolveTarget(source);
-  if (resolved.kind === "file") {
-    return { path: resolved.path };
-  }
-  if (resolved.kind === "url") {
-    return { url: resolved.url };
-  }
-  return undefined;
+  if (
+    resolved.kind !== "file" ||
+    !resolved.path.trim() ||
+    /^[a-z][\w+.-]*:\/\//i.test(resolved.path)
+  )
+    return undefined;
+  return { path: resolved.path };
 }
 
 async function detectContainerForSource(source: MediaSource): Promise<ContainerFormat> {
@@ -159,8 +165,7 @@ async function detectContainerForSource(source: MediaSource): Promise<ContainerF
       // Fall back to filename classification below when reading bytes fails.
     }
   } else if (resolved.kind === "memory") {
-    const raw =
-      resolved.data instanceof Uint8Array ? resolved.data : new Uint8Array(resolved.data);
+    const raw = resolved.data instanceof Uint8Array ? resolved.data : new Uint8Array(resolved.data);
     const classified = classifyBytes(raw.subarray(0, 4096), resolved.extension);
     if (classified.container !== "unknown") return classified.container;
   }
@@ -177,7 +182,7 @@ export interface InspectionReport {
   readonly plan: PlaybackPlan;
   readonly explanation: UnsupportedExplanation;
   readonly isAudioOnly: boolean;
-  readonly mediaToolInput?: MediaToolSourceInput;
+  readonly mediaToolInput?: LocalMediaInput;
 }
 
 export async function inspectAndPlan(
@@ -187,13 +192,15 @@ export async function inspectAndPlan(
   capabilities?: CapabilityRecord,
 ): Promise<InspectionReport> {
   const resolved = resolveTarget(source);
-  const mediaToolInput = toMediaToolSourceInput(resolved);
+  const localInput = toMediaToolSourceInput(resolved);
+  const { mediaTools } = platform;
+  const mediaToolInput = mediaTools.available.includes("ffmpeg") ? localInput : undefined;
   let container = await detectContainerForSource(resolved);
 
   let probe: ProbeResult | undefined;
-  if (platform.mediaTools.probe !== undefined && mediaToolInput !== undefined) {
+  if (localInput && mediaTools.probe && mediaTools.available.includes("ffprobe")) {
     try {
-      probe = await platform.mediaTools.probe(mediaToolInput, resolved.displayName);
+      probe = await mediaTools.probe(localInput, resolved.displayName);
       container = resolveProbeContainer(probe.info.file.container, container);
     } catch {
       probe = undefined;
@@ -206,13 +213,10 @@ export async function inspectAndPlan(
     container,
     tracks,
     capabilities: capabilities ?? detectSessionCapabilities(),
-    hasDesktopFallback: platform.mediaTools.startTranscode !== undefined,
+    hasDesktopFallback: mediaToolInput !== undefined && mediaTools.startTranscode !== undefined,
     isStream,
   });
-  const explanation = explainUnsupported(
-    plan,
-    platform.kind === "desktop" ? "WebView" : "Browser",
-  );
+  const explanation = explainUnsupported(plan, platform.kind === "desktop" ? "WebView" : "Browser");
 
   return {
     container,

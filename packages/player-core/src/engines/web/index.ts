@@ -123,30 +123,9 @@ export const NATIVE_HLS_TYPES: readonly string[] = [
 ];
 
 /**
- * The engine's one question for the platform: "what URL is this local file?".
- *
- * A browser cannot be pointed at a `file:` path, and cannot re-read a handle
- * without the user having just picked it — so a filesystem path is unplayable on
- * the web unless something behind the page can serve the bytes. That is what
- * this callback's absence means, and the refusal two arms down says so in words
- * the user can act on. The desktop app has a shell behind it and answers with a
- * `luma://media/<id>` URL that the Rust side serves over a custom protocol. That
- * implementation lives in `@luma/platform/desktop` rather than here, because
- * minting the URL means registering the file with the shell over IPC, and a
- * `player-core` that knew about IPC would not be a headless core.
- *
- * Consulted for `file` and `handle` sources and for nothing else. A `url` needs
- * no help, and a `blob` and a `memory` source become object URLs this engine owns
- * and revokes — a resolver that answered for those would be a second, quieter
- * definition of how a source becomes a URL, and the two would disagree the first
- * time the engine changed its mind about object URL lifetimes.
- *
- * Returning `undefined` means "no help here" and falls through to the existing
- * refusal, so a web build with no resolver and a desktop build that declines one
- * particular path reach the user with the same message. A *rejection* is a real
- * failure and becomes the `load-failed` error: that is how "the shell refused to
- * register this file" arrives at the UI instead of an unexplained black
- * rectangle.
+ * The desktop adapter registers local paths with the shell and returns a
+ * private media URL. A granted file handle can also be read via getFile()
+ * when no resolver supplies a URL. Rejections always propagate to the UI.
  */
 export type LocalSourceResolver = (
   source: FilePathSource | FileHandleSource,
@@ -212,6 +191,7 @@ export class WebPlaybackEngine implements PlaybackEngine {
    * library instance that has already been torn down.
    */
   protected destroyed = false;
+  private loadGeneration = 0;
   private source: MediaSource | undefined;
   /** An object URL this engine created, so it can revoke exactly what it made. */
   private objectUrl: string | undefined;
@@ -368,6 +348,11 @@ export class WebPlaybackEngine implements PlaybackEngine {
     // Announced before the machine moves, per the contract in `events.ts`: a
     // listener that starts rendering the new entry should do so before it is
     // told the transport went back to loading.
+    const generation = ++this.loadGeneration;
+    // A local registration can take time or fail. Silence the old source
+    // before assigning the next one so it cannot play underneath an error.
+    if (this.source !== undefined && !this.element.paused) this.element.pause();
+    this.pendingStart = undefined;
     this.source = source;
     this.announcedDuration = undefined;
     this.captureFailure = undefined;
@@ -380,7 +365,7 @@ export class WebPlaybackEngine implements PlaybackEngine {
     try {
       // Awaited, because a desktop resolver registers the file with the shell
       // over IPC before it can name a URL.
-      const url = await this.resolveUrl(source);
+      const resolved = await this.resolveUrl(source);
       // Which makes this a suspension point, and therefore the one place in
       // this engine where `destroy()` can land mid-call. `drive` and `emit`
       // refuse on their own once destroyed, so this guard is not about the
@@ -388,8 +373,14 @@ export class WebPlaybackEngine implements PlaybackEngine {
       // a released element at a URL whose registration the shell may already
       // have dropped.
       throwIfDestroyed(this.destroyed, this.engineId);
+      if (generation !== this.loadGeneration) return;
+      // Allocate only after the generation check: a late getFile() must
+      // never revoke the object URL belonging to a newer selection.
+      const url = typeof resolved === "string" ? resolved : this.createObjectUrl(resolved);
+      if (url !== this.objectUrl) this.revokeObjectUrl();
       this.applySource(url);
     } catch (error) {
+      if (generation !== this.loadGeneration) return;
       const mediaError = asMediaError(error, "This source could not be opened");
       this.drive({ type: "load-failed", error: mediaError });
       this.emit("error", { error: mediaError, retryable: isRetryable(mediaError) });
@@ -401,9 +392,11 @@ export class WebPlaybackEngine implements PlaybackEngine {
 
   async play(): Promise<void> {
     throwIfDestroyed(this.destroyed, this.engineId);
+    const generation = this.loadGeneration;
     try {
       await this.element.play();
     } catch (error) {
+      if (this.destroyed || generation !== this.loadGeneration) return;
       const mediaError = classifyPlayRefusal(error, this.describeSource());
       // The element is not playing and the machine may already have been told
       // otherwise; the element's own pause is the truth and the machine follows
@@ -423,6 +416,8 @@ export class WebPlaybackEngine implements PlaybackEngine {
 
   async stop(): Promise<void> {
     throwIfDestroyed(this.destroyed, this.engineId);
+    this.loadGeneration++;
+    this.pendingStart = undefined;
     this.element.pause();
     this.rewindElement();
     // Driven explicitly: there is no `stop` event on a media element, and
@@ -914,28 +909,20 @@ export class WebPlaybackEngine implements PlaybackEngine {
   // --- Internals -----------------------------------------------------------
 
   /**
-   * The URL an element should be pointed at, or a rejection.
-   *
-   * `directPlaybackUrl` is not used here because it answers `undefined` for a
-   * blob and for a source that needs a platform adapter alike, and those two
-   * cases need opposite handling: one becomes an object URL the engine creates
-   * and revokes, the other is refused with an explanation.
-   *
-   * Async only for the local arms, which have to ask the platform. The other
-   * three return before any `await` is reached, so on the web — where
-   * `resolveLocalSource` is undefined — this still runs start to finish in one
-   * turn, and `load`'s suspension point is never actually reached.
+   * Resolve a playable URL or the bytes granted by a web file picker.
+   * The caller owns object URL creation and revocation.
    */
-  private async resolveUrl(source: MediaSource): Promise<string> {
+  private async resolveUrl(source: MediaSource): Promise<string | Blob> {
     const resolved = resolveTarget(source);
     switch (resolved.kind) {
       case "url":
         return resolved.url;
       case "blob":
-        return this.createObjectUrl(resolved.blob);
+        return resolved.blob;
       case "memory":
-        return this.createObjectUrl(
-          new Blob([blobPart(resolved.data)], resolved.mimeType ? { type: resolved.mimeType } : {}),
+        return new Blob(
+          [blobPart(resolved.data)],
+          resolved.mimeType ? { type: resolved.mimeType } : {},
         );
       case "file": {
         const url = await this.resolveLocalSource?.(resolved);
@@ -948,10 +935,17 @@ export class WebPlaybackEngine implements PlaybackEngine {
       case "handle": {
         const url = await this.resolveLocalSource?.(resolved);
         if (url !== undefined) return url;
-        throw unsupportedOperation(
-          "Luma cannot read a file handle here. Open the file through the picker instead.",
-          { sourceKind: "handle" },
-        );
+        try {
+          return await resolved.handle.getFile();
+        } catch (error) {
+          if (error instanceof Error && error.name === "NotAllowedError") {
+            throw new MediaError(
+              "permission",
+              "File access expired. Select this file again to allow playback.",
+            );
+          }
+          throw error;
+        }
       }
     }
   }
@@ -1011,7 +1005,9 @@ export class WebPlaybackEngine implements PlaybackEngine {
    * that succeeded.
    */
   private startAutoplay(): void {
+    const generation = this.loadGeneration;
     this.element.play().catch((error: unknown) => {
+      if (this.destroyed || generation !== this.loadGeneration) return;
       const mediaError = classifyPlayRefusal(error, this.describeSource());
       this.drive({ type: "paused" });
       this.emit("error", { error: mediaError, retryable: isRetryable(mediaError) });

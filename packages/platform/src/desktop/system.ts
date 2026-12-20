@@ -7,7 +7,7 @@
  * `launch.initialLocations()`.
  *
  * Absent, and absent in the way the contract asks for rather than in a way the
- * UI has to guess: `mediaControls` is `undefined`, `notify` resolves `false`,
+ * UI has to guess: `notify` resolves `false`,
  * `launch.subscribe` returns a working unsubscribe, and `paths.tempDirectory`
  * answers `undefined`. Each of those is a *supported* answer to the question —
  * the contract defines them — so none of them is a mock, and the capability
@@ -42,6 +42,7 @@ import {
 import { assertRevealablePath, isAbsoluteFilesystemPath } from "../security/paths";
 import { assertExternalLink } from "../security/url";
 import { Subscribers } from "../internal/subscribers";
+import { WebMediaControls, type SystemEnvironment } from "../web/system";
 import type { Bridge } from "./bridge";
 
 const logger = createLogger("luma:platform:desktop");
@@ -53,8 +54,8 @@ interface RustPlatformInfo {
   readonly family: string;
 }
 
-/** The event `commands::library::open_paths` emits. Must match `OPENED_EVENT`. */
-const OPENED_EVENT = "luma://opened";
+/** Finder "Open With" arrivals are separate from native drag and drop. */
+const LAUNCH_EVENT = "luma://launch";
 
 /** One entry of Rust's `OpenedMedia`; only the fields a launch location needs. */
 interface OpenedMedia {
@@ -84,10 +85,10 @@ export class DesktopSystemAdapter implements SystemContract {
     this.paths = new DesktopPaths(options.bridge, options.info.os);
     this.window = new DesktopWindow();
     this.launch = new DesktopLaunch(options.bridge);
-    // Not "undefined because it failed": there is no MPRIS, SMTC or Now Playing
-    // bridge in this build at all. `capabilities.mediaControls` is `false` for
-    // the same reason, and a test checks the two against each other.
-    this.mediaControls = undefined;
+    const env = globalThis as SystemEnvironment;
+    if (typeof env.navigator?.mediaSession?.setActionHandler === "function") {
+      this.mediaControls = new WebMediaControls(env);
+    }
   }
 
   /**
@@ -273,13 +274,8 @@ class DesktopWindow implements WindowContract {
  * symptom is a player that ignores the file you double-clicked. Taking clears
  * the list, so a remount does not replay them.
  *
- * `subscribe` therefore subscribes to `luma://opened`, which is also the *drop*
- * event: while `singleInstance` is false, a drop on the window is the only way
- * files arrive after startup. That is a real difference from what the contract
- * describes — a second launch opens a second window rather than routing its file
- * here — and it is recorded in `capabilities.singleInstance` and in
- * `PROJECT_STATUS.md` rather than hidden behind a subscription that looks like it
- * does more than it does.
+ * Finder launches received after startup are delivered on a separate event.
+ * Dragged files go through DesktopDragDropAdapter for subtitle/playlist routing.
  *
  * ## Paths only
  *
@@ -292,6 +288,7 @@ class DesktopWindow implements WindowContract {
 class DesktopLaunch implements LaunchContract {
   private readonly bridge: Bridge;
   private listeners: Subscribers<readonly LaunchLocation[]> | undefined;
+  private attaching: Promise<void> | undefined;
   /**
    * Bumped whenever the shell subscription is torn down.
    *
@@ -309,6 +306,7 @@ class DesktopLaunch implements LaunchContract {
   }
 
   async initialLocations(): Promise<readonly LaunchLocation[]> {
+    await this.attaching;
     const opened = await this.bridge.call<OpenedMedia[]>(
       "take_startup_media",
       undefined,
@@ -319,7 +317,7 @@ class DesktopLaunch implements LaunchContract {
 
   subscribe(handler: (locations: readonly LaunchLocation[]) => void): Unsubscribe {
     const listeners = (this.listeners ??= new Subscribers<readonly LaunchLocation[]>());
-    if (listeners.size === 0) void this.attach(listeners, this.generation);
+    if (listeners.size === 0) this.attaching = this.attach(listeners, this.generation);
 
     const remove = listeners.add(handler);
     return () => {
@@ -337,14 +335,14 @@ class DesktopLaunch implements LaunchContract {
   ): Promise<void> {
     let remove: Unsubscribe;
     try {
-      remove = await this.bridge.listen<OpenedMedia[]>(OPENED_EVENT, (opened) => {
+      remove = await this.bridge.listen<OpenedMedia[]>(LAUNCH_EVENT, (opened) => {
         listeners.emit(opened.map(toLaunchLocation));
       });
     } catch (error) {
-      // A shell that cannot subscribe is one where a dropped file never reaches
+      // A shell that cannot subscribe is one where a new Finder event never reaches
       // the player. Reported rather than swallowed (§ 81) — and the app still
       // works, which is why this does not propagate into the caller's mount.
-      logger.warn("Files dropped on the window will not reach the app.", {
+      logger.warn("Live file associations will not reach the app.", {
         reason: failureKind(error),
       });
       return;

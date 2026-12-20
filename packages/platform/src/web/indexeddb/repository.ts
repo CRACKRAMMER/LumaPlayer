@@ -309,18 +309,23 @@ export class IndexedDbLibraryRepository implements LibraryRepository {
     return readTransaction(db, [PROGRESS_STORE, ITEMS_STORE], (scope) => {
       const matched = new BoundedSelection<ContinueWatchingEntry>(
         selectionCapacity(request),
-        (a, b) => compareProgress(a.progress, b.progress, "last-played-desc"),
+        (a, b) =>
+          options.sort
+            ? compareItems(a.item, b.item, options.sort)
+            : compareProgress(a.progress, b.progress, "last-played-desc"),
       );
       let total = 0;
 
       scope.values<PlaybackProgress>(PROGRESS_STORE, (progress) => {
-        if (!isResumable(progress)) return;
+        if (!isResumable(progress, options.rules)) return;
         scope.get<LibraryItem>(ITEMS_STORE, progress.mediaId, (item) => {
           // A progress row whose item is gone is not an error: the item was
           // removed from the library while its resume position was kept, by
           // design. It is simply not a row the UI can render.
           if (item === undefined) return;
           if (excludeMissing && item.missingAt !== undefined) return;
+          if (options.text && !matchesItemQuery(item, { text: options.text, missing: "include" }))
+            return;
           total += 1;
           matched.offer({ item, progress });
         });

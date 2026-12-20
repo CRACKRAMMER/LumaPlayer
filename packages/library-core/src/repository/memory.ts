@@ -171,7 +171,7 @@ export class MemoryLibraryRepository implements LibraryRepository {
     options: ContinueWatchingOptions = {},
   ): Promise<Page<ContinueWatchingEntry>> {
     const rows = [...this.progress.values()]
-      .filter((row) => isResumable(row))
+      .filter((row) => isResumable(row, options.rules))
       .sort((a, b) => compareProgress(a, b, "last-played-desc"));
 
     const excludeMissing = options.excludeMissing ?? true;
@@ -183,9 +183,13 @@ export class MemoryLibraryRepository implements LibraryRepository {
       // simply not a row the UI can render.
       if (item === undefined) continue;
       if (excludeMissing && item.missingAt !== undefined) continue;
+      if (options.text && !matchesItemQuery(item, { text: options.text, missing: "include" }))
+        continue;
       joined.push({ item, progress });
     }
 
+    const sort = options.sort;
+    if (sort) joined.sort((a, b) => compareItems(a.item, b.item, sort));
     return paginateAll(joined, options);
   }
 

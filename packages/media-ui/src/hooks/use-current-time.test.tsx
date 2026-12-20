@@ -4,7 +4,7 @@
  * § 70 is about not re-rendering the world at display rate, and this hook is the
  * one place in the package that legitimately re-renders per frame. So the tests
  * that matter are the boundaries: it reads the position once on mount, it moves
- * on `time-update`, and it ignores everything else — including `state-changed`,
+ * on clock changes, and it ignores unrelated events including `state-changed`,
  * which fires on every `timeupdate` and which a naive implementation would
  * subscribe to and then re-render on anyway.
  *
@@ -56,6 +56,10 @@ function fakeController(position: number) {
           duration: 600,
         });
       }
+    },
+    seekTo: (next: number) => {
+      state = { ...state, position: next };
+      for (const listener of listeners.get("seeked") ?? []) listener();
     },
     /** Announce something that is not a playhead move. */
     emit: (event: string) => {
@@ -120,7 +124,16 @@ describe("useCurrentTime", () => {
     expect(screen.getByText("2.50")).toBeTruthy();
   });
 
-  it("ignores every event that is not a time update", () => {
+  it("syncs a paused seek even without a following time update", () => {
+    const fake = fakeController(0);
+    const { unmount } = render(<Probe controller={fake.controller} />);
+    act(() => fake.seekTo(1.25));
+    expect(screen.getByText("1.25")).toBeTruthy();
+    unmount();
+    expect(fake.listenerCount("seeked")).toBe(0);
+  });
+
+  it("ignores events unrelated to clock position", () => {
     /*
      * The load-bearing test. `state-changed` fires on every `timeupdate`
      * because the state machine allocates a new state object for a moved

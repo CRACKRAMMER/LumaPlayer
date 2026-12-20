@@ -6,7 +6,15 @@
  * launch intents) stays encapsulated behind `@luma/platform`.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import type { LibraryItem } from "@luma/library-core";
 import {
@@ -18,8 +26,20 @@ import {
 } from "@luma/media-core";
 import { usePlayerQueue, type LibraryItemView } from "@luma/media-ui";
 import type { LaunchLocation } from "@luma/platform";
-import type { QueueEntry } from "@luma/player-core";
-import { Button, cn, ToastProvider, TooltipProvider, useTheme } from "@luma/ui";
+import { currentEntry, type QueueEntry } from "@luma/player-core";
+import {
+  Button,
+  cn,
+  Drawer,
+  DrawerContent,
+  DrawerTitle,
+  DrawerDescription,
+  DrawerClose,
+  useToast,
+  ToastProvider,
+  TooltipProvider,
+  useTheme,
+} from "@luma/ui";
 
 import { AppCommandPalette, type AppCommandEntry } from "./components/app-command-palette";
 import {
@@ -45,31 +65,24 @@ import { QueueDrawer } from "./components/queue-drawer";
 import { ShortcutsDialog } from "./components/shortcuts-dialog";
 import { ThemePicker } from "./components/theme-picker";
 import { I18nProvider, useI18n } from "./lib/i18n";
-import { isLikelyAudioSource } from "./lib/playback-plan-runner";
 import type { LumaSession } from "./lib/session";
 import { themeStore } from "./lib/theme-store";
 import { useDrops, type DropNotice, type DropOutcome } from "./lib/use-drops";
 import { HistoryScreen } from "./screens/history-screen";
 import { LibraryScreen } from "./screens/library-screen";
-import { PlayerScreen, type DroppedSubtitles } from "./screens/player-screen";
+import { PlayerScreen } from "./screens/player-screen";
+import { useSubtitleSession, type DroppedSubtitles } from "./lib/use-subtitle-session";
+import { useSleepTimer } from "./lib/use-sleep-timer";
 import { PlaylistsScreen } from "./screens/playlists-screen";
 import { SettingsScreen } from "./screens/settings-screen";
 
 type ScreenId =
-  | "library"
-  | "continue"
-  | "favourites"
-  | "playlists"
-  | "history"
-  | "player"
-  | "settings";
+  "library" | "continue" | "favourites" | "playlists" | "history" | "player" | "settings";
 
 interface Playing {
   readonly token: number;
-  readonly initialSource: MediaSource;
   readonly source: MediaSource;
   readonly title: string;
-  readonly upNext: readonly QueueEntry[];
   readonly loadError?: string;
 }
 
@@ -127,22 +140,54 @@ interface NavItemConfig {
 
 function AppShell({ session }: AppProps) {
   const { t, locale, setLocale } = useI18n();
+  const { toast } = useToast();
   const { mode, resolvedTheme, setMode } = useTheme({ store: themeStore });
   const queue = usePlayerQueue(session.player.controller);
 
   const [screen, setScreen] = useState<ScreenId>("library");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [playing, setPlaying] = useState<Playing | undefined>(undefined);
-  const [playerViewMode, setPlayerViewMode] = useState<"video" | "music">("video");
+  const [playerLayout, setPlayerLayout] = useState<"listening" | "theater">(() => {
+    try {
+      return localStorage.getItem("luma.player.layout") === "theater" ? "theater" : "listening";
+    } catch {
+      return "listening";
+    }
+  });
+  const [playerMediaWidth, setPlayerMediaWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem("luma.player.mediaWidth"));
+      return saved >= 40 && saved <= 75 ? saved : 58;
+    } catch {
+      return 58;
+    }
+  });
+  const [showPlayerLyrics, setShowPlayerLyrics] = useState(() => {
+    try {
+      return localStorage.getItem("luma.player.showLyrics") !== "false";
+    } catch {
+      return true;
+    }
+  });
   const [dropped, setDropped] = useState<DroppedSubtitles | undefined>(undefined);
+  const subtitleSession = useSubtitleSession(session, playing?.source, dropped);
+  const timer = useSleepTimer(session, playing !== undefined);
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const [playlistRevision, setPlaylistRevision] = useState(0);
   const [queueOpen, setQueueOpen] = useState(false);
   const [urlOpen, setUrlOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+  const [pinPending, setPinPending] = useState(false);
+  const [pinLoaded, setPinLoaded] = useState(false);
+  const [dismissedDrops, setDismissedDrops] = useState<readonly DropNotice[]>([]);
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [screen]);
 
   const nextToken = useRef(0);
-  const openedTokenRef = useRef<number | undefined>(undefined);
 
   const mintToken = useCallback((): number => {
     nextToken.current += 1;
@@ -156,93 +201,73 @@ function AppShell({ session }: AppProps) {
       readonly upNext: readonly QueueEntry[];
       readonly navigate?: boolean;
     }) => {
-      const tok = mintToken();
-      setPlayerViewMode(isLikelyAudioSource(next.source) ? "music" : "video");
-      setPlaying({
-        token: tok,
-        initialSource: next.source,
-        source: next.source,
-        title: next.title,
-        upNext: next.upNext,
+      const token = mintToken();
+      const { source, title, upNext } = next;
+      setPlaying({ token, source, title });
+      if (next.navigate !== false) setScreen("player");
+      // The controller owns the queue and releases file objects as entries
+      // are removed. Keep only the current item in the shell.
+      const opening = upNext.length
+        ? session.player.openQueue([{ id: source.id, source, title }, ...upNext])
+        : session.player.open(source);
+      void opening.catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setPlaying((current) =>
+          current?.token === token && current.source === source
+            ? { ...current, loadError: message }
+            : current,
+        );
       });
-      if (next.navigate !== false) {
-        setScreen("player");
-      }
     },
-    [mintToken],
+    [mintToken, session.player],
   );
 
-  // Open new playback requests once per token so navigating between Library and
-  // Player never reloads or interrupts active media.
+  // Keep recording independent of React's scheduling of state updaters.
   useEffect(() => {
-    if (playing === undefined || openedTokenRef.current === playing.token) return;
-    openedTokenRef.current = playing.token;
-    const { token, initialSource, title, upNext } = playing;
-    let cancelled = false;
-
-    void session.recordOpened(initialSource, title);
-
-    const startPlayback = async (): Promise<void> => {
-      if (upNext.length > 0) {
-        const firstEntry: QueueEntry = {
-          id: initialSource.id,
-          source: initialSource,
-          title,
-        };
-        await session.player.openQueue([firstEntry, ...upNext]);
-      } else {
-        await session.player.open(initialSource);
+    const { controller } = session.player;
+    return controller.on("source-changed", ({ source }) => {
+      if (!source) {
+        setPlaying(undefined);
+        setDropped(undefined);
+        return;
       }
-    };
-
-    void startPlayback().catch((error: unknown) => {
-      if (cancelled || openedTokenRef.current !== token) return;
-      const message = error instanceof Error ? error.message : String(error);
-      setPlaying((current) =>
-        current?.token === token ? { ...current, loadError: message } : current,
-      );
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [playing, session]);
-
-  // Keep active source & title synced when the queue auto-advances or jumps.
-  useEffect(() => {
-    return session.player.controller.on("source-changed", ({ source: nextSource }) => {
-      if (nextSource === undefined) return;
-      const fallbackTitle = resolveTarget(nextSource).displayName;
-      let changedFromPrevious = false;
+      const entry = currentEntry(controller.getQueue());
+      const title =
+        (entry?.source.id === source.id ? entry.title : undefined) ??
+        resolveTarget(source).displayName;
       setPlaying((current) => {
-        if (current === undefined) return current;
-        if (current.source.id === nextSource.id) {
-          return current.loadError === undefined ? current : { ...current, loadError: undefined };
-        }
-        changedFromPrevious = true;
-        return {
-          ...current,
-          source: nextSource,
-          title: fallbackTitle,
-          loadError: undefined,
-        };
+        if (!current) return current;
+        if (current.source === source && !current.loadError) return current;
+        return { ...current, source, title, loadError: undefined };
       });
-      if (changedFromPrevious) {
-        void session.recordOpened(nextSource, fallbackTitle);
-      }
     });
   }, [session]);
 
+  const recorded = useRef<{ token: number; source: MediaSource } | undefined>(undefined);
+  useEffect(() => {
+    if (!playing) {
+      recorded.current = undefined;
+      return;
+    }
+    if (recorded.current?.token === playing.token && recorded.current.source === playing.source)
+      return;
+    recorded.current = { token: playing.token, source: playing.source };
+    void session.recordOpened(playing.source, playing.title);
+  }, [playing, session]);
+
   // Query initial desktop Always-on-Top state once.
   useEffect(() => {
-    if (session.platform.kind !== "desktop") return;
+    if (!session.platform.capabilities.alwaysOnTop) return;
     let cancelled = false;
     void session.platform.system.window
       .isAlwaysOnTop()
       .then((value) => {
         if (!cancelled) setAlwaysOnTop(value);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setPinLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -263,20 +288,27 @@ function AppShell({ session }: AppProps) {
 
   // Consume OS launch arguments / double-clicked files and subscribe to live arrivals.
   useEffect(() => {
-    let cancelled = false;
-    void session.platform.system.launch
-      .initialLocations()
-      .then((locations) => {
-        if (!cancelled && locations.length > 0) {
-          openLaunchLocations(locations);
-        }
-      })
-      .catch(() => {});
-    const unsubscribe = session.platform.system.launch.subscribe((locations) => {
+    let active = true;
+    let receivedLive = false;
+    const launch = session.platform.system.launch;
+    const unsubscribe = launch.subscribe((locations) => {
+      if (!active || locations.length === 0) return;
+      receivedLive = true;
       openLaunchLocations(locations);
     });
+    // StrictMode immediately disposes the first subscription. Only the
+    // surviving mount may consume the shell's one-shot startup arguments.
+    queueMicrotask(() => {
+      if (!active) return;
+      void launch
+        .initialLocations()
+        .then((locations) => {
+          if (active && !receivedLive && locations.length) openLaunchLocations(locations);
+        })
+        .catch(() => {});
+    });
     return () => {
-      cancelled = true;
+      active = false;
       unsubscribe();
     };
   }, [session.platform.system.launch, openLaunchLocations]);
@@ -292,14 +324,23 @@ function AppShell({ session }: AppProps) {
   );
 
   const openFilePicker = useCallback(async (): Promise<void> => {
-    const picked = await session.platform.dialogs.openFiles({ multiple: true });
+    const picked = await session.platform.dialogs.openFiles({ multiple: true }).catch(() => {
+      toast({
+        title:
+          locale === "zh-CN"
+            ? "无法打开文件选择器，请检查系统文件访问权限。"
+            : "Could not open the file picker. Check file access permissions.",
+        variant: "danger",
+      });
+      return [];
+    });
     const spec = sourcesToPlaying(
       picked.map((file) => ({ source: file.source, title: file.name })),
     );
     if (spec === undefined) return;
     setDropped(undefined);
     begin(spec);
-  }, [begin, session.platform.dialogs]);
+  }, [begin, session.platform.dialogs, locale, toast]);
 
   const enqueueList = useCallback(
     (
@@ -361,8 +402,7 @@ function AppShell({ session }: AppProps) {
       if (outcome.playlists.length > 0) {
         void (async () => {
           let firstPlayable:
-            | { source: MediaSource; title: string; upNext: readonly QueueEntry[] }
-            | undefined;
+            { source: MediaSource; title: string; upNext: readonly QueueEntry[] } | undefined;
           for (const playlist of outcome.playlists) {
             const imported = await session.library.importPlaylist(playlist.text, {
               importedFrom: playlist.name,
@@ -372,7 +412,10 @@ function AppShell({ session }: AppProps) {
                 imported.document.entries.map((entry) => ({
                   source: entry.isUrl
                     ? urlSource(entry.location, { origin: "playlist", displayName: entry.title })
-                    : filePathSource(entry.location, { origin: "playlist", displayName: entry.title }),
+                    : filePathSource(entry.location, {
+                        origin: "playlist",
+                        displayName: entry.title,
+                      }),
                   title: entry.title,
                 })),
               );
@@ -383,10 +426,15 @@ function AppShell({ session }: AppProps) {
           } else {
             setScreen("playlists");
           }
-        })();
+        })().catch(() =>
+          toast({
+            title: locale === "zh-CN" ? "播放列表导入失败" : "Playlist import failed",
+            variant: "danger",
+          }),
+        );
       }
     },
-    [begin, mintToken, session.library],
+    [begin, mintToken, session.library, locale, toast],
   );
 
   const drops = useDrops(session, {
@@ -408,18 +456,26 @@ function AppShell({ session }: AppProps) {
     begin({
       source: playing.source,
       title: playing.title,
-      upNext: playing.upNext,
+      upNext: [],
       navigate: true,
     });
   }, [begin, playing]);
 
-  const toggleAlwaysOnTop = useCallback(async () => {
-    const next = !alwaysOnTop;
-    setAlwaysOnTop(next);
-    await session.platform.system.window.setAlwaysOnTop(next).catch(() => {
-      setAlwaysOnTop(!next);
-    });
-  }, [alwaysOnTop, session.platform.system.window]);
+  const toggleAlwaysOnTop = async () => {
+    if (!pinLoaded || pinPending) return;
+    setPinPending(true);
+    try {
+      await session.platform.system.window.setAlwaysOnTop(!alwaysOnTop);
+      setAlwaysOnTop(!alwaysOnTop);
+    } catch {
+      toast({
+        title: locale === "zh-CN" ? "无法更改窗口置顶状态" : "Could not change window pinning",
+        variant: "danger",
+      });
+    } finally {
+      setPinPending(false);
+    }
+  };
 
   const navItems: readonly NavItemConfig[] = useMemo(
     () => [
@@ -602,7 +658,15 @@ function AppShell({ session }: AppProps) {
           disabled: playing === undefined,
         },
         run: () => {
-          setPlayerViewMode((prev) => (prev === "video" ? "music" : "video"));
+          setPlayerLayout((prev) => {
+            const next = prev === "theater" ? "listening" : "theater";
+            try {
+              localStorage.setItem("luma.player.layout", next);
+            } catch {
+              /* storage unavailable */
+            }
+            return next;
+          });
         },
       },
       {
@@ -647,20 +711,16 @@ function AppShell({ session }: AppProps) {
         run: () => setShortcutsOpen(true),
       },
     ],
-    [
-      t,
-      playing,
-      locale,
-      setLocale,
-      setMode,
-      openFilePicker,
-      session.player,
-    ],
+    [t, playing, locale, setLocale, setMode, openFilePicker, session.player],
   );
 
-  const renderSidebarSection = (section: "library" | "workspace", heading: string): ReactElement => (
+  const renderSidebarSection = (
+    section: "library" | "workspace",
+    heading: string,
+    compact = sidebarCollapsed,
+  ): ReactElement => (
     <div className="space-y-1">
-      {!sidebarCollapsed ? (
+      {!compact ? (
         <div className="px-2.5 pt-2 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
           {heading}
         </div>
@@ -676,24 +736,25 @@ function AppShell({ session }: AppProps) {
                 type="button"
                 aria-current={active ? "page" : undefined}
                 aria-label={item.label}
-                onClick={() => setScreen(item.id)}
+                title={item.label}
+                onClick={() => {
+                  setNavigationOpen(false);
+                  setScreen(item.id);
+                }}
                 className={cn(
-                  "flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                  "flex w-full min-w-0 items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
                   active
                     ? "bg-accent/15 font-medium text-accent"
                     : "text-text-muted hover:bg-surface-elevated hover:text-text",
-                  sidebarCollapsed && "justify-center px-2",
+                  compact && "justify-center px-2",
                 )}
               >
                 {item.icon}
-                {!sidebarCollapsed ? (
+                {!compact ? (
                   <>
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
                     {item.activeDot ? (
-                      <span
-                        aria-hidden="true"
-                        className="size-2 shrink-0 rounded-full bg-accent"
-                      />
+                      <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
                     ) : null}
                   </>
                 ) : null}
@@ -705,8 +766,8 @@ function AppShell({ session }: AppProps) {
   );
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-background text-text">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-surface/85 px-4 py-2.5 backdrop-blur-md sm:px-5">
+    <div className="flex h-dvh flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)] text-text">
+      <header className="flex shrink-0 items-center justify-between gap-1 border-b border-border bg-surface/90 px-2 py-2 sm:px-4 lg:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
           <Button
             type="button"
@@ -714,68 +775,93 @@ function AppShell({ session }: AppProps) {
             size="icon-sm"
             aria-label={sidebarCollapsed ? t.nav.expandSidebar : t.nav.collapseSidebar}
             onClick={() => setSidebarCollapsed((prev) => !prev)}
+            className="hidden lg:inline-flex"
           >
             <SidebarIcon className="size-4" />
           </Button>
-          <h1 className="text-lg font-semibold tracking-tight text-text">{t.brand.name}</h1>
-          <span
-            className="rounded-pill border border-border bg-surface-elevated px-2 py-0.5 text-[11px] font-medium text-text-muted"
-            data-slot="platform"
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="size-10 lg:hidden"
+            aria-label={t.nav.menuToggle}
+            onClick={() => setNavigationOpen(true)}
           >
-            {session.platform.kind}
+            <SidebarIcon className="size-5" />
+          </Button>
+          <svg aria-hidden="true" viewBox="0 0 32 32" className="size-8 shrink-0 text-accent">
+            <rect width="32" height="32" rx="10" fill="currentColor" />
+            <path
+              d="M10 13v6m5-12v18m5-14v10m5-7v4"
+              stroke="var(--color-accent-foreground)"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+          </svg>
+          <h1 className="text-xl font-semibold tracking-tight text-text max-[365px]:sr-only">
+            {t.brand.name}
+          </h1>
+          <span className="sr-only" data-slot="platform">
+            {/android/i.test(navigator.userAgent) ? "Android" : session.platform.kind}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-0.5 lg:gap-2 max-sm:[&>button]:min-h-10 max-sm:[&>button]:min-w-10">
           <Button
             type="button"
             variant="secondary"
             size="sm"
+            title={t.actions.commandPalette}
             aria-label={t.actions.commandPalette}
             onClick={() => setPaletteOpen(true)}
             className="gap-1.5"
           >
             <SearchIcon className="size-3.5" />
-            <span className="hidden md:inline">{t.actions.commandPalette}</span>
-            <kbd className="hidden rounded border border-border bg-surface px-1 text-[10px] font-mono text-text-muted sm:inline">
+            <span className="hidden xl:inline">{t.actions.commandPalette}</span>
+            <kbd className="hidden rounded border border-border bg-surface px-1 text-[10px] font-mono text-text-muted lg:inline">
               Ctrl+K
             </kbd>
           </Button>
 
           <Button
             type="button"
-            variant="ghost"
+            variant="primary"
+            title={t.actions.openFile}
+            aria-label={t.actions.openFile}
             size="sm"
             onClick={() => {
               void openFilePicker();
             }}
-            className="gap-1.5"
+            className="gap-1.5 rounded-full px-2.5"
           >
             <FileVideoIcon className="size-4" />
-            <span className="hidden sm:inline">{t.actions.openFile}</span>
+            <span className="hidden lg:inline">{t.actions.openFile}</span>
           </Button>
 
           <Button
             type="button"
             variant="ghost"
             size="sm"
+            aria-label={t.actions.openUrl}
+            title={t.actions.openUrl}
             onClick={() => setUrlOpen(true)}
-            className="gap-1.5"
+            className="gap-1.5 rounded-full px-2.5"
           >
             <LinkIcon className="size-4" />
-            <span className="hidden sm:inline">{t.actions.openUrl}</span>
+            <span className="hidden xl:inline">{t.actions.openUrl}</span>
           </Button>
 
           <Button
             type="button"
             variant="ghost"
             size="sm"
+            title={t.actions.queue}
             aria-label={t.actions.queue}
             onClick={() => setQueueOpen(true)}
-            className="gap-1.5"
+            className="gap-1.5 rounded-full px-2.5"
           >
             <QueueIcon className="size-4" />
-            <span className="hidden sm:inline">{t.actions.queue}</span>
+            <span className="hidden xl:inline">{t.actions.queue}</span>
             {queue.entries.length > 0 ? (
               <span className="rounded-pill bg-accent/15 px-1.5 text-[11px] font-semibold text-accent">
                 {queue.entries.length}
@@ -783,11 +869,13 @@ function AppShell({ session }: AppProps) {
             ) : null}
           </Button>
 
-          {session.platform.kind === "desktop" ? (
+          {session.platform.capabilities.alwaysOnTop ? (
             <Button
               type="button"
               variant={alwaysOnTop ? "secondary" : "ghost"}
               size="icon-sm"
+              disabled={!pinLoaded || pinPending}
+              title={t.actions.alwaysOnTop}
               aria-pressed={alwaysOnTop}
               aria-label={t.actions.alwaysOnTop}
               onClick={() => {
@@ -805,7 +893,7 @@ function AppShell({ session }: AppProps) {
             aria-label={t.actions.language}
             data-slot="language-toggle"
             onClick={() => setLocale(locale === "en" ? "zh-CN" : "en")}
-            className="gap-1.5 px-2.5"
+            className="hidden gap-1.5 px-2.5 sm:inline-flex"
           >
             <GlobeIcon className="size-4" />
             <span className="text-xs font-medium">{locale === "en" ? "EN" : "中文"}</span>
@@ -816,23 +904,46 @@ function AppShell({ session }: AppProps) {
             variant="ghost"
             size="icon-sm"
             aria-label={t.actions.shortcuts}
+            className="hidden sm:inline-flex"
             onClick={() => setShortcutsOpen(true)}
           >
             <KeyboardIcon className="size-4" />
           </Button>
 
-          <ThemePicker mode={mode} resolvedTheme={resolvedTheme} onModeChange={setMode} />
+          <div className="hidden md:block">
+            <ThemePicker mode={mode} resolvedTheme={resolvedTheme} onModeChange={setMode} />
+          </div>
         </div>
       </header>
 
-      {drops.length > 0 ? <DropNotices notices={drops} /> : null}
+      <Drawer open={navigationOpen} onOpenChange={setNavigationOpen}>
+        <DrawerContent
+          side="left"
+          className="w-72 overflow-y-auto pt-[max(1.25rem,env(safe-area-inset-top))]"
+        >
+          <div className="flex items-center justify-between">
+            <DrawerTitle>{t.brand.name}</DrawerTitle>
+            <DrawerClose asChild>
+              <Button size="sm" variant="ghost">
+                {t.actions.close}
+              </Button>
+            </DrawerClose>
+          </div>
+          <DrawerDescription className="sr-only">{t.nav.mobileNavigation}</DrawerDescription>
+          {renderSidebarSection("library", t.nav.sectionLibrary, false)}
+          {renderSidebarSection("workspace", t.nav.sectionWorkspace, false)}
+        </DrawerContent>
+      </Drawer>
+      {drops !== dismissedDrops && drops.length > 0 ? (
+        <DropNotices notices={drops} onDismiss={() => setDismissedDrops(drops)} />
+      ) : null}
 
       <div className="flex min-h-0 flex-1">
         <nav
           aria-label={t.nav.menuToggle}
           data-slot="sidebar"
           className={cn(
-            "flex shrink-0 flex-col gap-3 border-r border-border bg-surface/60 p-2.5 transition-all",
+            "hidden shrink-0 flex-col gap-4 overflow-y-auto border-r border-border bg-surface/60 p-2.5 transition-all lg:flex",
             sidebarCollapsed ? "w-14" : "w-56",
           )}
         >
@@ -840,8 +951,10 @@ function AppShell({ session }: AppProps) {
           {renderSidebarSection("workspace", t.nav.sectionWorkspace)}
         </nav>
 
-        <main className="min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-          <div className="mx-auto w-full max-w-6xl">
+        <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-5">
+          <div
+            className={cn("mx-auto w-full", screen === "player" ? "max-w-[100rem]" : "max-w-6xl")}
+          >
             {screen === "library" || screen === "continue" || screen === "favourites" ? (
               <LibraryScreen
                 session={session}
@@ -864,6 +977,7 @@ function AppShell({ session }: AppProps) {
               />
             ) : screen === "playlists" ? (
               <PlaylistsScreen
+                key={playlistRevision}
                 session={session}
                 onPlayEntries={(entries) => {
                   const spec = sourcesToPlaying(entries);
@@ -884,6 +998,9 @@ function AppShell({ session }: AppProps) {
             ) : screen === "settings" ? (
               <SettingsScreen
                 session={session}
+                alwaysOnTop={alwaysOnTop}
+                pinDisabled={!pinLoaded || pinPending}
+                onTogglePin={toggleAlwaysOnTop}
                 themeMode={mode}
                 resolvedTheme={resolvedTheme}
                 onThemeModeChange={setMode}
@@ -893,10 +1010,36 @@ function AppShell({ session }: AppProps) {
                 session={session}
                 activeTitle={playing?.title ?? t.brand.name}
                 source={playing?.source}
-                viewMode={playerViewMode}
-                onViewModeChange={setPlayerViewMode}
+                layout={playerLayout}
+                onLayoutChange={(next) => {
+                  setPlayerLayout(next);
+                  try {
+                    localStorage.setItem("luma.player.layout", next);
+                  } catch {
+                    /* storage unavailable */
+                  }
+                }}
+                mediaWidth={playerMediaWidth}
+                onMediaWidthChange={(next) => {
+                  setPlayerMediaWidth(next);
+                  try {
+                    localStorage.setItem("luma.player.mediaWidth", String(next));
+                  } catch {
+                    /* storage unavailable */
+                  }
+                }}
+                showLyrics={showPlayerLyrics}
+                onShowLyricsChange={(next) => {
+                  setShowPlayerLyrics(next);
+                  try {
+                    localStorage.setItem("luma.player.showLyrics", String(next));
+                  } catch {
+                    /* storage unavailable */
+                  }
+                }}
                 {...(playing?.loadError === undefined ? {} : { loadError: playing.loadError })}
-                dropped={dropped}
+                subtitleSession={subtitleSession}
+                timer={timer}
                 onBack={handleBackFromPlayer}
                 onRetryOpen={playing === undefined ? undefined : handleRetryOpen}
                 onOpenFile={() => {
@@ -916,12 +1059,40 @@ function AppShell({ session }: AppProps) {
         activeTitle={playing?.title ?? t.brand.name}
         hasActiveMedia={playing !== undefined}
         isPlayerScreen={screen === "player"}
-        playerViewMode={playerViewMode}
         onExpandPlayer={() => setScreen("player")}
         onOpenQueue={() => setQueueOpen(true)}
       />
 
-      <QueueDrawer open={queueOpen} onOpenChange={setQueueOpen} session={session} />
+      <nav
+        aria-label={t.nav.mobileNavigation}
+        className="flex shrink-0 justify-around border-t border-border bg-surface px-1 pb-[env(safe-area-inset-bottom)] lg:hidden"
+      >
+        {navItems
+          .filter((item) => ["library", "player", "playlists", "settings"].includes(item.id))
+          .map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-label={item.label}
+              aria-current={screen === item.id ? "page" : undefined}
+              onClick={() => setScreen(item.id)}
+              className={cn(
+                "flex min-h-14 min-w-14 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-[10px]",
+                screen === item.id ? "text-accent" : "text-text-muted",
+              )}
+            >
+              {item.icon}
+              <span className="max-w-18 truncate">{item.label}</span>
+            </button>
+          ))}
+      </nav>
+
+      <QueueDrawer
+        onPlaylistSaved={() => setPlaylistRevision((value) => value + 1)}
+        open={queueOpen}
+        onOpenChange={setQueueOpen}
+        session={session}
+      />
 
       <OpenUrlDialog
         open={urlOpen}
@@ -950,12 +1121,19 @@ function AppShell({ session }: AppProps) {
 /**
  * Renders user-safe refusal notices for dropped items that could not be opened.
  */
-function DropNotices({ notices }: { readonly notices: readonly DropNotice[] }): ReactElement {
+function DropNotices({
+  notices,
+  onDismiss,
+}: {
+  readonly notices: readonly DropNotice[];
+  onDismiss: () => void;
+}): ReactElement {
+  const { t } = useI18n();
   return (
     <div
       role="status"
       data-slot="drop-notices"
-      className="shrink-0 border-b border-border bg-surface px-4 py-2 text-sm sm:px-6"
+      className="flex max-h-32 shrink-0 items-start gap-2 overflow-auto border-b border-border bg-surface px-4 py-2 text-sm sm:px-6"
     >
       <ul className="mx-auto flex w-full max-w-6xl flex-col gap-0.5">
         {notices.map((notice, index) => (
@@ -964,6 +1142,9 @@ function DropNotices({ notices }: { readonly notices: readonly DropNotice[] }): 
           </li>
         ))}
       </ul>
+      <Button size="sm" variant="ghost" onClick={onDismiss}>
+        {t.actions.dismiss}
+      </Button>
     </div>
   );
 }

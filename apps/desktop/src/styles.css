@@ -20,6 +20,7 @@
  */
 
 @import "@luma/media-ui/styles.css";
+@import "../../web/src/player-screen.css";
 
 /* The shared application, which the build's working directory does not contain. */
 @source "../../web/src";

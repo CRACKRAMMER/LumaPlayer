@@ -83,7 +83,7 @@ import type {
   ContinueWatchingOptions,
   LibraryRepository,
 } from "./repository";
-import { isContinueWatchingRow } from "./repository";
+import { isContinueWatchingRow, MAX_PAGE_LIMIT, type Page } from "./repository";
 import type { HistoryQuery, LibraryItemQuery, PlaylistQuery } from "./repository";
 import { coerceLibrarySettings } from "./settings";
 import type { LibrarySettings, LibrarySettingsPatch, SettingsRecord } from "./settings";
@@ -247,7 +247,6 @@ export class LibraryService {
         ...(play.completed === undefined && progress !== undefined
           ? { completed: progress.finished }
           : {}),
-        ...(play.at === undefined && progress !== undefined ? { at: progress.lastPlayedAt } : {}),
       },
       policy,
       this.clock(),
@@ -305,6 +304,10 @@ export class LibraryService {
     await this.repository.deleteProgress([mediaId]);
   }
 
+  async getProgressBatch(ids: readonly string[]) {
+    return this.repository.getProgressBatch(ids);
+  }
+
   async getProgress(mediaId: string): Promise<PlaybackProgress | undefined> {
     return this.repository.getProgress(mediaId);
   }
@@ -318,35 +321,37 @@ export class LibraryService {
     return resumeOffer(progress, rules);
   }
 
-  /**
-   * The Continue Watching row.
-   *
-   * Two halves, and both are needed: the repository query is the part a store
-   * can push down (finished, has a duration, past the not-started window, sorted
-   * by recency), and `isContinueWatchingRow` re-checks each row because the
-   * query can only express the arithmetic, not the rule. The filter is applied
-   * after paging, so a page can come back short — the alternative is a query
-   * that disagrees with the predicate and a row that shows up on one platform
-   * and not the other.
-   */
-  async continueWatching(
+  /** Apply the current playback rules before sorting and paging the joined rows. */
+  async continueWatchingPage(
     options: ContinueWatchingOptions = {},
-  ): Promise<readonly ContinueWatchingEntry[]> {
+  ): Promise<Page<ContinueWatchingEntry>> {
     const rules = await this.progressRules();
     const page = await this.repository.listContinueWatching({
       ...options,
+      rules,
       page: options.page ?? { limit: 50 },
     });
-    // The filter is not redundant with the repository's own: the repository is
-    // given the storage-expressible half of the rule (see `ProgressQuery`), and
-    // this is the authority. A backend that over-returns gets corrected here;
-    // one that under-returns is a bug in that backend, which is why the query
-    // is built by `continueWatchingQuery` and asserted against this predicate
-    // in the platform packages' contract tests.
-    return page.items.filter((entry) => isContinueWatchingRow(entry.progress, rules));
+    return {
+      ...page,
+      items: page.items.filter((entry) => isContinueWatchingRow(entry.progress, rules)),
+    };
+  }
+
+  async continueWatching(
+    options: ContinueWatchingOptions = {},
+  ): Promise<readonly ContinueWatchingEntry[]> {
+    return (await this.continueWatchingPage(options)).items;
   }
 
   // --- History -------------------------------------------------------------
+
+  async historyPage(query: HistoryQuery = {}) {
+    return this.repository.listHistory(query);
+  }
+
+  async itemsById(ids: readonly string[]) {
+    return this.repository.getItems(ids);
+  }
 
   async history(query: HistoryQuery = {}): Promise<readonly HistoryEntry[]> {
     const page = await this.repository.listHistory(query);
@@ -445,15 +450,12 @@ export class LibraryService {
   async purgeMedia(mediaIds: readonly string[]): Promise<void> {
     if (mediaIds.length === 0) return;
 
-    const entries = await this.history({
-      mediaIds,
-      page: { limit: MAX_PURGE_SCAN },
-    });
+    const entryIds = await matchingIds((page) => this.repository.listHistory({ mediaIds, page }));
 
     await this.repository.transaction(async (tx) => {
       tx.deleteItems(mediaIds);
       tx.deleteProgress(mediaIds);
-      for (const entry of entries) tx.deleteHistoryEntry(entry.id);
+      for (const id of entryIds) tx.deleteHistoryEntry(id);
     });
   }
 
@@ -493,6 +495,8 @@ export class LibraryService {
   async addFolder(path: string, init: LibraryFolderInit = {}): Promise<LibraryFolder | undefined> {
     const folder = libraryFolderFromPath(path, this.clock, init);
     if (folder === undefined) return undefined;
+    const existing = (await this.repository.listFolders()).find((root) => root.id === folder.id);
+    if (existing) return existing;
     await this.repository.putFolder(folder);
     return folder;
   }
@@ -515,10 +519,33 @@ export class LibraryService {
     await this.repository.deleteFolder(id);
   }
 
+  /** Detach a root and its catalogue, preserving progress and history for re-adds. */
+  async detachFolder(folderId: string): Promise<void> {
+    const ids = await matchingIds((page) =>
+      this.repository.listItems({ folderId, missing: "include", page }),
+    );
+    await this.repository.transaction(async (tx) => {
+      tx.deleteItems(ids);
+      tx.deleteFolder(folderId);
+    });
+  }
+
   // --- Playlists -----------------------------------------------------------
 
   async playlists(query: PlaylistQuery = {}) {
     return this.repository.listPlaylists(query);
+  }
+
+  /** Both playlist selectors need to reach every user list. */
+  async playlistSummaries(): Promise<readonly PlaylistSummary[]> {
+    const summaries: PlaylistSummary[] = [];
+    for (;;) {
+      const page = await this.playlists({
+        page: { limit: MAX_PAGE_LIMIT, offset: summaries.length },
+      });
+      summaries.push(...page.items);
+      if (!page.hasMore || page.items.length === 0) return summaries;
+    }
   }
 
   async playlist(id: string): Promise<PlaylistDocument | undefined> {
@@ -656,16 +683,18 @@ export class LibraryService {
   }
 }
 
-/**
- * Upper bound on history rows a purge will read to match by media id.
- *
- * A purge is a privacy action, so it must not silently stop half-way: the
- * transaction below deletes what this scan found, and the scan is bounded by the
- * retention setting in practice (the log cannot hold more than a few thousand
- * rows). The constant exists so the bound is visible rather than implied by
- * `recentlyPlayedList`'s window.
- */
-const MAX_PURGE_SCAN = 50_000;
+/** Collect all matching identities before the first write so offsets cannot shift. */
+async function matchingIds(
+  read: (page: { limit: number; offset: number }) => Promise<Page<{ id: string }>>,
+): Promise<string[]> {
+  const ids: string[] = [];
+  for (;;) {
+    const page = await read({ limit: MAX_PAGE_LIMIT, offset: ids.length });
+    for (const row of page.items) ids.push(row.id);
+    if (!page.hasMore) return ids;
+    if (page.items.length === 0) throw new Error("Incomplete library page");
+  }
+}
 
 /** A progress row carrying a known duration, for a first-ever mark. */
 function withDuration(progress: PlaybackProgress, duration: number | undefined): PlaybackProgress {
