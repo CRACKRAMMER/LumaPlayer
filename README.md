@@ -155,7 +155,7 @@ union per file set. They are a **build-time** guarantee: `pnpm lint` fails, not 
 | `pnpm test:e2e`       | Playwright against built apps in a real browser.                     |
 | `pnpm fixtures`       | Generate the E2E media with ffmpeg.                                  |
 | `pnpm styles:check`   | Compile the design system's stylesheet with the real Tailwind compiler. |
-| `pnpm icons`          | Regenerate the app icons from the design tokens.                     |
+| `pnpm icons`          | Generate native and web icons from `src-tauri/icons/luma.svg`.                     |
 | `pnpm format`         | Prettier.                                                            |
 | `pnpm clean`          | Remove build output and caches.                                      |
 

@@ -43,7 +43,7 @@ pnpm build:web
   （`theme_color` 与 `background_color` 同为 `#09090b`）。
 - **三个图标**——`/icon-192.png`（192，`any`）、`/icon-512.png`（512，`any`）和
   `/maskable-512.png`（512，**`maskable`**）。另有 `/apple-touch-icon.png`，由 HTML 引入。
-  四个图标全部由 `pnpm icons` 依据设计令牌生成，因此品牌色和图标不可能各自漂移。
+  执行 `pnpm icons` 从 `src-tauri/icons/luma.svg` 生成 Web、Android 和桌面应用图标。
 - **一段内联的预绘制主题脚本**，位于 `index.html`，它读取 `localStorage["luma.theme"]`，
   并在首次绘制之前写入 `data-theme`。
 - **Sourcemap**（`sourcemap: true`），目标为 `es2022`。

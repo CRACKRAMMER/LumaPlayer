@@ -139,7 +139,7 @@ media-core  ←  library-core  ←  platform storage adapters  ←  apps
 | `pnpm test:e2e`       | Playwright，在真实浏览器里驱动已构建的应用。                          |
 | `pnpm fixtures`       | 用 ffmpeg 生成 E2E 媒体素材。                                        |
 | `pnpm styles:check`   | 用真实的 Tailwind 编译器编译设计系统的样式表。                        |
-| `pnpm icons`          | 由设计令牌重新生成应用图标。                                          |
+| `pnpm icons`          | 从 `src-tauri/icons/luma.svg` 生成各平台图标。                                          |
 | `pnpm format`         | Prettier。                                                           |
 | `pnpm clean`          | 清除构建产物与缓存。                                                  |
 

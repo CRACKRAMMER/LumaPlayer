@@ -212,7 +212,7 @@ the headless cores cannot have `react`. The lint will tell you, but knowing firs
 | `pnpm test:e2e`     | Playwright. **Needs `pnpm fixtures` first.**                                    |
 | `pnpm fixtures`     | Generate the E2E media with ffmpeg. Not committed — it is real video.           |
 | `pnpm styles:check` | Compile the design system's stylesheet with the real Tailwind compiler.         |
-| `pnpm icons`        | Regenerate the PWA icons from the design tokens.                                |
+| `pnpm icons`        | Generate native and web icons from `src-tauri/icons/luma.svg`.                                |
 | `pnpm build`        | Packages (topologically), then web, then showcase.                              |
 | `pnpm desktop:build`| The desktop frontend, into `apps/desktop/dist`. `tauri build` for a bundle.     |
 | `pnpm clean`        | Remove build output and caches.                                                 |

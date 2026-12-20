@@ -172,7 +172,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>
 | `pnpm test:e2e`          | Playwright。**必须先跑 `pnpm fixtures`。**                                |
 | `pnpm fixtures`          | 用 ffmpeg 生成 E2E 媒体。不提交进仓库 —— 那是真实视频。                   |
 | `pnpm styles:check`      | 用真正的 Tailwind 编译器编译设计系统的样式表。                            |
-| `pnpm icons`             | 从设计令牌重新生成 PWA 图标。                                             |
+| `pnpm icons`             | 从 `src-tauri/icons/luma.svg` 生成各平台图标。                                             |
 | `pnpm build`             | 先 package（按拓扑序），再 web，最后 showcase。                           |
 | `pnpm desktop:build`     | 桌面端前端，输出到 `apps/desktop/dist`。要打安装包请用 `tauri build`。    |
 | `pnpm clean`             | 删除构建产物和缓存。                                                      |
