@@ -29,6 +29,7 @@ import { describe, expect, it } from "vitest";
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 
 interface TauriConfig {
+  readonly bundle: { readonly icon: readonly string[] };
   readonly build: {
     readonly devUrl?: string;
     readonly frontendDist?: string;
@@ -56,6 +57,19 @@ function vitePort(relative: string): string {
 }
 
 describe("the Tauri configuration", () => {
+  it("ships the same ICO in the Windows app, installer and uninstaller", () => {
+    const { bundle } = readJson<{
+      bundle: { windows: { nsis: { installerIcon: string; uninstallerIcon: string } } };
+    }>("src-tauri/tauri.windows.conf.json");
+    const { installerIcon, uninstallerIcon } = bundle.windows.nsis;
+    expect(config.bundle.icon).toContain(installerIcon);
+    expect(uninstallerIcon).toBe(installerIcon);
+    expect(installerIcon).toBe("icons/icon.ico");
+    const ico = readFileSync(path.join(repoRoot, "src-tauri", installerIcon));
+    expect(ico.readUInt32LE(0)).toBe(0x00010000);
+    expect(ico.readUInt16LE(4)).toBeGreaterThan(1);
+  });
+
   it("points devUrl at the port the desktop dev server actually uses", () => {
     // Vite's default is to take the next free port, so a mismatch here is not
     // hypothetical: it is what happens the second time `pnpm dev` runs.
