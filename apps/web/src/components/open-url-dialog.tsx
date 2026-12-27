@@ -21,6 +21,15 @@ export interface OpenUrlDialogProps {
   readonly onEnqueue: (source: UrlSource) => void;
 }
 
+// Reject ASCII control characters before passing to URL parsing.
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export function OpenUrlDialog({ open, onOpenChange, onPlay, onEnqueue }: OpenUrlDialogProps) {
   const { t } = useI18n();
   const [url, setUrl] = useState("");
@@ -29,15 +38,25 @@ export function OpenUrlDialog({ open, onOpenChange, onPlay, onEnqueue }: OpenUrl
 
   const buildSource = (): UrlSource | undefined => {
     const trimmed = url.trim();
-    if (trimmed === "" || !isAllowedMediaUrl(trimmed)) {
+    if (trimmed === "" || hasControlChars(trimmed) || !isAllowedMediaUrl(trimmed)) {
       setError(t.openUrl.invalidUrl);
       return undefined;
     }
-    const label = title.trim();
-    return urlSource(trimmed, {
-      origin: "url",
-      ...(label === "" ? {} : { displayName: label }),
-    });
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        setError(t.openUrl.invalidUrl);
+        return undefined;
+      }
+      const label = title.trim();
+      return urlSource(trimmed, {
+        origin: "url",
+        ...(label === "" ? {} : { displayName: label }),
+      });
+    } catch {
+      setError(t.openUrl.invalidUrl);
+      return undefined;
+    }
   };
 
   const resetAndClose = (): void => {
@@ -62,6 +81,8 @@ export function OpenUrlDialog({ open, onOpenChange, onPlay, onEnqueue }: OpenUrl
     onEnqueue(source);
   };
 
+  const errorId = "luma-open-url-error";
+
   return (
     <Dialog
       open={open}
@@ -70,22 +91,15 @@ export function OpenUrlDialog({ open, onOpenChange, onPlay, onEnqueue }: OpenUrl
         onOpenChange(next);
       }}
     >
-      <DialogContent className="max-w-lg space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-              <LinkIcon className="shrink-0 text-accent" />
-              <span>{t.openUrl.title}</span>
-            </DialogTitle>
-            <DialogDescription className="text-sm text-text-muted">
-              {t.openUrl.subtitle}
-            </DialogDescription>
-          </div>
-          <DialogClose asChild>
-            <Button type="button" variant="ghost" size="sm" aria-label={t.actions.close}>
-              {t.actions.close}
-            </Button>
-          </DialogClose>
+      <DialogContent closeLabel={t.actions.close} className="max-w-lg space-y-4">
+        <div className="min-w-0 space-y-1">
+          <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+            <LinkIcon className="shrink-0 text-accent" />
+            <span>{t.openUrl.title}</span>
+          </DialogTitle>
+          <DialogDescription className="text-sm text-text-muted">
+            {t.openUrl.subtitle}
+          </DialogDescription>
         </div>
 
         <form noValidate onSubmit={handleSubmit} className="space-y-4">
@@ -104,6 +118,7 @@ export function OpenUrlDialog({ open, onOpenChange, onPlay, onEnqueue }: OpenUrl
               }}
               placeholder={t.openUrl.urlPlaceholder}
               aria-invalid={error !== undefined}
+              aria-describedby={error !== undefined ? errorId : undefined}
             />
           </div>
 
@@ -121,7 +136,11 @@ export function OpenUrlDialog({ open, onOpenChange, onPlay, onEnqueue }: OpenUrl
           </div>
 
           {error === undefined ? null : (
-            <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
+            <p
+              id={errorId}
+              role="alert"
+              className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger"
+            >
               {error}
             </p>
           )}

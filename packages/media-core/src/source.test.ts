@@ -126,6 +126,13 @@ describe("urlSource", () => {
     }
   });
 
+  it("rejects network paths even when a backslash would be normalized by the browser", () => {
+    for (const path of ["//host/clip", "/\\host/clip", "\\/host/clip", "\\\\host/clip"]) {
+      expect(isAllowedMediaUrl(path)).toBe(false);
+      expect(() => urlSource(path, { origin: "url" })).toThrow(MediaError);
+    }
+  });
+
   it("accepts a relative URL, which carries no scheme", () => {
     const source = urlSource("media/film.m3u8", { origin: "url" });
 

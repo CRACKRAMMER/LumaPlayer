@@ -39,7 +39,16 @@
  */
 
 import { resolveTarget, type MediaSource, type StreamKind } from "@luma/media-core";
+import type { MpvContract } from "@luma/platform";
 import { createWebEngine, type LocalSourceResolver, type PlaybackEngine } from "@luma/player-core";
+
+import {
+  readDesktopEnginePreference,
+  type DesktopEnginePreference,
+} from "./desktop-preferences";
+import { createImageEngine } from "./image-engine";
+import { createMpvEngine } from "./mpv-engine";
+import { isLikelyImageSource } from "./playback-plan-runner";
 
 /**
  * Which engine a source needs.
@@ -47,11 +56,30 @@ import { createWebEngine, type LocalSourceResolver, type PlaybackEngine } from "
  * `progressive` is the honest name rather than `web`: the engine is
  * `WebPlaybackEngine`, but so are the other two — they subclass it — and what
  * distinguishes this one is that the media element plays the bytes itself.
+ * `mpv` drives the desktop native `libmpv` decoding and OpenGL render engine.
  */
-export type PlaybackEngineKind = "progressive" | StreamKind;
+export type PlaybackEngineKind = "progressive" | "image" | "mpv" | StreamKind;
 
-export function engineKindFor(source: MediaSource): PlaybackEngineKind {
+export interface EngineSelectionOptions {
+  /** Whether the desktop native `libmpv` runtime is available and render-ready. */
+  readonly mpvAvailable?: boolean;
+  /** Optional explicit engine preference override (defaults to stored desktop preference). */
+  readonly desktopEngine?: DesktopEnginePreference;
+}
+
+export function engineKindFor(
+  source: MediaSource,
+  options?: EngineSelectionOptions,
+): PlaybackEngineKind {
+  if (isLikelyImageSource(source)) return "image";
   const resolved = resolveTarget(source);
+  if (
+    options?.mpvAvailable === true &&
+    (options.desktopEngine ?? readDesktopEnginePreference()) === "mpv" &&
+    (resolved.kind === "file" || resolved.kind === "url")
+  ) {
+    return "mpv";
+  }
   // Only a `url` can be a stream: a path, a blob, a handle and an in-memory
   // buffer are all files, and a file is never a manifest. `stream` is set on
   // `UrlSource` alone, for exactly this reason.
@@ -60,8 +88,15 @@ export function engineKindFor(source: MediaSource): PlaybackEngineKind {
 }
 
 export interface BuildEngineOptions {
-  readonly element: HTMLMediaElement;
+  readonly element: HTMLElement;
   /** Absent on the web; supplied by the desktop entry point. */
+  readonly resolveLocalSource?: LocalSourceResolver;
+  /** Optional desktop native `libmpv` bridge. */
+  readonly mpv?: MpvContract;
+}
+
+export interface ProgressiveEngineOptions {
+  readonly element: HTMLMediaElement;
   readonly resolveLocalSource?: LocalSourceResolver;
 }
 
@@ -75,8 +110,8 @@ export interface BuildEngineOptions {
  * pure object construction with no I/O behind it. A streaming source swaps it
  * out a moment later.
  */
-export function createProgressiveEngine(options: BuildEngineOptions): PlaybackEngine {
-  return createWebEngine(sharedOptions(options));
+export function createProgressiveEngine(options: ProgressiveEngineOptions): PlaybackEngine {
+  return createWebEngine(sharedMediaOptions(options));
 }
 
 /**
@@ -92,11 +127,31 @@ export async function buildEngine(
   kind: PlaybackEngineKind,
   options: BuildEngineOptions,
 ): Promise<PlaybackEngine> {
-  const shared = sharedOptions(options);
+  if (kind === "image") {
+    return createImageEngine({
+      element: options.element as HTMLImageElement,
+      ...(options.resolveLocalSource === undefined
+        ? {}
+        : { resolveLocalSource: options.resolveLocalSource }),
+    });
+  }
+
+  if (kind === "mpv" && options.mpv !== undefined) {
+    return createMpvEngine({ mpv: options.mpv });
+  }
+
+  const mediaOptions: ProgressiveEngineOptions = {
+    element: options.element as HTMLMediaElement,
+    ...(options.resolveLocalSource === undefined
+      ? {}
+      : { resolveLocalSource: options.resolveLocalSource }),
+  };
+  const shared = sharedMediaOptions(mediaOptions);
 
   switch (kind) {
+    case "mpv":
     case "progressive":
-      return createProgressiveEngine(options);
+      return createProgressiveEngine(mediaOptions);
 
     case "hls": {
       // The engine and its library are imported together, and the engine is
@@ -138,9 +193,7 @@ export async function buildEngine(
  * `exactOptionalPropertyTypes`): a present-but-undefined key is a different type
  * from an absent one, and the check inside the engine is on absence.
  */
-function sharedOptions(options: BuildEngineOptions): BuildEngineOptions & {
-  readonly element: HTMLMediaElement;
-} {
+function sharedMediaOptions(options: ProgressiveEngineOptions): ProgressiveEngineOptions {
   return {
     element: options.element,
     ...(options.resolveLocalSource === undefined

@@ -1,6 +1,6 @@
 {
   "name": "@luma/ui",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Luma's design system: accessible, themeable, app-agnostic React components. Knows nothing about media, players, storage or platforms.",
   "license": "MIT",
   "type": "module",

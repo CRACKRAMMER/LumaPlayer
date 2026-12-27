@@ -32,9 +32,45 @@ import {
  * opened by keyboard, which is why it warns when `open` is set to `true` by
  * hand: there is no pointer, so there is no position to open at.
  */
-export const ContextMenu = ContextMenuPrimitive.Root;
+export interface ContextMenuProps extends ComponentProps<typeof ContextMenuPrimitive.Root> {}
 
-export const ContextMenuTrigger = ContextMenuPrimitive.Trigger;
+/**
+ * Defaults to `modal={false}` so opening a Dialog/Drawer from a context menu item
+ * (or unmounting the trigger on navigation) can never collide with Radix's modal
+ * body `pointer-events: none` / `aria-hidden` lock stack, and right-clicking a new
+ * target while a menu is open immediately repositions cleanly in one gesture.
+ */
+export function ContextMenu({ modal = false, ...props }: ContextMenuProps) {
+  return <ContextMenuPrimitive.Root modal={modal} {...props} />;
+}
+
+export interface ContextMenuTriggerProps extends ComponentProps<
+  typeof ContextMenuPrimitive.Trigger
+> {}
+
+/**
+ * Stops `contextmenu` event propagation once handled so nested context menus
+ * (e.g. a media card inside a screen blank-area menu) never open two menus at once.
+ * Capture-phase handlers (such as native input Copy/Paste exemptions) still run first.
+ */
+export function ContextMenuTrigger({
+  onContextMenu,
+  disabled,
+  ...props
+}: ContextMenuTriggerProps) {
+  return (
+    <ContextMenuPrimitive.Trigger
+      disabled={disabled}
+      onContextMenu={(event) => {
+        if (!disabled) {
+          event.stopPropagation();
+        }
+        onContextMenu?.(event);
+      }}
+      {...props}
+    />
+  );
+}
 
 export const ContextMenuGroup = ContextMenuPrimitive.Group;
 
@@ -44,11 +80,14 @@ export const ContextMenuRadioGroup = ContextMenuPrimitive.RadioGroup;
 
 export interface ContextMenuContentProps extends ComponentProps<
   typeof ContextMenuPrimitive.Content
-> {}
+> {
+  /** Optional portal container so the menu stays visible inside fullscreen elements. */
+  readonly container?: HTMLElement | null;
+}
 
-export function ContextMenuContent({ className, ...props }: ContextMenuContentProps) {
+export function ContextMenuContent({ className, container, ...props }: ContextMenuContentProps) {
   return (
-    <ContextMenuPrimitive.Portal>
+    <ContextMenuPrimitive.Portal {...(container === undefined ? {} : { container })}>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
         className={cn(floatingSurface, "rounded-panel", menuContentClasses, className)}
@@ -166,14 +205,23 @@ export function ContextMenuSubTrigger({
 
 export interface ContextMenuSubContentProps extends ComponentProps<
   typeof ContextMenuPrimitive.SubContent
-> {}
+> {
+  /** Optional portal container so submenus also stay visible inside fullscreen elements. */
+  readonly container?: HTMLElement | null;
+}
 
-export function ContextMenuSubContent({ className, ...props }: ContextMenuSubContentProps) {
+export function ContextMenuSubContent({
+  className,
+  container,
+  ...props
+}: ContextMenuSubContentProps) {
   return (
-    <ContextMenuPrimitive.SubContent
-      data-slot="context-menu-sub-content"
-      className={cn(floatingSurface, "rounded-panel", menuContentClasses, className)}
-      {...props}
-    />
+    <ContextMenuPrimitive.Portal {...(container === undefined ? {} : { container })}>
+      <ContextMenuPrimitive.SubContent
+        data-slot="context-menu-sub-content"
+        className={cn(floatingSurface, "rounded-panel", menuContentClasses, className)}
+        {...props}
+      />
+    </ContextMenuPrimitive.Portal>
   );
 }

@@ -50,6 +50,7 @@ import {
   compareItems,
   comparePlaylists,
   compareProgress,
+  compileItemFilter,
   isResumable,
   matchesHistoryQuery,
   matchesItemQuery,
@@ -82,6 +83,7 @@ import {
   ALL_STORES,
   FOLDERS_STORE,
   HISTORY_STORE,
+  ITEMS_FOLDER_ID_INDEX,
   ITEMS_STORE,
   PLAYLISTS_STORE,
   PROGRESS_STORE,
@@ -178,6 +180,7 @@ export class IndexedDbLibraryRepository implements LibraryRepository {
   async listItems(query: LibraryItemQuery = {}): Promise<Page<LibraryItem>> {
     const request = resolvePageRequest(query.page ?? {});
     const sort = query.sort ?? "added-desc";
+    const matches = compileItemFilter(query);
     const db = await this.database();
 
     return readTransaction(db, [ITEMS_STORE], (scope) => {
@@ -186,23 +189,64 @@ export class IndexedDbLibraryRepository implements LibraryRepository {
       );
       let total = 0;
 
-      scope.values<LibraryItem>(ITEMS_STORE, (item) => {
-        if (!matchesItemQuery(item, query)) return;
+      const visit = (item: LibraryItem): void => {
+        if (!matches(item)) return;
         total += 1;
         matched.offer(item);
-      });
+      };
+
+      if (query.folderId !== undefined) {
+        scope.indexValues<LibraryItem>(ITEMS_STORE, ITEMS_FOLDER_ID_INDEX, query.folderId, visit);
+      } else {
+        scope.values<LibraryItem>(ITEMS_STORE, visit);
+      }
 
       return () => pageOf(matched.toSortedArray().slice(request.offset), total, request);
     });
   }
 
-  async countItems(query: LibraryItemQuery = {}): Promise<number> {
+  async listItemsByFolder(folderId: string): Promise<readonly LibraryItem[]> {
     const db = await this.database();
     return readTransaction(db, [ITEMS_STORE], (scope) => {
-      let total = 0;
-      scope.values<LibraryItem>(ITEMS_STORE, (item) => {
-        if (matchesItemQuery(item, query)) total += 1;
+      const rows: LibraryItem[] = [];
+      scope.indexValues<LibraryItem>(ITEMS_STORE, ITEMS_FOLDER_ID_INDEX, folderId, (item) => {
+        rows.push(item);
       });
+      return () => rows;
+    });
+  }
+
+  async countItems(query: LibraryItemQuery = {}): Promise<number> {
+    const db = await this.database();
+    const isUnfilteredAll =
+      query.missing === "include" &&
+      query.kind === undefined &&
+      query.favourite === undefined &&
+      query.folderId === undefined &&
+      query.mediaIds === undefined &&
+      (query.text === undefined || query.text.trim() === "");
+
+    if (isUnfilteredAll) {
+      return readTransaction(db, [ITEMS_STORE], (scope) => {
+        let total = 0;
+        scope.count(ITEMS_STORE, (value) => {
+          total = value;
+        });
+        return () => total;
+      });
+    }
+
+    const matches = compileItemFilter(query);
+    return readTransaction(db, [ITEMS_STORE], (scope) => {
+      let total = 0;
+      const visit = (item: LibraryItem): void => {
+        if (matches(item)) total += 1;
+      };
+      if (query.folderId !== undefined) {
+        scope.indexValues<LibraryItem>(ITEMS_STORE, ITEMS_FOLDER_ID_INDEX, query.folderId, visit);
+      } else {
+        scope.values<LibraryItem>(ITEMS_STORE, visit);
+      }
       return () => total;
     });
   }
@@ -531,8 +575,21 @@ export class IndexedDbLibraryRepository implements LibraryRepository {
     }
     // One shared promise: two concurrent first reads must not race two `open`
     // calls, which is how a page load ends up holding two connections and
-    // blocking its own next upgrade.
-    this.connection ??= openLibraryDatabase(this.options);
+    // blocking its own next upgrade. A failed open or a version-change close
+    // clears the cached promise so subsequent operations can recover cleanly.
+    if (this.connection === undefined) {
+      const pending = openLibraryDatabase({
+        ...this.options,
+        onVersionChange: () => {
+          this.options.onVersionChange?.();
+          if (this.connection === pending) this.connection = undefined;
+        },
+      });
+      this.connection = pending;
+      void pending.catch(() => {
+        if (this.connection === pending) this.connection = undefined;
+      });
+    }
     return this.connection;
   }
 
@@ -550,11 +607,19 @@ export class IndexedDbLibraryRepository implements LibraryRepository {
 }
 
 /**
+ * Hard upper bound on rows buffered in memory for deep pagination offsets.
+ * Prevents an arbitrary `offset` (e.g. `1_000_000_000`) from exhausting heap.
+ */
+const MAX_SELECTION_CAPACITY = 50_000;
+
+/**
  * How many rows a read keeps while it streams.
  *
- * `offset + limit` is exactly the window the caller asked for, so nothing above
- * it is ever held. See the header for what that bounds and what it does not.
+ * `offset + limit` is bounded by `MAX_SELECTION_CAPACITY` so a caller asking
+ * for an implausibly deep offset cannot make the tab allocate unbounded memory.
  */
 function selectionCapacity(request: { readonly offset: number; readonly limit: number }): number {
-  return request.offset + request.limit;
+  const safeOffset = Number.isFinite(request.offset) ? Math.max(0, Math.floor(request.offset)) : 0;
+  const safeLimit = Number.isFinite(request.limit) ? Math.max(0, Math.floor(request.limit)) : 0;
+  return Math.min(MAX_SELECTION_CAPACITY, safeOffset + safeLimit);
 }

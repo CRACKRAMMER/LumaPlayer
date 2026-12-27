@@ -6,7 +6,15 @@ import { advance } from "../queue";
 // Structural UI adapter. Keep React, rendering and application policy out of the engine.
 export function mediaControls(player: PlayerController) {
   function read() {
-    const { state, volume, muted, rate, buffered, history, queue } = player.getSnapshot();
+    // Read lightweight accessors directly instead of `getSnapshot()`, which
+    // recomputes tracks/capabilities/qualities on every `time-update` tick.
+    const state = player.getState();
+    const volume = player.getVolume();
+    const muted = player.isMuted();
+    const rate = player.getRate();
+    const buffered = player.getBuffered();
+    const history = player.getHistory();
+    const queue = player.getQueue();
     const position = playbackPosition(state);
     return {
       position,
@@ -34,14 +42,17 @@ export function mediaControls(player: PlayerController) {
   let snapshot = read();
   const listeners = new Set<() => void>();
   let off: (() => void) | undefined;
-  function refresh() {
+  function refresh(): boolean {
     const next = read();
     if (
       (Object.keys(next) as (keyof typeof next)[]).some(
         (key) => !Object.is(next[key], snapshot[key]),
       )
-    )
+    ) {
       snapshot = next;
+      return true;
+    }
+    return false;
   }
   return {
     getSnapshot() {
@@ -52,8 +63,9 @@ export function mediaControls(player: PlayerController) {
       listeners.add(fn);
       if (!off) {
         off = player.subscribe(() => {
-          refresh();
-          listeners.forEach((notify) => notify());
+          if (refresh()) {
+            listeners.forEach((notify) => notify());
+          }
         });
         refresh();
       }

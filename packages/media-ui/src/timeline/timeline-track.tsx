@@ -48,11 +48,14 @@ export interface TimelineTrackProps {
    * dimmer so that it does not invite a drag that will do nothing.
    */
   readonly disabled?: boolean;
+  /** When true (default), styles the rail for a dark overlay over video; when false, uses app surface tokens. */
+  readonly onVideo?: boolean;
   readonly className?: string;
 }
 
-/** The bar the layers sit on. */
-const TRACK_HEIGHT = "h-1";
+/** The bar the layers sit on. Smoothly thickens when hovered or scrubbed. */
+const TRACK_HEIGHT =
+  "h-1 transition-[height] duration-(--motion-fast) group-hover/timeline:h-1.5 group-data-[scrub=preview]/timeline:h-1.5";
 
 export function TimelineTrack({
   duration,
@@ -61,6 +64,7 @@ export function TimelineTrack({
   chapters,
   abRepeat,
   disabled = false,
+  onVideo = true,
   className,
 }: TimelineTrackProps) {
   const fraction = timelineFraction(position, duration);
@@ -80,10 +84,16 @@ export function TimelineTrack({
         data-slot="timeline-rail"
         className={cn(
           "size-full overflow-hidden rounded-pill",
-          disabled ? "bg-white/15" : "bg-white/25",
+          onVideo
+            ? disabled
+              ? "bg-white/15"
+              : "bg-white/25"
+            : disabled
+              ? "bg-border/60"
+              : "bg-border",
         )}
       >
-        <BufferedRanges buffered={buffered} duration={duration} />
+        <BufferedRanges buffered={buffered} duration={duration} onVideo={onVideo} />
         {abRepeat === undefined ? null : (
           <AbSection a={abRepeat.a} b={abRepeat.b} duration={duration} />
         )}
@@ -95,7 +105,10 @@ export function TimelineTrack({
           />
         )}
       </div>
-      <ChapterMarkers chapters={chapters} duration={duration} />
+      <ChapterMarkers chapters={chapters} duration={duration} onVideo={onVideo} />
+      {abRepeat === undefined ? null : (
+        <AbPins a={abRepeat.a} b={abRepeat.b} duration={duration} />
+      )}
     </div>
   );
 }
@@ -103,6 +116,7 @@ export function TimelineTrack({
 interface BufferedRangesProps {
   readonly buffered: readonly BufferedRange[] | undefined;
   readonly duration: number;
+  readonly onVideo: boolean;
 }
 
 /**
@@ -113,7 +127,7 @@ interface BufferedRangesProps {
  * a live stream's `buffered` routinely does — is clipped to the bar rather than
  * drawn off the end of it.
  */
-function BufferedRanges({ buffered, duration }: BufferedRangesProps) {
+function BufferedRanges({ buffered, duration, onVideo }: BufferedRangesProps) {
   if (buffered === undefined || buffered.length === 0) return null;
 
   return (
@@ -124,7 +138,7 @@ function BufferedRanges({ buffered, duration }: BufferedRangesProps) {
           // one medium; the start time is unique within it by construction,
           // because a `TimeRanges` never holds two overlapping spans.
           key={range.start}
-          className="absolute inset-y-0 bg-white/30"
+          className={cn("absolute inset-y-0", onVideo ? "bg-white/30" : "bg-text-muted/25")}
           style={rangeStyle(range.start, range.end, duration)}
         />
       ))}
@@ -161,9 +175,37 @@ function AbSection({ a, b, duration }: AbSectionProps) {
   );
 }
 
+/**
+ * Point markers for A (visible as soon as A is marked) and B (when both are set).
+ */
+function AbPins({ a, b, duration }: AbSectionProps) {
+  if (a === undefined) return null;
+  const aFrac = timelineFraction(a, duration);
+  const bFrac = b === undefined ? undefined : timelineFraction(b, duration);
+  if (aFrac === undefined) return null;
+
+  return (
+    <div data-slot="timeline-ab-markers" className="absolute inset-0">
+      <div
+        data-slot="timeline-ab-start"
+        className="absolute top-1/2 h-3 w-1 -translate-x-1/2 -translate-y-1/2 rounded-pill bg-warning"
+        style={{ left: toPercent(aFrac) }}
+      />
+      {bFrac === undefined ? null : (
+        <div
+          data-slot="timeline-ab-end"
+          className="absolute top-1/2 h-3 w-1 -translate-x-1/2 -translate-y-1/2 rounded-pill bg-warning"
+          style={{ left: toPercent(bFrac) }}
+        />
+      )}
+    </div>
+  );
+}
+
 interface ChapterMarkersProps {
   readonly chapters: readonly Chapter[] | undefined;
   readonly duration: number;
+  readonly onVideo: boolean;
 }
 
 /**
@@ -174,7 +216,7 @@ interface ChapterMarkersProps {
  * error, a sliver hanging off the end at worst. It is skipped, which is the same
  * reason every player draws one.
  */
-function ChapterMarkers({ chapters, duration }: ChapterMarkersProps) {
+function ChapterMarkers({ chapters, duration, onVideo }: ChapterMarkersProps) {
   if (chapters === undefined || chapters.length === 0) return null;
 
   const markers = chapters.filter((chapter) => chapter.startTime > 0);
@@ -188,7 +230,7 @@ function ChapterMarkers({ chapters, duration }: ChapterMarkersProps) {
         return (
           <div
             key={chapter.startTime}
-            className="absolute inset-y-0 w-px bg-white/70"
+            className={cn("absolute inset-y-0 w-px", onVideo ? "bg-white/70" : "bg-text-muted/60")}
             style={{ left: toPercent(fraction) }}
           />
         );

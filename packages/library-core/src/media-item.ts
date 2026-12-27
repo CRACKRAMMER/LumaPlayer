@@ -182,38 +182,75 @@ export function canonicalFilePath(
 ): string {
   const trimmed = path.trim();
   if (trimmed === "") return "";
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return "";
 
   const raw = (pathFromFileUrl(trimmed) ?? trimmed).replace(/\\/g, "/");
-  const unc = raw.startsWith("//");
-  const absolute = unc || raw.startsWith("/");
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\u007F]/.test(raw)) return "";
 
+  const unc = raw.startsWith("//");
+  const driveMatch = !unc ? /^([a-zA-Z]:)(?:\/|$)/.exec(raw) : null;
+  const absolute = unc || raw.startsWith("/") || driveMatch !== null;
+
+  const segments = raw.split("/");
   const collapsed: string[] = [];
-  for (const segment of raw.split("/")) {
-    if (segment === "" || segment === ".") continue;
-    if (segment === "..") {
-      const last = collapsed[collapsed.length - 1];
-      if (last !== undefined && last !== "..") {
-        collapsed.pop();
+
+  if (unc) {
+    // Pin UNC `//server/share` so `..` segments can never escape the share root.
+    const nonEmpty = segments.filter((s) => s !== "");
+    const server = nonEmpty[0];
+    const share = nonEmpty[1];
+    if (!server || !share || server === "." || server === ".." || share === "." || share === "..") {
+      return "";
+    }
+    collapsed.push(server, share);
+    const minDepth = 2;
+    for (const segment of nonEmpty.slice(2)) {
+      if (segment === "" || segment === ".") continue;
+      if (segment === "..") {
+        if (collapsed.length > minDepth) collapsed.pop();
         continue;
       }
-      // Above the root there is nothing to pop: `/../a` is `/a`.
-      if (absolute) continue;
-      collapsed.push("..");
-      continue;
+      collapsed.push(segment);
     }
-    collapsed.push(segment);
+  } else if (driveMatch !== null) {
+    // Pin Windows drive letter (`C:`) so `C:/../Windows` stays `C:/Windows`.
+    collapsed.push(driveMatch[1]!.toUpperCase());
+    const minDepth = 1;
+    for (const segment of raw.slice(2).split("/")) {
+      if (segment === "" || segment === ".") continue;
+      if (segment === "..") {
+        if (collapsed.length > minDepth) collapsed.pop();
+        continue;
+      }
+      collapsed.push(segment);
+    }
+  } else {
+    for (const segment of segments) {
+      if (segment === "" || segment === ".") continue;
+      if (segment === "..") {
+        const last = collapsed[collapsed.length - 1];
+        if (last !== undefined && last !== "..") {
+          collapsed.pop();
+          continue;
+        }
+        // Above the root there is nothing to pop: `/../a` is `/a`.
+        if (absolute) continue;
+        collapsed.push("..");
+        continue;
+      }
+      collapsed.push(segment);
+    }
   }
 
-  // `c:/x` and `C:/x` are one file wherever drive letters exist, and the
-  // normalisation is a no-op where they do not.
-  const first = collapsed[0];
-  if (first !== undefined && /^[a-zA-Z]:$/.test(first)) collapsed[0] = first.toUpperCase();
-
   const body = collapsed.join("/");
-  let result = unc ? `//${body}` : absolute ? `/${body}` : body;
+  let result = unc ? `//${body}` : driveMatch !== null ? (collapsed.length === 1 ? `${body}/` : body) : absolute ? `/${body}` : body;
 
   if (options.caseInsensitive) result = result.toLowerCase();
-  if (result.length > 1 && result.endsWith("/")) result = result.slice(0, -1);
+  if (result.length > 1 && result.endsWith("/") && !/^[a-zA-Z]:\/$/.test(result)) {
+    result = result.slice(0, -1);
+  }
   return result;
 }
 
@@ -281,6 +318,8 @@ export function librarySourceFromLocation(
 ): LibrarySource | undefined {
   const trimmed = location.trim();
   if (trimmed === "") return undefined;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return undefined;
 
   const scheme = schemeOf(trimmed);
   if (scheme !== undefined && scheme !== "file:" && scheme !== "http:" && scheme !== "https:") {
@@ -290,7 +329,11 @@ export function librarySourceFromLocation(
   }
 
   if (scheme === "http:" || scheme === "https:") {
-    return urlSource(canonicalUrl(trimmed), init);
+    try {
+      return urlSource(canonicalUrl(trimmed), init);
+    } catch {
+      return undefined;
+    }
   }
 
   const path = canonicalFilePath(trimmed, { caseInsensitive: init.caseInsensitive ?? false });

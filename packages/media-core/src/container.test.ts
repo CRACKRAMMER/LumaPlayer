@@ -28,8 +28,29 @@ describe("extension classification", () => {
   it("maps containers from paths and bare extensions", () => {
     expect(containerFromPath("/media/film.mkv")).toBe("matroska");
     expect(containerFromPath("C:\\Media\\Film.MP4")).toBe("mp4");
+    expect(containerFromPath("/media/titleback_03.wmv")).toBe("asf");
+    expect(containerFromPath("/media/track.wma")).toBe("asf");
     expect(containerFromPath("song.flac")).toBe("flac");
     expect(containerFromPath("no-extension")).toBe("unknown");
+  });
+
+  it("sniffs ASF/WMV header GUID bytes and distinguishes video vs wma audio", () => {
+    const asfHeader = [
+      0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce,
+      0x6c,
+    ];
+    expect(classifyBytes(bytes(asfHeader), "wmv")).toMatchObject({
+      container: "asf",
+      kind: "video",
+      sniffed: true,
+    });
+    expect(classifyBytes(bytes(asfHeader), "wma")).toMatchObject({
+      container: "asf",
+      kind: "audio",
+      sniffed: true,
+    });
+    expect(normaliseCodecId("wmv3")).toBe("wmv");
+    expect(normaliseCodecId("wmav2")).toBe("wma");
   });
 
   it("classifies media kinds", () => {

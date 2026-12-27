@@ -3,6 +3,8 @@
 use gtk::glib;
 use std::{fs, path::Path};
 
+// Preserve the portable desktop entry and pinned launchers from 0.1.0.
+// The Tauri identifier already ends in .desktop, the launcher suffix.
 const ID: &str = "app.luma.player";
 const MARKER: &str = "X-Luma-Portable=true";
 const ICON: &[u8] = include_bytes!("../icons/icon.png");

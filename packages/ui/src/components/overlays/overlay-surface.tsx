@@ -42,7 +42,7 @@ export const floatingSurface = cn(
   // prefix, and `rounded-control`/`rounded-panel` are values tailwind-merge has
   // never been taught, so stacking the two leaves both classes in the string and
   // lets the stylesheet decide. Each overlay below names the one it wants.
-  "z-50 border border-border bg-surface-elevated text-sm text-text outline-none",
+  "z-50 border border-border bg-surface-elevated text-sm text-text shadow-lg outline-none",
   "max-h-(--radix-popper-available-height) overflow-y-auto",
   // The enter transition is `@starting-style`, and it is why nothing below is
   // keyed off `data-state`. Radix mounts the content with `data-state="open"`
@@ -156,7 +156,7 @@ const SURFACE: Record<DialogPresentation, string> = {
 };
 
 const SURFACE_BASE = cn(
-  "fixed z-50 flex flex-col gap-4 border-border bg-surface-elevated p-5 text-text outline-none",
+  "fixed z-50 flex flex-col gap-4 border-border bg-surface-elevated p-5 text-text shadow-lg outline-none",
   "transition-[opacity,translate,scale] duration-(--motion-normal) starting:opacity-0",
 );
 
@@ -192,16 +192,12 @@ export interface DialogSurfaceProps extends ComponentProps<typeof DialogPrimitiv
    * querying the DOM, and neither is `dialog-content`.
    */
   slot: string;
-  /**
-   * Render the dismiss button in the panel's top corner. On by default.
-   *
-   * It exists so the common case does not repeat itself, and it can be turned
-   * off so the rare case — an app that localises, or a panel whose first action
-   * is the only reasonable one — is not stuck with it. `aria-label="Close"` is
-   * the one user-visible string this package owns; everything else a screen
-   * reader says comes from the caller's content.
-   */
+  /** Render the dismiss button in the panel's top corner. On by default. */
   showClose?: boolean;
+  /** Accessible name for the built-in top-corner dismiss button. Defaults to `"Close"`. */
+  closeLabel?: string;
+  /** Optional portal mount target (e.g. a fullscreen container so overlays stay visible in system fullscreen). */
+  portalContainer?: HTMLElement | null;
 }
 
 /**
@@ -223,12 +219,14 @@ export function DialogSurface({
   presentation,
   slot,
   showClose = true,
+  closeLabel = "Close",
+  portalContainer,
   className,
   children,
   ...props
 }: DialogSurfaceProps) {
   return (
-    <DialogPrimitive.Portal>
+    <DialogPrimitive.Portal container={portalContainer ?? undefined}>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot={slot}
@@ -236,12 +234,20 @@ export function DialogSurface({
         className={cn(SURFACE_BASE, SURFACE[presentation], className)}
         {...props}
       >
-        <div data-slot="dialog-body" className="flex min-h-0 flex-col gap-4 overflow-y-auto">
+        <div
+          data-slot="dialog-body"
+          className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain"
+        >
           {children}
         </div>
         {showClose && (
           <DialogPrimitive.Close asChild>
-            <IconButton icon={X} aria-label="Close" size="sm" className="absolute end-3 top-3" />
+            <IconButton
+              icon={X}
+              aria-label={closeLabel}
+              size="sm"
+              className="absolute end-3 top-3"
+            />
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>
@@ -265,11 +271,9 @@ export function DialogTitle({ className, ...props }: ComponentProps<typeof Dialo
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      // End padding reserves the corner the dismiss button occupies. Without it
-      // a title long enough to wrap runs underneath the button, which is not a
-      // bug anything catches — it just looks wrong in one language and not
-      // another.
-      className={cn("pe-8 text-base font-semibold text-text", className)}
+      // End margin reserves the corner the dismiss button occupies so the title's
+      // box never overlaps the close control even when wrapping across languages.
+      className={cn("me-10 text-base font-semibold text-text", className)}
       {...props}
     />
   );

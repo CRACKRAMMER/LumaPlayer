@@ -39,20 +39,24 @@ import type { Chapter } from "@luma/media-core";
 /** What the trigger says when the position falls before the first chapter. */
 export const OUTSIDE_CHAPTERS_LABEL = "Chapters";
 
+export interface ChapterMenuLabels {
+  readonly heading?: string;
+  readonly emptyAria?: string;
+  readonly triggerAria?: (label: string) => string;
+}
+
 export interface ChapterMenuProps {
   /** The container's chapters. Empty is normal — most files have none. */
   readonly chapters: readonly Chapter[];
   /**
    * The playhead, in seconds.
-   *
-   * Read for one comparison; see the note at the top of this file for why a
-   * per-frame value here does not mean a per-frame repaint of the list.
    */
   readonly position: number;
   /** Seek to a chapter's start. Called with seconds. */
   readonly onSeek: (seconds: number) => void;
   readonly disabled?: boolean;
   readonly trigger?: ReactNode;
+  readonly labels?: ChapterMenuLabels;
   readonly className?: string;
 }
 
@@ -62,19 +66,15 @@ export function ChapterMenu({
   onSeek,
   disabled = false,
   trigger,
+  labels,
   className,
 }: ChapterMenuProps) {
   const options = useMemo(() => chapterOptions(chapters), [chapters]);
   const current = currentChapterIndex(options, position);
-  // Read once and guarded, rather than indexing `options[current]` at each use:
-  // `-1` is a real answer from `currentChapterIndex` and indexing with it is
-  // `undefined`, which the compiler only lets through unchecked.
   const currentOption = current === -1 ? undefined : options[current];
+  const heading = labels?.heading ?? OUTSIDE_CHAPTERS_LABEL;
 
   if (options.length === 0) {
-    // No chapters is the common case, not an error, and the honest response is
-    // a disabled control rather than one that opens onto nothing. A caller that
-    // would rather not show it at all passes the empty list it already has.
     return (
       <Button
         type="button"
@@ -82,9 +82,9 @@ export function ChapterMenu({
         size="sm"
         disabled
         className={className}
-        aria-label="Chapters: none in this item"
+        aria-label={labels?.emptyAria ?? "Chapters: none in this item"}
       >
-        {trigger ?? OUTSIDE_CHAPTERS_LABEL}
+        {trigger ?? heading}
       </Button>
     );
   }
@@ -94,14 +94,19 @@ export function ChapterMenu({
       <DropdownMenuTrigger asChild>
         {trigger ?? (
           <ChapterTrigger
-            label={currentOption?.title ?? OUTSIDE_CHAPTERS_LABEL}
+            label={currentOption?.title ?? heading}
+            ariaLabel={
+              labels?.triggerAria
+                ? labels.triggerAria(currentOption?.title ?? heading)
+                : `Chapter: ${currentOption?.title ?? heading}`
+            }
             disabled={disabled}
             className={className}
           />
         )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-h-80 min-w-64 overflow-y-auto">
-        <DropdownMenuLabel>Chapters</DropdownMenuLabel>
+        <DropdownMenuLabel>{heading}</DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup
           value={currentOption?.id ?? ""}
@@ -134,9 +139,10 @@ export function ChapterMenu({
  */
 interface ChapterTriggerProps extends Omit<ComponentProps<typeof Button>, "children"> {
   readonly label: string;
+  readonly ariaLabel: string;
 }
 
-function ChapterTriggerView({ label, className, ...rest }: ChapterTriggerProps) {
+function ChapterTriggerView({ label, ariaLabel, className, ...rest }: ChapterTriggerProps) {
   return (
     <Button
       {...rest}
@@ -144,7 +150,7 @@ function ChapterTriggerView({ label, className, ...rest }: ChapterTriggerProps) 
       variant="ghost"
       size="sm"
       className={cn("max-w-56 truncate", className)}
-      aria-label={`Chapter: ${label}`}
+      aria-label={ariaLabel}
     >
       {label}
     </Button>

@@ -1,44 +1,19 @@
-//! The IPC boundary: the complete list of things the renderer can ask for.
+//! Commands exposed through the Tauri invoke handler in `lib.rs`.
 //!
-//! Every command in the three modules below is one line in the
-//! `invoke_handler` list in `lib.rs`, and that list is the whole surface. There
-//! is no command that takes a command line and no command that takes a program
-//! name, which is what § 66 asks for: the set of programs Luma can execute is
-//! fixed at build time, and a request cannot add to it.
+//! Native pickers, drops and launch arguments can authorize individual files
+//! or folder roots. Scans require a granted root. Playback and media tools
+//! use registry IDs or checked canonical paths. Keep the scope of a single
+//! file grant intact when adding a command. See [`crate::state::AppState`]
+//! and [`crate::grants`] for validation and the persistence policy.
 //!
-//! ## The rule for paths, stated accurately
-//!
-//! This header used to claim that no command takes a filesystem path. That was
-//! never true — [`library::register_media`], [`library::list_media_files`] and
-//! [`system::reveal_in_file_manager`] each take one — and a doc comment that
-//! describes an intention rather than the code is worse than no comment,
-//! because the next person reads it and stops checking.
-//!
-//! The invariant that *is* true, and is enforced on every path-taking command:
-//!
-//! > **A path is only ever acted on if it is inside a directory the user
-//! > selected in a native dialog.**
-//!
-//! There is no way to widen that set from the renderer. Roots are granted by
-//! [`library::pick_and_grant_folder`], whose picker runs in Rust, so the path it
-//! receives is one the user chose with their own hands rather than one a
-//! compromised WebView sent. [`crate::state::AppState::is_within_granted_root`]
-//! canonicalises — so a symlink out of the tree fails the check, not just a
-//! `..` — and every walk, probe and reveal runs it.
-//!
-//! ## Why playback still goes through an id
-//!
-//! [`MediaSource::Local`] exists alongside [`MediaSource::Path`] because the two
-//! callers are different. Playback names a file by the opaque id the registry
-//! minted, so the URL the renderer hands the media element carries no path at
-//! all (see [`crate::protocol`]) — which is what keeps a local path out of the
-//! WebView's DOM, its error messages and its `Referer` headers. A *scan* has no
-//! id to work with: it has the locations the walk just produced, so it uses
-//! [`MediaSource::Path`] and pays for it with the containment check above.
+//! The renderer supplies structured arguments. Program selection, flags and
+//! network protocol policies belong to the native layer.
 
+mod desktop_open;
 pub mod documents;
 pub mod library;
 pub mod media;
+pub mod mpv;
 pub mod system;
 
 use std::path::PathBuf;
@@ -46,7 +21,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use luma_media::argv::{NetworkAccess, ProbeInput};
-use luma_media::error::{MediaError, RefusalKind};
+use luma_media::error::MediaError;
 use luma_media::redact::{redact_path, redact_url};
 
 use crate::state::AppState;
@@ -130,44 +105,22 @@ impl MediaSource {
                 })
             }
             Self::Remote { url } => {
-                // Validated before it is stored, so nothing downstream has to
-                // remember to. `javascript:`, `file:` and `data:` are refused
-                // here, which is the only place in Luma a URL from outside
-                // enters (§ 67).
-                luma_media::url::assert_fetchable_source(&url)?;
-                let subject = redact_url(&url);
+                // Validated and trimmed before storage so leading/trailing spaces
+                // never slip into ffprobe as a filesystem path.
+                let normalized = luma_media::url::validate_fetchable_source(&url)?;
+                let subject = redact_url(&normalized);
                 Ok(ResolvedSource {
-                    input: ProbeInput::Url(url.clone()),
+                    input: ProbeInput::Url(normalized.clone()),
                     network: NetworkAccess::Remote,
-                    replacements: vec![(url, subject.clone())],
+                    replacements: vec![(normalized, subject.clone())],
                     subject,
                 })
             }
             Self::Path { path } => {
                 let named = PathBuf::from(&path);
-
-                // The check is against the *user*-granted roots, not every root
-                // the registry knows: Luma's own session directory is a root so
-                // that a finished transcode can be played back, and a scan has
-                // no business probing it.
-                if !state.is_within_granted_root(&named) {
-                    return Err(MediaError::new(
-                        RefusalKind::Scope,
-                        "That file is not inside a folder this session has open.",
-                    )
-                    .with_subject(redact_path(&path)));
-                }
-
-                // Canonicalised here rather than only inside the check, because
-                // this is the string handed to ffprobe: probing
-                // `/media/../../etc/x` would be probing a path nobody agreed to.
-                let canonical = std::fs::canonicalize(&named).map_err(|_| {
-                    MediaError::new(
-                        RefusalKind::Malformed,
-                        "That file could not be read. It may have been moved or deleted since the folder was scanned.",
-                    )
-                    .with_subject(redact_path(&path))
-                })?;
+                // Resolve once inside the registry lock to eliminate the TOCTOU
+                // double-canonicalize window.
+                let canonical = state.resolve_within_granted_root(&named)?;
 
                 let real = canonical.to_string_lossy().into_owned();
                 let subject = redact_path(&real);
@@ -185,6 +138,7 @@ impl MediaSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use luma_media::error::RefusalKind;
 
     /// A state whose only root is Luma's own session directory.
     ///
@@ -259,7 +213,7 @@ mod tests {
 
         state
             .registry
-            .lock()
+            .write()
             .unwrap()
             .grant_root(&library)
             .expect("the folder exists");

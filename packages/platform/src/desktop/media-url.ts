@@ -65,6 +65,34 @@ export const MEDIA_SCHEME = "luma";
  */
 const MEDIA_ID_PATTERN = /^m[0-9a-f]{1,63}$/;
 
+/**
+ * Validated loopback HTTP Range streaming URL minted by `media_server.rs`.
+ *
+ * Accepts strictly `http://127.0.0.1:<port>/media/<id>?t=<hex-token>` so an
+ * unexpected or untrusted URL can never override the protocol boundary.
+ */
+const LOOPBACK_STREAM_URL_PATTERN =
+  /^http:\/\/127\.0\.0\.1:(\d{1,5})\/media\/(m[0-9a-f]{1,63})\?t=[0-9a-f]{32,128}$/;
+
+/**
+ * Resolve the playable URL for a registered media id, preferring the desktop
+ * shell's authenticated loopback HTTP Range streaming URL when present and
+ * valid, and falling back to the `luma://` custom protocol otherwise.
+ */
+export function resolveMediaStreamUrl(id: string, streamUrl?: string): string {
+  // Always validate the id first so a protocol-alphabet drift is surfaced loudly.
+  const fallback = mediaUrl(id);
+  if (streamUrl === undefined) return fallback;
+  const match = LOOPBACK_STREAM_URL_PATTERN.exec(streamUrl);
+  if (match === null) return fallback;
+  const port = Number(match[1]);
+  const urlId = match[2];
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || urlId !== id) {
+    return fallback;
+  }
+  return streamUrl;
+}
+
 /** Use Tauri's WebView-specific protocol origin for both originals and conversion results. */
 export function mediaUrl(id: string): string {
   if (!MEDIA_ID_PATTERN.test(id)) {
@@ -89,9 +117,10 @@ export function mediaUrl(id: string): string {
   return `${MEDIA_SCHEME}://media/${id}`;
 }
 
-/** One entry of Rust's `OpenedMedia`; only the field a URL needs. */
+/** One entry of Rust's `OpenedMedia`; only the fields a URL needs. */
 interface OpenedMedia {
   readonly id: string;
+  readonly streamUrl?: string;
 }
 
 /**
@@ -127,7 +156,7 @@ export function createLocalSourceResolver(options: BridgeOptions = {}): LocalSou
       { request: { path: source.path } },
       "permission",
     );
-    return mediaUrl(opened.id);
+    return resolveMediaStreamUrl(opened.id, opened.streamUrl);
   };
 }
 

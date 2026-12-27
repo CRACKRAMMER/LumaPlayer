@@ -1,0 +1,16 @@
+[package]
+name = "luma-mpv"
+description = "Safe dynamic libmpv wrapper and OpenGL render bridge for Luma desktop."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+libloading = "0.7"
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

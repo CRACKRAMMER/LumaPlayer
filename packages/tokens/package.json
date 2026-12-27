@@ -1,6 +1,6 @@
 {
   "name": "@luma/tokens",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Luma design tokens: the token schema, the CSS custom properties generated from it, and the theme runtime that applies light/dark/system.",
   "license": "MIT",
   "type": "module",

@@ -1,6 +1,6 @@
 {
   "name": "@luma/platform",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Platform adapters: the only layer that knows whether Luma is running in a browser or inside Tauri. Wires storage, dialogs, drag/drop, media tools and system integration behind one contract.",
   "license": "MIT",
   "type": "module",

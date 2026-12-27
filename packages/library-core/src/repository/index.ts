@@ -31,6 +31,7 @@ export {
   compareItems,
   comparePlaylists,
   compareProgress,
+  compileItemFilter,
   continueWatchingQuery,
   isContinueWatchingRow,
   itemSearchText,

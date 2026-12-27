@@ -43,8 +43,17 @@
  * entry — carrying a *name*, never a path (§ 88).
  */
 
-import { blobSource, classifyBytes, isPlaylistExtension, type MediaKind } from "@luma/media-core";
+import {
+  blobSource,
+  classifyBytes,
+  fileHandleSource,
+  isPlaylistExtension,
+  schemeOf,
+  type FileSystemFileHandleLike,
+  type MediaKind,
+} from "@luma/media-core";
 import { extensionOf, redactPath } from "@luma/shared";
+import type { DirectoryRoots } from "./roots";
 import type {
   DragDropContract,
   DropPayload,
@@ -111,21 +120,31 @@ const PLAIN_TEXT = "text/plain";
  * is not a video. `media-core`'s `classifyBytes` owns that decision; this
  * function only decides which reader to apply to the answer.
  */
+export interface ClassifyDropOptions {
+  /** Optional handle store bridge so dropped files persist across reloads on Chromium. */
+  readonly roots?: DirectoryRoots;
+}
+
 export async function classifyDrop(
   dataTransfer: DropDataTransferLike,
   target: DropTargetKind,
+  options: ClassifyDropOptions = {},
 ): Promise<DropPayload> {
   const media: PickedFile[] = [];
   const subtitles: PickedSubtitle[] = [];
   const playlists: PickedPlaylist[] = [];
   const rejected: RejectedDrop[] = [];
 
-  for (const file of toArray(dataTransfer.files)) {
+  const fileList = toArray(dataTransfer.files);
+  const handlePromises = (dataTransfer as SnapshotDataTransfer).fileHandlePromises;
+  const resolvedHandles =
+    handlePromises === undefined
+      ? undefined
+      : await Promise.all(handlePromises.map((p) => p.catch(() => undefined)));
+
+  for (let i = 0; i < fileList.length; i += 1) {
+    const file = fileList[i]!;
     const name = displayNameOf(file);
-    // Best-effort: a file whose prefix cannot be read still gets the
-    // extension-based answer (`classifyBytes(undefined, …)`) rather than being
-    // dropped on the floor. Reading the whole thing to find out is exactly what
-    // the cap exists to prevent.
     let prefix: Uint8Array | undefined;
     try {
       prefix = await readPrefix(file);
@@ -144,8 +163,20 @@ export async function classifyDrop(
     }
 
     if (kind === "video" || kind === "audio" || kind === "image") {
-      // `blobSource` is the one constructor for "bytes in memory"; the origin
-      // says which gesture produced them, and history and resume read it.
+      const handle = resolvedHandles?.[i];
+      if (handle !== undefined && handle.kind === "file" && options.roots !== undefined) {
+        const persistedId = await options.roots.registerFileHandle(handle);
+        media.push({
+          source: fileHandleSource(handle, {
+            origin: "drop",
+            displayName: name,
+            size: file.size,
+            ...(persistedId === undefined ? {} : { id: persistedId }),
+          }),
+          name,
+        });
+        continue;
+      }
       if (isBlobBacked(file)) {
         media.push({ source: blobSource(file, { origin: "drop", displayName: name }), name });
       } else {
@@ -184,7 +215,7 @@ function dropText(
   dataTransfer: DropDataTransferLike,
   rejected: RejectedDrop[],
 ): string | undefined {
-  const uriList = readFormat(dataTransfer, URI_LIST);
+  const uriList = readFormat(dataTransfer, URI_LIST, rejected);
   let firstAllowed: string | undefined;
 
   if (uriList !== undefined) {
@@ -195,7 +226,8 @@ function dropText(
       if (entry === "" || entry.startsWith("#")) continue;
 
       const location = classifyExternalLocation(entry);
-      if (location === undefined) {
+      // On the web, `file:` URLs and local paths cannot be opened over the network.
+      if (location === undefined || location.kind !== "url") {
         rejected.push({
           name: redactedLocation(entry),
           reason: "blocked-scheme",
@@ -207,19 +239,56 @@ function dropText(
     }
   }
 
-  const plain = readFormat(dataTransfer, PLAIN_TEXT);
-  if (plain !== undefined && plain.trim() !== "") return plain;
+  const plain = readFormat(dataTransfer, PLAIN_TEXT, rejected);
+  if (plain !== undefined && plain.trim() !== "") {
+    const trimmed = plain.trim();
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
+      rejected.push({
+        name: redactedLocation(trimmed),
+        reason: "blocked-scheme",
+        detail: "Luma opens http and https links only.",
+      });
+      return firstAllowed;
+    }
+    const plainScheme = schemeOf(trimmed);
+    if (plainScheme !== undefined) {
+      const location = classifyExternalLocation(trimmed);
+      if (location === undefined || location.kind !== "url") {
+        rejected.push({
+          name: redactedLocation(trimmed),
+          reason: "blocked-scheme",
+          detail: "Luma opens http and https links only.",
+        });
+        return firstAllowed;
+      }
+      return location.location;
+    }
+    return plain;
+  }
   return firstAllowed;
 }
 
-/** Read one string format, dropping one over the cap. See `MAX_DROP_TEXT_BYTES`. */
-function readFormat(dataTransfer: DropDataTransferLike, format: string): string | undefined {
+/** Read one string format, recording an oversize rejection when over the cap. */
+function readFormat(
+  dataTransfer: DropDataTransferLike,
+  format: string,
+  rejected: RejectedDrop[],
+): string | undefined {
   if (dataTransfer.types !== undefined && !dataTransfer.types.includes(format)) return undefined;
   const value = dataTransfer.getData(format);
   if (value === "") return undefined;
   // Bytes, not characters: a string of multi-byte characters is longer than its
   // `.length` says, and the limit is about what the tab has to hold.
-  return new TextEncoder().encode(value).byteLength > MAX_DROP_TEXT_BYTES ? undefined : value;
+  if (new TextEncoder().encode(value).byteLength > MAX_DROP_TEXT_BYTES) {
+    rejected.push({
+      name: format,
+      reason: "oversize",
+      detail: "The dropped text is larger than Luma will read.",
+    });
+    return undefined;
+  }
+  return value;
 }
 
 /** The first `SNIFF_BYTES` of a dropped file. */
@@ -330,6 +399,7 @@ export function attachDropTarget(
   element: DropTargetElement | undefined,
   target: DropTargetKind,
   deliver: (payload: DropPayload) => void,
+  options: ClassifyDropOptions = {},
 ): () => void {
   const bind = element ?? (globalThis as unknown as DropTargetElement);
 
@@ -352,11 +422,12 @@ export function attachDropTarget(
     candidate.preventDefault?.();
     const dataTransfer = candidate.dataTransfer;
     if (dataTransfer === null || dataTransfer === undefined) return;
-    // Nothing awaits this event, so a rejection here would be unhandled. The
-    // only await inside is reading the dropped bytes, and a read that fails is
-    // already turned into a `rejected` entry rather than a rejection — so this
-    // handler genuinely does not reject, and the `void` is a statement of that.
-    void classifyDrop(dataTransfer, target).then(deliver);
+    // Snapshot files and text synchronously BEFORE returning/awaiting: browsers
+    // clear `DataTransfer` into protected mode as soon as the drop event finishes.
+    const snapshot = snapshotDataTransfer(dataTransfer);
+    void classifyDrop(snapshot, target, options)
+      .then(deliver)
+      .catch(() => undefined);
   };
 
   bind.addEventListener("dragover", onDragOver);
@@ -368,23 +439,68 @@ export function attachDropTarget(
   };
 }
 
-/**
- * The contract itself: subscribers, and the isolation between them.
- *
- * A subscriber that throws must not stop the others and must not become an
- * unhandled rejection inside a DOM event — the user would see a drop that
- * visibly does nothing. Each subscriber is called inside its own guard, and the
- * failure is *reported* rather than swallowed, which is the distinction that
- * keeps `catch` here from being an empty one.
- */
+interface DataTransferItemWithHandle {
+  readonly kind?: string;
+  getAsFileSystemHandle?(): Promise<FileSystemFileHandleLike | { readonly kind: string } | null>;
+}
+
+interface SnapshotDataTransfer extends DropDataTransferLike {
+  readonly fileHandlePromises?: readonly Promise<FileSystemFileHandleLike | undefined>[];
+}
+
+function snapshotDataTransfer(source: DropDataTransferLike): SnapshotDataTransfer {
+  const files = toArray(source.files);
+  const types = source.types === undefined ? undefined : [...source.types];
+  const captured = new Map<string, string>();
+  for (const format of [URI_LIST, PLAIN_TEXT]) {
+    if (types !== undefined && !types.includes(format)) continue;
+    const value = source.getData(format);
+    if (value !== "") captured.set(format, value);
+  }
+  const rawItems = (source as { items?: ArrayLike<DataTransferItemWithHandle> }).items;
+  let fileHandlePromises: Promise<FileSystemFileHandleLike | undefined>[] | undefined;
+  if (rawItems !== undefined && rawItems.length > 0) {
+    fileHandlePromises = [];
+    for (let i = 0; i < rawItems.length; i += 1) {
+      const item = rawItems[i];
+      if (item?.kind === "file" && typeof item.getAsFileSystemHandle === "function") {
+        fileHandlePromises.push(
+          item
+            .getAsFileSystemHandle()
+            .then((h) => (h !== null && h.kind === "file" ? (h as FileSystemFileHandleLike) : undefined))
+            .catch(() => undefined),
+        );
+      } else if (item?.kind === "file") {
+        fileHandlePromises.push(Promise.resolve(undefined));
+      }
+    }
+  }
+  return {
+    files,
+    ...(types === undefined ? {} : { types }),
+    ...(fileHandlePromises === undefined ? {} : { fileHandlePromises }),
+    getData: (format: string) => captured.get(format) ?? "",
+  };
+}
+
 export class WebDragDropAdapter implements DragDropContract {
   private readonly subscribers = new Subscribers<DropPayload>();
+  private readonly roots: DirectoryRoots | undefined;
   private detach: (() => void) | undefined;
+
+  constructor(options: ClassifyDropOptions = {}) {
+    this.roots = options.roots;
+  }
 
   /** Begin listening. Returns the detach function; `dispose` calls it. */
   attach(element?: DropTargetElement, target: DropTargetKind = "window"): () => void {
     this.detach?.();
-    this.detach = attachDropTarget(element, target, (payload) => this.emit(payload));
+    this.detach = attachDropTarget(
+      element,
+      target,
+      (payload) => this.emit(payload),
+      this.roots === undefined ? {} : { roots: this.roots },
+    );
     return this.detach;
   }
 

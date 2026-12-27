@@ -10,42 +10,69 @@
 //! only way to prevent a whole class is to never emit one.
 //!
 //! So local media is addressed by an opaque id. The renderer asks for
-//! `<scheme>://media/<id>`, this registry turns the id back into the canonical
-//! path it registered, and the bytes are read by the process that already has
-//! the user's authority. The renderer never holds a path, never sends a path,
-//! and therefore cannot ask for one it was not given — **there is no traversal
-//! to guard against, because there is no path in the request to traverse with.**
+//! `<scheme>://media/<id>` or the authenticated loopback range server, this
+//! registry turns the id back into the canonical path it registered, and the
+//! bytes are read by the process that already has the user's authority. The
+//! renderer never holds a path in media URLs and cannot register arbitrary
+//! non-media files inside a granted folder.
 //!
-//! That is a stronger property than validating the path a client sends, and it
-//! is worth the indirection.
+//! ## Cryptographic session IDs
 //!
-//! ## Why ids are not sequential
-//!
-//! The id never leaves the process on the custom-protocol path, so an
-//! unpredictable one would be pointless there. It is unpredictable anyway,
-//! because the second-most-obvious way to serve these bytes is a loopback HTTP
-//! listener — the Tauri community reaches for one whenever a WebView's media
-//! element handles custom schemes badly — and the moment a port exists, a
-//! sequential id is an enumeration of the user's library available to any page
-//! that can reach `127.0.0.1`. Making the id unguessable now costs one hash and
-//! removes that from the list of things to remember later.
-//!
-//! What this is **not** is a capability token with a security proof. The seed
-//! comes from [`std::collections::hash_map::RandomState`], which the standard
-//! library initialises from the OS random source; that is unpredictable in
-//! practice and is not audited cryptographic randomness. It is combined with a
-//! monotonically increasing counter, so two registrations of the same file get
-//! different ids and a revoked one cannot be re-derived. If a loopback listener
-//! is ever added, this should be replaced with a real CSPRNG and the ids should
-//! be regenerated per session.
+//! Each registration receives a 128-bit OS CSPRNG token (`getrandom`) plus a
+//! monotonic counter, formatted as `m<32-hex><8-hex>`. IDs are unpredictable
+//! across registrations and across sessions, safe for use over the loopback
+//! range server as well as custom URI schemes.
 
-use std::collections::HashMap;
-use std::hash::{BuildHasher, Hasher};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use luma_media::error::{MediaError, RefusalKind};
 use luma_media::path::assert_within_root;
 use luma_media::redact::redact_path;
+
+/// Sidecar text subtitle extensions allowed non-recursively beside a single
+/// opened file without granting its parent folder recursively.
+const SIDECAR_SUBTITLE_EXTENSIONS: [&str; 6] = ["srt", "vtt", "ass", "ssa", "lrc", "sub"];
+
+/// Extensions permitted when registering a file discovered inside a recursively
+/// granted folder root. Blocking arbitrary non-media files (`.env`, `.git/config`,
+/// SSH keys, JSON configs) prevents a compromised renderer from exfiltrating
+/// secrets that happen to share a folder tree with media.
+const ALLOWED_ROOT_MEDIA_EXTENSIONS: &[&str] = &[
+    // Video
+    "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "asf", "flv", "f4v", "ts", "m2ts", "mts",
+    "mpg", "mpeg", "mpe", "vob", "ogv", "3gp", "3g2", "rm", "rmvb", "divx", "mxf", "nut",
+    // Audio
+    "mp3", "m4a", "m4b", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "aif", "aiff", "alac",
+    "ape", "wv", "mka", "ac3", "dts", // Images / artwork
+    "jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", // Subtitles & playlists
+    "srt", "vtt", "ass", "ssa", "lrc", "sub", "m3u", "m3u8", "pls",
+];
+
+fn extension_lower(path: &Path) -> Option<String> {
+    path.extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+}
+
+fn is_sidecar_subtitle(path: &Path) -> bool {
+    extension_lower(path).is_some_and(|ext| SIDECAR_SUBTITLE_EXTENSIONS.contains(&ext.as_str()))
+}
+
+/// Whether `path` carries a known media, image, subtitle, or playlist extension.
+pub fn is_allowed_root_media_extension(path: &Path) -> bool {
+    extension_lower(path).is_some_and(|ext| ALLOWED_ROOT_MEDIA_EXTENSIONS.contains(&ext.as_str()))
+}
+
+/// How a canonical path was authorized within the user's scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeGrant {
+    /// Inside a recursively granted library folder root.
+    FolderRoot,
+    /// Explicitly granted as an exact single file by user gesture.
+    ExactFile,
+    /// Non-recursive sidecar subtitle adjacent to a granted single file.
+    SidecarSubtitle,
+}
 
 /// A file the app has made readable, and the length it had when it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,13 +83,19 @@ pub struct MediaEntry {
     pub length: u64,
 }
 
-/// Maps opaque ids to files inside directories the user granted.
+/// Maps opaque ids to files inside directories or exact files the user granted.
 #[derive(Debug)]
 pub struct MediaRegistry {
+    /// Explicitly granted canonical recursive folder roots.
     roots: Vec<PathBuf>,
+    /// Exact canonical files granted via single-file picks, drops, or CLI args.
+    granted_files: HashSet<PathBuf>,
+    /// Parent directories of single opened files where ONLY non-recursive
+    /// sidecar subtitle files may be read/registered.
+    sidecar_dirs: HashSet<PathBuf>,
     entries: HashMap<String, MediaEntry>,
+    path_to_id: HashMap<PathBuf, String>,
     counter: u64,
-    seed: u64,
 }
 
 impl Default for MediaRegistry {
@@ -73,28 +106,18 @@ impl Default for MediaRegistry {
 
 impl MediaRegistry {
     /// A registry with no grants and no entries.
-    ///
-    /// Each one is an independent session: see [`Self::mint`] for why two
-    /// registries never agree on an id.
     pub fn new() -> Self {
-        // `RandomState` is the standard library's OS-seeded hasher factory. Its
-        // seed is what makes the ids unpredictable; see the module header for
-        // exactly how far that claim goes.
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u64(0x9e37_79b9_7f4a_7c15);
         Self {
             roots: Vec::new(),
+            granted_files: HashSet::new(),
+            sidecar_dirs: HashSet::new(),
             entries: HashMap::new(),
+            path_to_id: HashMap::new(),
             counter: 0,
-            seed: hasher.finish(),
         }
     }
 
     /// Grant read access to a directory tree, and return its canonical path.
-    ///
-    /// The directory must exist: canonicalising is what makes the check in
-    /// [`Self::register`] meaningful, and a root that cannot be resolved would
-    /// make every containment test below it vacuous.
     pub fn grant_root(&mut self, root: &Path) -> Result<PathBuf, MediaError> {
         let canonical = std::fs::canonicalize(root).map_err(|_| {
             MediaError::new(
@@ -112,10 +135,16 @@ impl MediaRegistry {
             .with_subject(redact_path(&canonical.to_string_lossy())));
         }
 
-        if !self.roots.contains(&canonical) {
-            self.roots.push(canonical.clone());
-        }
+        self.grant_canonical_root(canonical.clone());
         Ok(canonical)
+    }
+
+    /// Insert an already-canonicalized, verified folder root without doing disk
+    /// I/O under the registry lock.
+    pub fn grant_canonical_root(&mut self, canonical: PathBuf) {
+        if !self.roots.contains(&canonical) {
+            self.roots.push(canonical);
+        }
     }
 
     /// The directories granted this session.
@@ -123,41 +152,165 @@ impl MediaRegistry {
         &self.roots
     }
 
-    /// Register a file and return the id it is reachable by.
-    ///
-    /// Refused unless the file resolves inside a granted root. This is where the
-    /// symlink case is caught: a lexical check would accept
-    /// `Videos/link.mkv` and the canonical one sees it is `/etc/shadow`.
-    ///
-    /// Registering the same path twice returns the *same* id, so a file that is
-    /// playing while it is also being thumbnailed does not become two entries
-    /// with two lives. Ids are stable for the session and are not persisted:
-    /// they are a handle, not an identity. `library-core` owns identity.
-    pub fn register(&mut self, path: &Path) -> Result<String, MediaError> {
-        if self.roots.is_empty() {
-            return Err(MediaError::new(
-                RefusalKind::Scope,
-                "No folder has been granted yet, so there is nothing to read from.",
-            ));
-        }
+    /// Exact single files granted this session.
+    pub fn granted_files(&self) -> Vec<PathBuf> {
+        self.granted_files.iter().cloned().collect()
+    }
 
-        // Any root will do: a file may be inside a granted folder the user
-        // opened through a different route than the one they are browsing now.
-        let mut resolved = None;
-        for root in &self.roots {
-            if let Ok(canonical) = assert_within_root(root, path) {
-                resolved = Some(canonical);
-                break;
+    /// Grant access to one exact regular file (and non-recursive sidecar
+    /// subtitles in its immediate parent directory) without granting the parent
+    /// folder tree recursively.
+    pub fn grant_file(&mut self, path: &Path) -> Result<PathBuf, MediaError> {
+        let canonical = std::fs::canonicalize(path).map_err(|_| {
+            MediaError::new(RefusalKind::Malformed, "The file could not be found.")
+                .with_subject(redact_path(&path.to_string_lossy()))
+        })?;
+        let metadata = std::fs::metadata(&canonical).map_err(|_| {
+            MediaError::new(RefusalKind::Malformed, "The file could not be read.")
+                .with_subject(redact_path(&canonical.to_string_lossy()))
+        })?;
+        if !metadata.is_file() {
+            return Err(MediaError::new(
+                RefusalKind::Malformed,
+                "Only a file can be opened directly.",
+            )
+            .with_subject(redact_path(&canonical.to_string_lossy())));
+        }
+        self.grant_canonical_file(canonical.clone());
+        Ok(canonical)
+    }
+
+    /// Insert an already-canonicalized, verified regular file grant without
+    /// doing disk I/O under the registry lock.
+    pub fn grant_canonical_file(&mut self, canonical: PathBuf) {
+        if let Some(parent) = canonical.parent() {
+            self.sidecar_dirs.insert(parent.to_path_buf());
+        }
+        self.granted_files.insert(canonical);
+    }
+
+    /// Revoke a previously granted folder root and drop any active entries no
+    /// longer covered by another root or exact file grant.
+    pub fn revoke_root(&mut self, root: &Path) -> bool {
+        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let before = self.roots.len();
+        self.roots.retain(|r| r != &canonical && r != root);
+        let removed = self.roots.len() != before;
+        if removed {
+            self.prune_revoked_entries();
+        }
+        removed
+    }
+
+    /// Revoke a previously granted single file, recompute sidecar directories,
+    /// and drop its active entry unless covered by a granted folder root.
+    pub fn revoke_file(&mut self, path: &Path) -> bool {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let removed = self.granted_files.remove(&canonical) || self.granted_files.remove(path);
+        if removed {
+            self.recompute_sidecar_dirs();
+            self.prune_revoked_entries();
+        }
+        removed
+    }
+
+    /// Revoke all granted roots, granted files, and active registrations.
+    pub fn clear_all_grants(&mut self) {
+        self.roots.clear();
+        self.granted_files.clear();
+        self.sidecar_dirs.clear();
+        self.entries.clear();
+        self.path_to_id.clear();
+    }
+
+    fn recompute_sidecar_dirs(&mut self) {
+        self.sidecar_dirs.clear();
+        for file in &self.granted_files {
+            if let Some(parent) = file.parent() {
+                self.sidecar_dirs.insert(parent.to_path_buf());
             }
         }
-        let Some(canonical) = resolved else {
-            return Err(MediaError::new(
+    }
+
+    fn prune_revoked_entries(&mut self) {
+        let to_remove: Vec<(String, PathBuf)> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| self.classify_canonical(&entry.path).is_none())
+            .map(|(id, entry)| (id.clone(), entry.path.clone()))
+            .collect();
+        for (id, path) in to_remove {
+            self.entries.remove(&id);
+            self.path_to_id.remove(&path);
+        }
+    }
+
+    /// Pure in-memory scope classification on an already-canonical path (zero
+    /// filesystem syscalls).
+    pub fn classify_canonical(&self, canonical: &Path) -> Option<ScopeGrant> {
+        if self.granted_files.contains(canonical) {
+            return Some(ScopeGrant::ExactFile);
+        }
+        if self.roots.iter().any(|root| canonical.starts_with(root)) {
+            return Some(ScopeGrant::FolderRoot);
+        }
+        if is_sidecar_subtitle(canonical)
+            && canonical
+                .parent()
+                .is_some_and(|parent| self.sidecar_dirs.contains(parent))
+        {
+            return Some(ScopeGrant::SidecarSubtitle);
+        }
+        None
+    }
+
+    /// Check whether an already-canonical path lies inside an explicit folder
+    /// root (for directory listing, which must not walk single-file parents).
+    pub fn is_canonical_within_folder_root(&self, canonical: &Path) -> bool {
+        self.roots.iter().any(|root| canonical.starts_with(root))
+    }
+
+    /// Verify an already-canonical path is within user scope, refusing outside
+    /// paths with `RefusalKind::Scope`.
+    pub fn check_canonical_in_scope(&self, canonical: &Path) -> Result<ScopeGrant, MediaError> {
+        self.classify_canonical(canonical).ok_or_else(|| {
+            MediaError::new(
                 RefusalKind::Scope,
                 "That file is outside the folders this session was granted access to.",
             )
-            .with_subject(redact_path(&path.to_string_lossy())));
-        };
+            .with_subject(redact_path(&canonical.to_string_lossy()))
+        })
+    }
 
+    /// Resolve `path` and verify it lies inside an explicit user folder root,
+    /// matches an exact granted file, or is a non-recursive sidecar subtitle in
+    /// the immediate directory of a granted file.
+    ///
+    /// Canonicalises `path` once against the already-canonical stored roots
+    /// rather than re-canonicalising every root on each lookup.
+    pub fn resolve_within_user_scope(&self, path: &Path) -> Result<PathBuf, MediaError> {
+        let canonical = std::fs::canonicalize(path).map_err(|_| {
+            MediaError::new(
+                RefusalKind::Scope,
+                "That file is outside the folders this session was granted access to.",
+            )
+            .with_subject(redact_path(&path.to_string_lossy()))
+        })?;
+        self.check_canonical_in_scope(&canonical)?;
+        Ok(canonical)
+    }
+
+    /// Register a file created by Luma itself inside `session_dir`.
+    ///
+    /// Keeps `session_dir` completely outside user-reachable `roots`, so
+    /// renderer calls to `register_media` cannot register `.lease` or internal
+    /// cache artefacts.
+    pub fn register_derived(
+        &mut self,
+        session_dir: &Path,
+        path: &Path,
+    ) -> Result<String, MediaError> {
+        let canonical = assert_within_root(session_dir, path)?;
         let metadata = std::fs::metadata(&canonical).map_err(|_| {
             MediaError::new(RefusalKind::Malformed, "The file could not be read.")
                 .with_subject(redact_path(&canonical.to_string_lossy()))
@@ -169,21 +322,77 @@ impl MediaRegistry {
             )
             .with_subject(redact_path(&canonical.to_string_lossy())));
         }
+        self.insert_canonical_verified(canonical, metadata.len())
+    }
 
-        if let Some((id, _)) = self
-            .entries
-            .iter()
-            .find(|(_, entry)| entry.path == canonical)
-        {
+    /// Register an already-canonicalized, regular file (whose size was read
+    /// outside the registry lock). Enforces user scope and, for files accessed
+    /// via a recursive folder root, requires a known media/subtitle/playlist
+    /// extension.
+    pub fn register_canonical(
+        &mut self,
+        canonical: PathBuf,
+        length: u64,
+    ) -> Result<String, MediaError> {
+        if self.roots.is_empty() && self.granted_files.is_empty() {
+            return Err(MediaError::new(
+                RefusalKind::Scope,
+                "No folder has been granted yet, so there is nothing to read from.",
+            ));
+        }
+
+        let grant = self.check_canonical_in_scope(&canonical)?;
+        if grant == ScopeGrant::FolderRoot && !is_allowed_root_media_extension(&canonical) {
+            return Err(MediaError::new(
+                RefusalKind::Unsupported,
+                "Only media, subtitle, and playlist files inside a library folder can be opened.",
+            )
+            .with_subject(redact_path(&canonical.to_string_lossy())));
+        }
+
+        self.insert_canonical_verified(canonical, length)
+    }
+
+    /// Register a file and return the id it is reachable by.
+    pub fn register(&mut self, path: &Path) -> Result<String, MediaError> {
+        if self.roots.is_empty() && self.granted_files.is_empty() {
+            return Err(MediaError::new(
+                RefusalKind::Scope,
+                "No folder has been granted yet, so there is nothing to read from.",
+            ));
+        }
+
+        let canonical = self.resolve_within_user_scope(path)?;
+        let metadata = std::fs::metadata(&canonical).map_err(|_| {
+            MediaError::new(RefusalKind::Malformed, "The file could not be read.")
+                .with_subject(redact_path(&canonical.to_string_lossy()))
+        })?;
+        if !metadata.is_file() {
+            return Err(MediaError::new(
+                RefusalKind::Malformed,
+                "Only a file can be streamed. A folder has no bytes.",
+            )
+            .with_subject(redact_path(&canonical.to_string_lossy())));
+        }
+        self.register_canonical(canonical, metadata.len())
+    }
+
+    fn insert_canonical_verified(
+        &mut self,
+        canonical: PathBuf,
+        length: u64,
+    ) -> Result<String, MediaError> {
+        if let Some(id) = self.path_to_id.get(&canonical) {
             return Ok(id.clone());
         }
 
-        let id = self.mint(&canonical);
+        let id = self.mint()?;
+        self.path_to_id.insert(canonical.clone(), id.clone());
         self.entries.insert(
             id.clone(),
             MediaEntry {
                 path: canonical,
-                length: metadata.len(),
+                length,
             },
         );
         Ok(id)
@@ -196,12 +405,18 @@ impl MediaRegistry {
 
     /// Stop serving an id. Returns whether it was there.
     pub fn forget(&mut self, id: &str) -> bool {
-        self.entries.remove(id).is_some()
+        if let Some(entry) = self.entries.remove(id) {
+            self.path_to_id.remove(&entry.path);
+            true
+        } else {
+            false
+        }
     }
 
     /// Drop every registration. Called when playback ends, not between tracks.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.path_to_id.clear();
     }
 
     /// How many files are registered. For diagnostics, not for the UI.
@@ -214,24 +429,25 @@ impl MediaRegistry {
         self.entries.is_empty()
     }
 
-    /// Derive an unpredictable id from the session seed, the counter and the path.
-    ///
-    /// FNV-1a again rather than a hash crate, because the property wanted here is
-    /// *unpredictability given the seed*, not collision resistance — and the
-    /// counter makes a collision between two live entries impossible regardless.
-    fn mint(&mut self, path: &Path) -> String {
-        self.counter += 1;
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325 ^ self.seed;
-        for byte in path
-            .to_string_lossy()
-            .as_bytes()
-            .iter()
-            .chain(self.counter.to_le_bytes().iter())
-        {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    /// Mint a 128-bit OS-CSPRNG opaque id plus a monotonic counter.
+    fn mint(&mut self) -> Result<String, MediaError> {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).map_err(|_| {
+            MediaError::new(
+                RefusalKind::Tool,
+                "The operating system random generator is unavailable.",
+            )
+        })?;
+        self.counter = self.counter.wrapping_add(1);
+        let mut out = String::with_capacity(1 + 32 + 8);
+        out.push('m');
+        for byte in random {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "{byte:02x}");
         }
-        format!("m{:016x}{:08x}", hash, self.counter)
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{:08x}", self.counter as u32);
+        Ok(out)
     }
 }
 
@@ -268,8 +484,6 @@ mod tests {
         assert_eq!(registry.len(), 1);
     }
 
-    /// The property the whole design exists for: the renderer holds an id, and
-    /// an id cannot name a file that was not registered.
     #[test]
     fn an_unregistered_id_resolves_to_nothing() {
         let root = scratch("unknown");
@@ -295,8 +509,32 @@ mod tests {
         assert_eq!(registry.len(), 0, "a refused file must not be registered");
     }
 
-    /// The traversal a lexical check cannot see. This is the case that makes
-    /// canonicalising at registration worth the syscall.
+    #[test]
+    fn non_media_files_inside_a_granted_folder_cannot_be_registered() {
+        let root = scratch("non-media");
+        let env_file = write(&root, ".env", b"API_KEY=secret");
+        let key_file = write(&root, "id_rsa", b"PRIVATE KEY");
+        let txt_file = write(&root, "notes.txt", b"hello");
+        let sub_file = write(
+            &root,
+            "caption.srt",
+            b"1\n00:00:00,000 --> 00:00:01,000\nHi\n",
+        );
+
+        let mut registry = MediaRegistry::new();
+        registry.grant_root(&root).unwrap();
+
+        for secret in [&env_file, &key_file, &txt_file] {
+            let err = registry.register(secret).unwrap_err();
+            assert_eq!(
+                err.kind,
+                RefusalKind::Unsupported,
+                "{secret:?} must not be registerable from a folder root"
+            );
+        }
+        assert!(registry.register(&sub_file).is_ok());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_symlink_out_of_the_root_cannot_be_registered() {
@@ -313,15 +551,6 @@ mod tests {
         assert_eq!(err.kind, RefusalKind::Scope);
     }
 
-    /// A lexical `..` is refused, including when the target does not exist and
-    /// `canonicalize` therefore cannot be what saves us.
-    ///
-    /// It comes back as `Scope` rather than `Malformed`, and that collapse is
-    /// deliberate rather than incidental: [`MediaRegistry::register`] reports one
-    /// refusal for "outside every granted root" and for "no such file" alike,
-    /// because telling them apart would answer *does this path exist* for any
-    /// path a caller cares to name. The check is cheap to run and the answer is
-    /// not one this API owes anybody.
     #[test]
     fn a_relative_traversal_is_refused_without_revealing_whether_it_exists() {
         let root = scratch("dotdot");
@@ -338,17 +567,12 @@ mod tests {
         let absent = registry.register(&missing).unwrap_err();
 
         assert_eq!(outside.kind, RefusalKind::Scope);
-        assert_eq!(
-            outside.kind, absent.kind,
-            "a present-but-outside path and an absent one must be indistinguishable"
-        );
-        // …and the file that is genuinely inside still registers, so the
-        // collapse is not simply refusing everything.
+        assert_eq!(outside.kind, absent.kind);
         assert!(registry.register(&real).is_ok());
     }
 
     #[test]
-    fn registering_before_any_root_is_granted_is_refused() {
+    fn registering_before_any_root_is_refused() {
         let root = scratch("nogrant");
         let file = write(&root, "movie.mkv", b"x");
 
@@ -396,8 +620,6 @@ mod tests {
         assert!(registry.roots().is_empty());
     }
 
-    /// A file inside a granted tree stays reachable through the root it is
-    /// actually under, whichever order the roots were granted in.
     #[test]
     fn a_file_may_be_registered_through_any_granted_root() {
         let outer = scratch("nested-outer");
@@ -420,8 +642,28 @@ mod tests {
         assert_eq!(registry.roots().len(), 1);
     }
 
-    /// Two reads of the same file must not become two entries with two lives —
-    /// a file can be playing while it is also being thumbnailed.
+    #[test]
+    fn revoking_a_root_or_file_drops_active_registrations() {
+        let root = scratch("revoke");
+        let file = write(&root, "movie.mkv", b"x");
+        let sub = write(&root, "movie.srt", b"1\n");
+
+        let mut registry = MediaRegistry::new();
+        registry.grant_root(&root).unwrap();
+        let id = registry.register(&file).unwrap();
+        assert!(registry.revoke_root(&root));
+        assert!(registry.resolve(&id).is_none());
+        assert!(registry.register(&file).is_err());
+
+        registry.grant_file(&file).unwrap();
+        let file_id = registry.register(&file).unwrap();
+        let sub_id = registry.register(&sub).unwrap();
+        assert!(registry.revoke_file(&file));
+        assert!(registry.resolve(&file_id).is_none());
+        assert!(registry.resolve(&sub_id).is_none());
+        assert!(registry.register(&sub).is_err());
+    }
+
     #[test]
     fn registering_the_same_file_twice_returns_the_same_id() {
         let root = scratch("stable");
@@ -436,10 +678,8 @@ mod tests {
         assert_eq!(registry.len(), 1);
     }
 
-    /// Two different files must not collide, and the id must not be a
-    /// predictable sequence — see the module header for what that is worth.
     #[test]
-    fn ids_are_distinct_and_not_sequential() {
+    fn ids_are_distinct_csprng_tokens_and_not_sequential() {
         let root = scratch("ids");
         let a = write(&root, "a.mkv", b"x");
         let b = write(&root, "b.mkv", b"x");
@@ -452,14 +692,13 @@ mod tests {
         );
 
         assert_ne!(id_a, id_b);
-        assert!(
-            !id_a.chars().all(|c| c.is_ascii_digit()),
-            "an id should not be a counter"
-        );
+        assert_eq!(id_a.len(), 41);
+        assert!(id_a.starts_with('m'));
+        assert!(id_a[1..]
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     }
 
-    /// The same path in two sessions must not mint the same id: a handle that
-    /// outlives its session is one that could be replayed against a later one.
     #[test]
     fn ids_differ_between_sessions() {
         let root = scratch("sessions");
@@ -487,10 +726,7 @@ mod tests {
 
         assert!(registry.forget(&id));
         assert!(registry.resolve(&id).is_none());
-        assert!(
-            !registry.forget(&id),
-            "forgetting twice reports that it was already gone"
-        );
+        assert!(!registry.forget(&id));
     }
 
     #[test]
@@ -505,13 +741,10 @@ mod tests {
         registry.clear();
         assert!(registry.is_empty());
         assert!(registry.resolve("anything").is_none());
-        // The grant survives: it came from a user gesture, not from playback.
         assert_eq!(registry.roots().len(), 1);
         assert!(registry.register(&file).is_ok());
     }
 
-    /// A refusal must not put the path in the message — § 53 and § 88 both apply
-    /// to the one string that reliably reaches a log and a bug report.
     #[test]
     fn a_refusal_names_no_path() {
         let root = scratch("redact");

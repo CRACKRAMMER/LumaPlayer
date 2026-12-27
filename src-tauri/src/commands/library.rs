@@ -16,20 +16,19 @@
 //!
 //! ## What a grant is
 //!
-//! A grant is a directory the registry will read from, for the life of the
-//! running process. It is not persisted: the next launch starts with none, and
-//! the application asks again. § 88 is the reason — a remembered grant is a
-//! file recording which of the user's folders Luma can read, kept for no
-//! benefit that reopening the folder does not provide.
+//! Folder selection allows media below that root. Individual opens grant only
+//! the selected files and adjacent subtitles. GrantStore handles the opt-out
+//! and checks any remembered paths again at startup.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
+use tauri::Manager;
 
 use luma_media::error::{MediaError, RefusalKind};
-use luma_media::redact::redact_path;
 
+use crate::grants::GrantedStateReport;
 use crate::state::AppState;
 
 /// The most entries a single directory walk will return.
@@ -70,6 +69,9 @@ pub struct OpenedMedia {
     pub name: String,
     /// Size in bytes.
     pub size: u64,
+    /// Authenticated loopback HTTP Range streaming URL when active.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_url: Option<String>,
 }
 
 /// One file found by a walk.
@@ -84,6 +86,7 @@ pub struct FoundFile {
     pub size: u64,
     /// Last modification time, in milliseconds since the Unix epoch, or `None`
     /// if the filesystem would not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub modified_ms: Option<u64>,
 }
 
@@ -113,6 +116,10 @@ pub struct PickFolderArgs {
     /// on it.
     #[serde(default)]
     pub title: Option<String>,
+    /// On a retry, restrict the selection to ancestors of the requested path.
+    /// This is compared lexically and never opened or granted by itself.
+    #[serde(default)]
+    pub required: Option<PathBuf>,
 }
 
 /// Ask the user for a folder, and grant it.
@@ -122,7 +129,6 @@ pub struct PickFolderArgs {
 #[tauri::command]
 pub async fn pick_and_grant_folder(
     app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
     request: PickFolderArgs,
 ) -> Result<Option<GrantedFolder>, MediaError> {
     let picked = blocking_folder_pick(&app, request.title).await?;
@@ -130,13 +136,49 @@ pub async fn pick_and_grant_folder(
         return Ok(None);
     };
 
-    let mut registry = state.registry.lock().map_err(|_| {
-        MediaError::new(
-            RefusalKind::Tool,
-            "The media registry is unavailable, so nothing can be granted.",
-        )
-    })?;
-    let canonical = registry.grant_root(&path)?;
+    let canonical = tauri::async_runtime::spawn_blocking(move || {
+        let canonical = std::fs::canonicalize(&path).map_err(|_| {
+            MediaError::new(
+                RefusalKind::Scope,
+                "That folder could not be opened, so nothing under it can be granted.",
+            )
+            .with_subject(luma_media::redact::redact_path(&path.to_string_lossy()))
+        })?;
+        if !canonical.is_dir() {
+            return Err(MediaError::new(
+                RefusalKind::Scope,
+                "Only a folder can be granted; a single file is registered on its own.",
+            )
+            .with_subject(luma_media::redact::redact_path(
+                &canonical.to_string_lossy(),
+            )));
+        }
+        if request
+            .required
+            .as_ref()
+            .is_some_and(|target| !target.starts_with(&canonical))
+        {
+            return Ok(None);
+        }
+        let state = app.state::<AppState>();
+        let _change = state.grant_change.lock().map_err(grant_error)?;
+        {
+            let mut registry = state.registry.write().map_err(|_| {
+                MediaError::new(
+                    RefusalKind::Tool,
+                    "The media registry is unavailable, so nothing can be granted.",
+                )
+            })?;
+            registry.grant_canonical_root(canonical.clone());
+        }
+        state.grants.record_folder(&canonical);
+        Ok(Some(canonical))
+    })
+    .await
+    .map_err(|_| MediaError::new(RefusalKind::Tool, "That folder could not be checked."))??;
+    let Some(canonical) = canonical else {
+        return Ok(None);
+    };
 
     Ok(Some(GrantedFolder {
         name: file_name_of(&canonical),
@@ -165,48 +207,35 @@ pub async fn pick_and_grant_folder(
 #[tauri::command]
 pub async fn pick_and_open_files(
     app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
     request: OpenFilesArgs,
 ) -> Result<Vec<OpenedMedia>, MediaError> {
+    const MAX_FILTERS: usize = 32;
     let filters = request
         .filters
         .iter()
+        .take(MAX_FILTERS)
         .filter_map(FilterArg::canonical)
         .collect::<Vec<_>>();
-    let picked = blocking_file_pick(&app, filters, request.multiple).await?;
+    let picked = blocking_file_pick(&app, request.title, filters, request.multiple).await?;
     let Some(paths) = picked else {
         return Ok(Vec::new());
     };
-    Ok(open_paths(&state, paths))
+    tauri::async_runtime::spawn_blocking(move || open_paths(&app.state::<AppState>(), paths))
+        .await
+        .map_err(|_| MediaError::new(RefusalKind::Tool, "Could not open selected files."))
 }
 
 /// Arguments for [`pick_and_open_files`].
-///
-/// No `Default`, deliberately: the derived one would set `multiple` to `false`
-/// while the wire default is `true`, and two defaults that disagree is how a
-/// caller ends up with the one it did not read.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenFilesArgs {
-    /// One entry per filter the dialog should offer, in order.
-    ///
-    /// A list rather than one flat extension list because the two are not the
-    /// same request: several filters put a chooser in the native dialog — "Video
-    /// files / Audio files / All supported" — and merging them into one leaves
-    /// the user scrolling past every audio extension to find a film. A caller
-    /// that wants one merged list sends one filter containing everything, which
-    /// is what `@luma/platform`'s desktop adapter does when the app gave it no
-    /// preferences of its own.
+    /// Optional window title for the native file picker.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// File-type filters presented by the native dialog.
     #[serde(default)]
     pub filters: Vec<FilterArg>,
-    /// Whether more than one file may be chosen.
-    ///
-    /// Defaults to `true` — what this command did before the field existed, so a
-    /// caller that does not send it is not silently downgraded to single
-    /// selection. The renderer always sends it, because the contract's own
-    /// default is the opposite (`PickFilesOptions.multiple`, `false`) and a
-    /// Rust-side default that disagreed with the contract would be a trap for
-    /// the next caller.
+    /// Whether the user may select more than one file.
     #[serde(default = "default_true")]
     pub multiple: bool,
 }
@@ -322,39 +351,38 @@ pub fn take_startup_media(startup: tauri::State<'_, StartupMedia>) -> Vec<Opened
 /// and the arguments are read at startup, both on this side, and what crosses
 /// into the renderer is the ids.
 ///
-/// ## Why the parent directory is granted
+/// ## Access scope
 ///
-/// The registry grants directories, not files, so opening one file means
-/// granting the folder it lives in. That is also what makes the case next to it
-/// work: a `.srt` sitting beside the `.mkv` is readable without a second
-/// gesture, which is the thing that would otherwise fail later and look like a
-/// bug in the subtitle loader.
-///
-/// It does not widen anything the user did not already offer. The gesture — a
-/// drop, a dialog, a command line — is the grant, and a person who drags a film
-/// onto a player has said "this film".
-///
-/// Failures are skipped rather than aborting the batch. A drop of five files
-/// where one is a directory the user cannot read should still open the other
-/// four, and the caller reports what it got.
+/// Validates each entry is a regular file first and grants only that exact
+/// canonical file (plus non-recursive sidecar subtitles in its immediate
+/// directory), never granting the parent directory tree recursively.
 pub fn open_paths(state: &AppState, paths: Vec<PathBuf>) -> Vec<OpenedMedia> {
-    let mut opened = Vec::new();
-    for path in paths {
-        let Some(parent) = path.parent() else {
-            continue;
-        };
-        let granted = state
-            .registry
-            .lock()
-            .map(|mut registry| registry.grant_root(parent).is_ok())
-            .unwrap_or(false);
-        if !granted {
-            continue;
+    let files = paths
+        .into_iter()
+        .filter_map(|path| {
+            let canonical = std::fs::canonicalize(path).ok()?;
+            let meta = std::fs::metadata(&canonical).ok()?;
+            meta.is_file().then_some((canonical, meta.len()))
+        })
+        .collect::<Vec<_>>();
+    let Ok(_change) = state.grant_change.lock() else {
+        return Vec::new();
+    };
+    let mut opened = Vec::with_capacity(files.len());
+    let mut granted = Vec::with_capacity(files.len());
+    for (canonical, size) in files {
+        {
+            let Ok(mut registry) = state.registry.write() else {
+                continue;
+            };
+            registry.grant_canonical_file(canonical.clone());
         }
-        if let Ok(media) = open_one(state, &path) {
+        granted.push(canonical.clone());
+        if let Ok(media) = open_one_canonical(state, canonical, size) {
             opened.push(media);
         }
     }
+    state.grants.record_files(&granted);
     opened
 }
 
@@ -400,11 +428,16 @@ where
 /// Not callable with an arbitrary path from the renderer: registration refuses
 /// anything outside a granted root, and a root only ever comes from a dialog.
 #[tauri::command]
-pub fn register_media(
-    state: tauri::State<'_, AppState>,
+pub async fn register_media(
+    app: tauri::AppHandle,
     request: RegisterArgs,
 ) -> Result<OpenedMedia, MediaError> {
-    open_one(&state, Path::new(&request.path))
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        open_one(&state, Path::new(&request.path))
+    })
+    .await
+    .map_err(|_| MediaError::new(RefusalKind::Tool, "Could not register media."))?
 }
 
 /// Stop serving one file. Returns whether it was open.
@@ -412,7 +445,7 @@ pub fn register_media(
 pub fn close_media(state: tauri::State<'_, AppState>, request: CloseArgs) -> bool {
     state
         .registry
-        .lock()
+        .write()
         .map(|mut registry| registry.forget(&request.id))
         .unwrap_or(false)
 }
@@ -444,6 +477,126 @@ pub fn granted_folders(state: tauri::State<'_, AppState>) -> Vec<GrantedFolder> 
         .collect()
 }
 
+/// Persisted grant status (folders + recent single files + privacy setting).
+#[tauri::command]
+pub async fn granted_state(app: tauri::AppHandle) -> Result<GrantedStateReport, MediaError> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().grants.report())
+        .await
+        .map_err(|_| MediaError::new(RefusalKind::Tool, "Could not read granted state."))
+}
+
+/// Arguments for revoking a single granted folder or file path.
+#[derive(Debug, Deserialize)]
+pub struct RevokePathArgs {
+    /// Canonical path to revoke.
+    pub path: String,
+}
+
+fn grant_error<E>(_: E) -> MediaError {
+    MediaError::new(RefusalKind::Tool, "Could not update file access settings.")
+}
+
+async fn revoke_grant(
+    app: tauri::AppHandle,
+    request: RevokePathArgs,
+    folder: bool,
+) -> Result<bool, MediaError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let target = PathBuf::from(request.path);
+        let _change = state.grant_change.lock().map_err(grant_error)?;
+        let removed_disk = state.grants.remove(&target, folder).map_err(grant_error)?;
+        let mut registry = state.registry.write().map_err(grant_error)?;
+        let removed_reg = if folder {
+            registry.revoke_root(&target)
+        } else {
+            registry.revoke_file(&target)
+        };
+        Ok(removed_reg || removed_disk)
+    })
+    .await
+    .map_err(grant_error)?
+}
+
+/// Revoke access to a previously granted library folder.
+#[tauri::command]
+pub async fn revoke_granted_folder(
+    app: tauri::AppHandle,
+    request: RevokePathArgs,
+) -> Result<bool, MediaError> {
+    revoke_grant(app, request, true).await
+}
+
+/// Revoke access to a previously granted single file.
+#[tauri::command]
+pub async fn revoke_granted_file(
+    app: tauri::AppHandle,
+    request: RevokePathArgs,
+) -> Result<bool, MediaError> {
+    revoke_grant(app, request, false).await
+}
+
+/// Arguments for [`clear_persisted_grants`].
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearGrantsArgs {
+    /// Also revoke active in-memory grants immediately.
+    #[serde(default = "default_true")]
+    pub revoke_active: bool,
+}
+
+/// Clear all persisted folder and single-file grants (and optionally active
+/// in-memory grants).
+#[tauri::command]
+pub async fn clear_persisted_grants(
+    app: tauri::AppHandle,
+    request: Option<ClearGrantsArgs>,
+) -> Result<(), MediaError> {
+    let revoke_active = request.map(|r| r.revoke_active).unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _change = state.grant_change.lock().map_err(grant_error)?;
+        state.grants.clear().map_err(grant_error)?;
+        if revoke_active {
+            state
+                .registry
+                .write()
+                .map_err(grant_error)?
+                .clear_all_grants();
+        }
+        Ok(())
+    })
+    .await
+    .map_err(grant_error)?
+}
+
+/// Arguments for [`set_persist_grants`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetPersistGrantsArgs {
+    /// Whether desktop folder and single-file grants persist across launches.
+    pub enabled: bool,
+}
+
+/// Disabling replaces the saved paths with a path-free opt-out.
+#[tauri::command]
+pub async fn set_persist_grants(
+    app: tauri::AppHandle,
+    request: SetPersistGrantsArgs,
+) -> Result<GrantedStateReport, MediaError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _change = state.grant_change.lock().map_err(grant_error)?;
+        state
+            .grants
+            .set_persist_grants(request.enabled)
+            .map_err(grant_error)?;
+        Ok(state.grants.report())
+    })
+    .await
+    .map_err(grant_error)?
+}
+
 /// Arguments for [`list_media_files`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -472,37 +625,32 @@ fn default_true() -> bool {
     true
 }
 
-/// List the media files under a folder the user granted.
+/// List the media files under a folder the user explicitly granted.
 #[tauri::command]
-pub fn list_media_files(
+pub async fn list_media_files(
     state: tauri::State<'_, AppState>,
     request: WalkArgs,
 ) -> Result<WalkResult, MediaError> {
-    let root = PathBuf::from(&request.root);
-
-    // The check that makes this command safe to expose. Without it the renderer
-    // could walk `/` and read back the shape of the user's whole disk.
-    if !state.is_within_granted_root(&root) {
-        return Err(MediaError::new(
-            RefusalKind::Scope,
-            "That folder has not been opened, so it cannot be listed.",
-        )
-        .with_subject(redact_path(&request.root)));
-    }
-
+    let canonical_root = state.resolve_within_granted_folder(&PathBuf::from(&request.root))?;
     let extensions = canonical_extensions(&request.extensions);
-    let mut walk = Walk {
-        files: Vec::new(),
-        truncated: false,
-        unreadable: Vec::new(),
-    };
-    walk.directory(&root, &extensions, request.recursive, 0);
+    let recursive = request.recursive;
 
-    Ok(WalkResult {
-        files: walk.files,
-        truncated: walk.truncated,
-        unreadable: walk.unreadable,
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut walk = Walk {
+            files: Vec::new(),
+            truncated: false,
+            unreadable: Vec::new(),
+        };
+        walk.directory(&canonical_root, &extensions, recursive, 0);
+
+        WalkResult {
+            files: walk.files,
+            truncated: walk.truncated,
+            unreadable: walk.unreadable,
+        }
     })
+    .await
+    .map_err(|_| MediaError::new(RefusalKind::Tool, "The folder scan stopped unexpectedly."))
 }
 
 /// The accepted extensions, normalised, de-duplicated and bounded.
@@ -525,9 +673,11 @@ pub fn list_media_files(
 /// user would report.
 fn canonical_extensions(requested: &[String]) -> Vec<String> {
     const MAX_EXTENSION_CHARS: usize = 12;
+    const MAX_EXTENSION_COUNT: usize = 128;
     let mut seen = std::collections::HashSet::new();
     requested
         .iter()
+        .take(MAX_EXTENSION_COUNT)
         .map(|extension| extension.trim_start_matches('.').to_ascii_lowercase())
         .filter(|extension| {
             !extension.is_empty()
@@ -577,6 +727,13 @@ impl Walk {
             };
             let path = entry.path();
 
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // Skip hidden dotfiles and hidden directories (`.git`, `.Trash-1000`,
+            // `.cache`, `.DS_Store`, `.nomedia`) before descending or stat'ing.
+            if name.starts_with('.') {
+                continue;
+            }
+
             if file_type.is_dir() {
                 if recursive {
                     self.directory(&path, extensions, recursive, depth + 1);
@@ -590,14 +747,7 @@ impl Walk {
                 continue;
             }
 
-            let name = entry.file_name().to_string_lossy().into_owned();
             if !has_extension(&name, extensions) {
-                continue;
-            }
-            // A dotfile is not media. `.DS_Store`, `.nomedia` and the thumbnails
-            // a phone writes are all files with plausible extensions and no
-            // content.
-            if name.starts_with('.') {
                 continue;
             }
 
@@ -618,37 +768,62 @@ impl Walk {
     }
 }
 
-/// Whether a file name ends in one of the accepted extensions.
-///
-/// Compared against the suffix rather than the `Path::extension`, because
-/// `Path::extension` splits at the last dot and a name like
-/// `movie.2024.mkv` would be handled the same way either way — but a name with
-/// no dot at all has no extension, whereas a suffix comparison correctly finds
-/// nothing. The two agree here; the suffix form is used because it is the one
-/// that cannot be surprised by a trailing dot.
+/// Whether a file name ends in one of the accepted extensions without
+/// allocating per file or per extension.
 fn has_extension(name: &str, extensions: &[String]) -> bool {
-    let lower = name.to_ascii_lowercase();
+    let Some(ext) = Path::new(name).extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
     extensions
         .iter()
-        .any(|extension| lower.ends_with(&format!(".{extension}")))
+        .any(|candidate| ext.eq_ignore_ascii_case(candidate))
 }
 
-/// Open one file and describe it.
+/// Open one file and describe it, performing filesystem syscalls outside the
+/// registry write lock.
 fn open_one(state: &AppState, path: &Path) -> Result<OpenedMedia, MediaError> {
-    let mut registry = state
-        .registry
-        .lock()
-        .map_err(|_| MediaError::new(RefusalKind::Tool, "The media registry is unavailable."))?;
-    let id = registry.register(path)?;
-    let entry = registry
-        .resolve(&id)
-        .expect("register returned an id it had just stored");
+    let canonical = std::fs::canonicalize(path).map_err(|_| {
+        MediaError::new(
+            RefusalKind::Scope,
+            "That file is outside the folders this session was granted access to.",
+        )
+        .with_subject(luma_media::redact::redact_path(&path.to_string_lossy()))
+    })?;
+    let meta = std::fs::metadata(&canonical).map_err(|_| {
+        MediaError::new(RefusalKind::Malformed, "The file could not be read.").with_subject(
+            luma_media::redact::redact_path(&canonical.to_string_lossy()),
+        )
+    })?;
+    if !meta.is_file() {
+        return Err(MediaError::new(
+            RefusalKind::Malformed,
+            "Only a file can be streamed. A folder has no bytes.",
+        )
+        .with_subject(luma_media::redact::redact_path(
+            &canonical.to_string_lossy(),
+        )));
+    }
+    open_one_canonical(state, canonical, meta.len())
+}
 
+fn open_one_canonical(
+    state: &AppState,
+    canonical: PathBuf,
+    size: u64,
+) -> Result<OpenedMedia, MediaError> {
+    let id = {
+        let mut registry = state.registry.write().map_err(|_| {
+            MediaError::new(RefusalKind::Tool, "The media registry is unavailable.")
+        })?;
+        registry.register_canonical(canonical.clone(), size)?
+    };
+    let stream_url = state.stream_url_for(&id);
     Ok(OpenedMedia {
         id,
-        path: entry.path.to_string_lossy().into_owned(),
-        name: file_name_of(&entry.path),
-        size: entry.length,
+        path: canonical.to_string_lossy().into_owned(),
+        name: file_name_of(&canonical),
+        size,
+        stream_url,
     })
 }
 
@@ -721,6 +896,7 @@ async fn blocking_folder_pick(
 /// `Vec<PathBuf>` so the caller does not have to know which one ran.
 async fn blocking_file_pick(
     app: &tauri::AppHandle,
+    title: Option<String>,
     filters: Vec<(String, Vec<String>)>,
     multiple: bool,
 ) -> Result<Option<Vec<PathBuf>>, MediaError> {
@@ -730,6 +906,9 @@ async fn blocking_file_pick(
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut builder = app.dialog().file();
+        if let Some(title) = title.as_deref().filter(|value| !value.trim().is_empty()) {
+            builder = builder.set_title(title);
+        }
         for (description, extensions) in &filters {
             let patterns: Vec<&str> = extensions.iter().map(String::as_str).collect();
             builder = builder.add_filter(description, &patterns);
@@ -1026,7 +1205,7 @@ mod tests {
     }
 
     /// The sibling case: opening a film makes the subtitle next to it readable,
-    /// which is the reason the parent directory is granted rather than the file.
+    /// without granting the rest of its parent directory.
     #[test]
     fn a_file_beside_an_opened_one_is_readable() {
         let base = scratch("sibling");
@@ -1043,6 +1222,13 @@ mod tests {
         assert!(state
             .resolve_media(&open_one(&state, &subtitle).unwrap().id)
             .is_ok());
+
+        // Non-subtitle files beside the opened film must NOT become readable,
+        // and dropping a directory must never grant its parent.
+        let secret = media.join(".env");
+        std::fs::write(&secret, b"SECRET=1").unwrap();
+        assert!(open_one(&state, &secret).is_err());
+        assert!(state.user_granted_roots().is_empty());
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1146,6 +1332,7 @@ mod tests {
             path: "/movie.mp4".into(),
             name: "movie.mp4".into(),
             size: 1,
+            stream_url: None,
         };
         assert!(startup.receive(vec![file.clone()]).is_none());
         assert_eq!(startup.take().len(), 1);

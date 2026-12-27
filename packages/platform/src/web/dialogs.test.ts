@@ -266,7 +266,8 @@ describe("saveText", () => {
     expect(await dialogs.saveText({ suggestedName: "a.m3u", text: "x" })).toBe(false);
   });
 
-  it("falls back to a download anchor, which cannot report failure", async () => {
+  it("falls back to a download anchor, sanitises the filename and defers revocation", async () => {
+    vi.useFakeTimers();
     const anchors: HTMLAnchorElement[] = [];
     const createElement = document.createElement.bind(document);
     vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
@@ -279,21 +280,19 @@ describe("saveText", () => {
 
     try {
       const dialogs = new WebDialogAdapter({ fs: {}, doc: document });
-      // `true` is optimistic and cannot be otherwise: the browser gives no
-      // completion signal for a download, which is why a caller that needs to
-      // know the file landed must use the picker path above.
-      expect(await dialogs.saveText({ suggestedName: "Mix.m3u", text: "#EXTM3U" })).toBe(true);
+      expect(await dialogs.saveText({ suggestedName: "Mix 15:45.m3u", text: "#EXTM3U" })).toBe(true);
 
       const anchor = anchors[0];
-      expect(anchor?.download).toBe("Mix.m3u");
+      expect(anchor?.download).toBe("Mix 15-45.m3u");
       expect(anchor?.rel).toBe("noopener");
       expect(anchor?.href.startsWith("blob:")).toBe(true);
       expect(clicked).toHaveBeenCalledTimes(1);
-      // Released immediately: the browser has taken the blob by the time
-      // `click()` returns, and holding the URL would leak the document for as
-      // long as the tab lives.
+      // Deferred so async browser downloads finish reading before revocation.
+      expect(revoked).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60_000);
       expect(revoked).toHaveBeenCalledWith(anchor?.href);
     } finally {
+      vi.useRealTimers();
       vi.restoreAllMocks();
     }
   });

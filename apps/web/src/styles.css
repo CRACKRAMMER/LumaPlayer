@@ -1,2 +1,67 @@
 @import "@luma/media-ui/styles.css";
 @import "./player-screen.css";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+
+  html[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  html[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  html,
+  body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-text);
+  }
+
+  /* Slim, theme-aware scrollbars using standard CSS properties first. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
+
+  @supports not (scrollbar-color: auto) {
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background-color: var(--color-border-strong);
+      border-radius: 9999px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background-color: var(--color-text-subtle);
+    }
+  }
+}
+
+/* Off-screen layout/paint deferral for large library grids and lists. */
+.luma-cv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 230px;
+}
+
+.luma-cv-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 62px;
+}

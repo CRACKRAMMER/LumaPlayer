@@ -151,7 +151,7 @@ describe("PlayPauseButton", () => {
     expect(spinner(button("Pause"))).toBeNull();
   });
 
-  it("reads Play during a seek, with the spinner explaining the wait", async () => {
+  it("keeps Pause active when seeking from playback and lets the user pause mid-seek", async () => {
     const player = createTestPlayer({ seekMode: "deferred" });
     renderInPlayer(<PlayPauseButton />, player.controller);
     await act(async () => {
@@ -163,11 +163,27 @@ describe("PlayPauseButton", () => {
     });
     expect(statusOf(player)).toBe("seeking");
 
-    // `isActive` is false for `seeking`, and the label is derived from the same
-    // predicate `togglePlay` dispatches on — so the button cannot offer an
-    // action it would not take. The spinner is what tells the user it is busy.
+    // Seeking while playing intends to resume playback once the seek lands, so
+    // the button stays Pause (and Space/click pauses instead of calling play).
+    expect(button("Pause")).toBeEnabled();
+    expect(spinner(button("Pause"))).toBeNull();
+
+    await click(button("Pause"));
+    expect(player.engine.calls.pause).toBe(1);
     expect(button("Play")).toBeEnabled();
     expect(spinner(button("Play"))).not.toBeNull();
+  });
+
+  it("releases focus on pointer click so Space keeps toggling playback", async () => {
+    const player = createTestPlayer();
+    renderInPlayer(<MuteButton />, player.controller);
+    await act(async () => {
+      await openMedia(player, { autoplay: true });
+    });
+
+    const mute = button("Mute");
+    await click(mute);
+    expect(document.activeElement).not.toBe(mute);
   });
 
   it("offers Play again after the media ended, and playing restarts it", async () => {

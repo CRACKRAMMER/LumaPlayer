@@ -207,13 +207,9 @@ export function decideRetry(input: RetryInput): RetryDecision {
   // `maxAttempts: 1`.
   const forced = policy.extraRetryableKinds?.includes(mediaError.kind) ?? false;
   if (mediaError.kind === "unknown") {
-    // Judged by the policy rather than by the taxonomy, and therefore *before*
-    // the generic verdict below: media-core marks `unknown` as not retryable, so
-    // reading that first would refuse every unclassified error and leave
-    // `retryableUnknownErrors` with no effect whatsoever. An option that is
-    // documented and inert is worse than no option, because a caller sets it,
-    // believes it, and gets the opposite of what it says.
-    if (!forced && !policy.retryableUnknownErrors) {
+    // Allow explicit `{ retryable: true }` overrides (e.g., Desktop IPC timeouts
+    // mapped to `unknown` with `retryable: true`) alongside `retryableUnknownErrors`.
+    if (!forced && !policy.retryableUnknownErrors && !isRetryable(mediaError)) {
       return no(
         "unclassified",
         job,

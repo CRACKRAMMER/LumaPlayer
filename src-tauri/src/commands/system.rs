@@ -17,27 +17,21 @@
 //! There is no `shell_open(program, args)` here and there must not be. A command
 //! that takes a program name is a command that runs one, and the guard against
 //! that is not a blocklist of dangerous programs — it is not having the command.
-//! [`open_external`] opens a URL in the user's browser through the opener plugin,
+//! [`open_external`] opens a URL in the user's browser through the desktop,
 //! which is a fixed operation on a validated scheme; [`reveal_in_file_manager`]
 //! shows a file the user already opened, in a file manager that was chosen by
 //! the desktop environment rather than by the request.
 //!
-//! ## Why the plugin's own JS API is turned off
-//!
-//! `tauri-plugin-opener` can inject a script that intercepts `<a target="_blank">`
-//! and hands the href to the OS. That would be a path from page content to an OS
-//! launch that never passes through this file. Luma disables it
-//! (`open_js_links_on_click(false)` in `lib.rs`) so that every external launch is
-//! one of the two functions below, each with its guard visible above the call.
 
 use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use super::desktop_open;
 use luma_media::error::{MediaError, RefusalKind};
 use luma_media::path::assert_revealable_path;
+#[cfg(test)]
 use luma_media::url::assert_openable_external;
-use tauri_plugin_opener::OpenerExt;
 
 use crate::state::AppState;
 
@@ -52,11 +46,14 @@ use crate::state::AppState;
 /// `javascript:`, `file:`, `data:` and every platform's own scheme are refused
 /// before the operating system sees them.
 #[tauri::command]
-pub fn open_external(app: tauri::AppHandle, request: OpenExternalArgs) -> Result<(), MediaError> {
-    assert_openable_external(&request.url)?;
-    app.opener()
-        .open_url(request.url, None::<&str>)
-        .map_err(|_| MediaError::new(RefusalKind::Tool, "The browser could not be opened."))
+pub async fn open_external(request: OpenExternalArgs) -> Result<(), MediaError> {
+    let url = luma_media::url::validate_openable_external(&request.url)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        desktop_open::link(&url)
+            .map_err(|_| MediaError::new(RefusalKind::Tool, "The browser could not be opened."))
+    })
+    .await
+    .map_err(|_| MediaError::new(RefusalKind::Tool, "The browser could not be opened."))?
 }
 
 /// Show a file in the desktop's file manager.
@@ -80,25 +77,22 @@ pub fn open_external(app: tauri::AppHandle, request: OpenExternalArgs) -> Result
 /// at the renderer's request, and the gate is the same one everything else uses
 /// because that is the gate that has been thought about.
 #[tauri::command]
-pub fn reveal_in_file_manager(
-    app: tauri::AppHandle,
+pub async fn reveal_in_file_manager(
     state: tauri::State<'_, AppState>,
     request: RevealArgs,
 ) -> Result<(), MediaError> {
     let location = assert_revealable_path(&request.path)?;
+    let canonical = state.resolve_within_granted_root(&PathBuf::from(location))?;
+    let subject = luma_media::redact::redact_path(&canonical.to_string_lossy());
 
-    if !state.is_within_granted_root(&PathBuf::from(location)) {
-        return Err(MediaError::new(
-            RefusalKind::Scope,
-            "That file is not in a folder this session has open.",
-        )
-        .with_subject(luma_media::redact::redact_path(location)));
-    }
-
-    app.opener().reveal_item_in_dir(location).map_err(|_| {
-        MediaError::new(RefusalKind::Tool, "The file manager could not be opened.")
-            .with_subject(luma_media::redact::redact_path(location))
+    tauri::async_runtime::spawn_blocking(move || {
+        desktop_open::reveal(&canonical).map_err(|_| {
+            MediaError::new(RefusalKind::Tool, "The file manager could not be opened.")
+                .with_subject(subject)
+        })
     })
+    .await
+    .map_err(|_| MediaError::new(RefusalKind::Tool, "The file manager could not be opened."))?
 }
 
 /// Arguments for [`open_external`].
@@ -148,6 +142,44 @@ pub fn home_directory(app: tauri::AppHandle) -> Option<String> {
         .home_dir()
         .ok()
         .map(|home| home.to_string_lossy().into_owned())
+}
+
+/// Query whether the main window is currently in native OS fullscreen.
+#[tauri::command]
+pub fn is_window_fullscreen(window: tauri::WebviewWindow) -> Result<bool, MediaError> {
+    window.is_fullscreen().map_err(|_| {
+        MediaError::new(
+            RefusalKind::Tool,
+            "Could not read the window fullscreen state.",
+        )
+    })
+}
+
+/// Enter or exit native OS fullscreen on the main window.
+///
+/// Used when native `libmpv` rendering is active so `GtkGLArea` fills the
+/// display underneath the transparent WebView instead of DOM `:fullscreen::backdrop`
+/// obscuring the OpenGL surface.
+#[tauri::command]
+pub fn set_window_fullscreen(
+    window: tauri::WebviewWindow,
+    fullscreen: bool,
+) -> Result<(), MediaError> {
+    #[cfg(mobile)]
+    {
+        let _ = (window, fullscreen);
+        Err(MediaError::new(
+            RefusalKind::Unsupported,
+            "Use the mobile player's fullscreen control.",
+        ))
+    }
+    #[cfg(desktop)]
+    window.set_fullscreen(fullscreen).map_err(|_| {
+        MediaError::new(
+            RefusalKind::Tool,
+            "Could not change the window fullscreen state.",
+        )
+    })
 }
 
 /// What this platform is, for the UI to branch on.

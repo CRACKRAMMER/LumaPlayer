@@ -83,9 +83,30 @@ export class DesktopProber implements ProberPort {
     }
 
     // No container hint: `probeFromFfprobe` derives it, and passing one from
-    // here would be a second answer to the same question.
-    return probeFromFfprobe(raw, filename, partial);
+    // here would be a second answer to the same question. Preserve the walk's
+    // `size` and `modifiedAt` fingerprint so incremental scanning can recognise
+    // unchanged files on subsequent passes.
+    return withSourceFileFacts(probeFromFfprobe(raw, filename, partial), source);
   }
+}
+
+function withSourceFileFacts(result: ProbeResult, source: LibrarySource): ProbeResult {
+  const size = result.info.file.size ?? source.size;
+  const modifiedAt = result.info.file.modifiedAt ?? source.modifiedAt;
+  if (size === result.info.file.size && modifiedAt === result.info.file.modifiedAt) {
+    return result;
+  }
+  return {
+    ...result,
+    info: {
+      ...result.info,
+      file: {
+        ...result.info.file,
+        ...(size === undefined ? {} : { size }),
+        ...(modifiedAt === undefined ? {} : { modifiedAt }),
+      },
+    },
+  };
 }
 
 /**

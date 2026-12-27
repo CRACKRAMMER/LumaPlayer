@@ -227,44 +227,44 @@ export function languageMatches(tag: string | undefined, preference: string): bo
   if (aBase === bBase) return true;
 
   // ISO 639-1 ↔ 639-2/B three-letter equivalence for the codes that matter.
-  const aNorm = ISO639_ALIASES[aBase] ?? aBase;
-  const bNorm = ISO639_ALIASES[bBase] ?? bBase;
+  const aNorm = ISO639_ALIASES.get(aBase) ?? aBase;
+  const bNorm = ISO639_ALIASES.get(bBase) ?? bBase;
   return aNorm === bNorm;
 }
 
-const ISO639_ALIASES: Record<string, string> = {
-  en: "eng",
-  ja: "jpn",
-  zh: "zho",
-  ko: "kor",
-  fr: "fra",
-  de: "deu",
-  es: "spa",
-  it: "ita",
-  pt: "por",
-  ru: "rus",
-  ar: "ara",
-  hi: "hin",
-  nl: "nld",
-  pl: "pol",
-  sv: "swe",
-  tr: "tur",
-  th: "tha",
-  vi: "vie",
-  uk: "ukr",
-  he: "heb",
+const ISO639_ALIASES = new Map<string, string>([
+  ["en", "eng"],
+  ["ja", "jpn"],
+  ["zh", "zho"],
+  ["ko", "kor"],
+  ["fr", "fra"],
+  ["de", "deu"],
+  ["es", "spa"],
+  ["it", "ita"],
+  ["pt", "por"],
+  ["ru", "rus"],
+  ["ar", "ara"],
+  ["hi", "hin"],
+  ["nl", "nld"],
+  ["pl", "pol"],
+  ["sv", "swe"],
+  ["tr", "tur"],
+  ["th", "tha"],
+  ["vi", "vie"],
+  ["uk", "ukr"],
+  ["he", "heb"],
   // Common three-letter spellings that are not the bibliographic code.
-  chi: "zho",
-  ger: "deu",
-  fre: "fra",
-  cze: "ces",
-  dut: "nld",
-  gre: "ell",
-  rum: "ron",
-  may: "msa",
-  wel: "cym",
-  per: "fas",
-};
+  ["chi", "zho"],
+  ["ger", "deu"],
+  ["fre", "fra"],
+  ["cze", "ces"],
+  ["dut", "nld"],
+  ["gre", "ell"],
+  ["rum", "ron"],
+  ["may", "msa"],
+  ["wel", "cym"],
+  ["per", "fas"],
+]);
 
 /** True when at least one playable video track exists. */
 export function hasVideo(tracks: MediaTracks): boolean {
@@ -322,42 +322,42 @@ export function deriveDynamicRange(
 }
 
 /** Map an ffprobe/container codec identifier onto a display name. */
-const CODEC_DISPLAY_NAMES: Record<string, string> = {
-  h264: "H.264",
-  avc1: "H.264",
-  hevc: "HEVC",
-  h265: "HEVC",
-  av1: "AV1",
-  vp8: "VP8",
-  vp9: "VP9",
-  mpeg4: "MPEG-4",
-  mpeg2video: "MPEG-2",
-  theora: "Theora",
-  aac: "AAC",
-  mp3: "MP3",
-  opus: "Opus",
-  vorbis: "Vorbis",
-  flac: "FLAC",
-  alac: "ALAC",
-  pcm_s16le: "PCM 16-bit",
-  pcm_s24le: "PCM 24-bit",
-  ac3: "AC-3",
-  eac3: "E-AC-3",
-  dts: "DTS",
-  truehd: "TrueHD",
-  subrip: "SubRip",
-  ass: "ASS",
-  ssa: "SSA",
-  mov_text: "WebVTT (mov_text)",
-  webvtt: "WebVTT",
-  hdmv_pgs_subtitle: "PGS",
-  dvd_subtitle: "VobSub",
-};
+const CODEC_DISPLAY_NAMES = new Map<string, string>([
+  ["h264", "H.264"],
+  ["avc1", "H.264"],
+  ["hevc", "HEVC"],
+  ["h265", "HEVC"],
+  ["av1", "AV1"],
+  ["vp8", "VP8"],
+  ["vp9", "VP9"],
+  ["mpeg4", "MPEG-4"],
+  ["mpeg2video", "MPEG-2"],
+  ["theora", "Theora"],
+  ["aac", "AAC"],
+  ["mp3", "MP3"],
+  ["opus", "Opus"],
+  ["vorbis", "Vorbis"],
+  ["flac", "FLAC"],
+  ["alac", "ALAC"],
+  ["pcm_s16le", "PCM 16-bit"],
+  ["pcm_s24le", "PCM 24-bit"],
+  ["ac3", "AC-3"],
+  ["eac3", "E-AC-3"],
+  ["dts", "DTS"],
+  ["truehd", "TrueHD"],
+  ["subrip", "SubRip"],
+  ["ass", "ASS"],
+  ["ssa", "SSA"],
+  ["mov_text", "WebVTT (mov_text)"],
+  ["webvtt", "WebVTT"],
+  ["hdmv_pgs_subtitle", "PGS"],
+  ["dvd_subtitle", "VobSub"],
+]);
 
 export function codecDisplayName(codecId: string | undefined): string | undefined {
   if (!codecId) return undefined;
   const key = codecId.toLowerCase();
-  return CODEC_DISPLAY_NAMES[key] ?? codecId.toUpperCase();
+  return CODEC_DISPLAY_NAMES.get(key) ?? codecId.toUpperCase();
 }
 
 /** Classify a subtitle codec identifier into a format Luma can reason about. */

@@ -65,6 +65,7 @@ import type { EnumeratorPort, ProberPort } from "@luma/library-core";
 import type { DialogContract } from "./contracts/dialogs";
 import type { DragDropContract } from "./contracts/drag-drop";
 import type { MediaToolName, MediaToolsContract, ProbeEngine } from "./contracts/media-tools";
+import type { MpvContract } from "./contracts/mpv";
 import type { StorageContract, StorageEstimate, StorageKind } from "./contracts/storage";
 import type { PlatformInfo, SystemContract } from "./contracts/system";
 
@@ -141,6 +142,61 @@ export interface PlatformDiagnostics {
     readonly estimate?: StorageEstimate;
   };
   readonly toolVersions: Partial<Record<MediaToolName, string>>;
+  /** Optional native desktop playback engine diagnostics (no paths — safe to copy). */
+  readonly nativeEngine?: {
+    readonly kind: "libmpv";
+    readonly available: boolean;
+    readonly version?: string;
+    readonly apiVersion?: string;
+    readonly renderReady: boolean;
+  };
+}
+
+/** Access state of a locally granted folder or a file under it. */
+export type FolderAccessState = "granted" | "prompt" | "denied" | "missing";
+
+/**
+ * Optional local-folder handle bridge for browser File System Access roots.
+ *
+ * Present on web adapters so the app can resolve `/@luma-fsa/...` library paths
+ * back to readable `File` blobs and offer one-click permission recovery after a
+ * page reload without branching on `platform.kind`.
+ */
+export interface GrantedFolderStatus {
+  readonly path: string;
+  readonly name: string;
+  readonly available: boolean;
+}
+
+export interface LocalFolderAccessContract {
+  /** Whether this runtime can persist directory handles/grants across reloads. */
+  readonly persistsHandles: boolean;
+  /** Resolves once any persisted directory handles/grants have hydrated into memory. */
+  ready(): Promise<void>;
+  /** Current permission state for a folder root or a file inside it. */
+  accessState(location: string): Promise<FolderAccessState>;
+  /** Prompt the user (from a gesture) to re-grant read access to a folder. */
+  requestAccess(location: string): Promise<boolean>;
+  /** Resolve a location under a granted web folder to a readable `File`. */
+  resolveFile(location: string): Promise<File | undefined>;
+  /** Forget a detached folder's handle/grant from memory and persistence. */
+  forget(location: string): Promise<void>;
+  /** Clear every persisted folder/file handle or grant (used by "Clear all data"). */
+  clearAll?(): Promise<void>;
+  /** List persisted/active granted folders with availability status (Desktop). */
+  listGranted?(): Promise<readonly GrantedFolderStatus[]>;
+  /** Whether persistent desktop folder/file grants are currently enabled. */
+  persistEnabled?(): Promise<boolean>;
+  /** Toggle desktop grant persistence (disabling removes grants from disk immediately). */
+  setPersistEnabled?(enabled: boolean): Promise<boolean>;
+  /** Persist a single browser `FileSystemFileHandle` and return its stable handle id. */
+  rememberFileHandle?(handle: import("@luma/media-core").FileSystemFileHandleLike): Promise<string | undefined>;
+  /** Resolve a persisted single browser file handle id back to a readable `File`. */
+  resolveFileHandle?(id: string): Promise<File | undefined>;
+  /** Query permission state of a persisted single browser file handle. */
+  fileHandleAccessState?(id: string): Promise<FolderAccessState>;
+  /** Request read permission for a persisted single browser file handle. */
+  requestFileHandleAccess?(id: string): Promise<boolean>;
 }
 
 export interface PlatformAdapter {
@@ -152,6 +208,15 @@ export interface PlatformAdapter {
   readonly system: SystemContract;
   readonly mediaTools: MediaToolsContract;
   readonly scanning: ScanningPorts;
+  /** A mobile host that implements immersive playback using its system bars.
+   * WebView's DOM fullscreen surface may be unavailable on embedded Android. */
+  readonly mobileWindow?: {
+    syncAppearance(dark: boolean, immersive: boolean): void;
+  };
+  /** Optional native `libmpv` decoding & rendering bridge on desktop builds. */
+  readonly mpv?: MpvContract;
+  /** Present when the platform resolves browser-scoped directory handles. */
+  readonly localFolders?: LocalFolderAccessContract;
   /** Copy Diagnostics. Safe to show and to paste (§ 八十五). */
   diagnostics(): Promise<PlatformDiagnostics>;
   /**

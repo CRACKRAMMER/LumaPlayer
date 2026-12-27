@@ -100,6 +100,8 @@
   /* Status */
   --color-accent: var(--color-accent);
   --color-accent-foreground: var(--color-accent-foreground);
+  --color-accent-solid: var(--color-accent-solid);
+  --color-accent-solid-foreground: var(--color-accent-solid-foreground);
   --color-danger: var(--color-danger);
   --color-danger-foreground: var(--color-danger-foreground);
   --color-warning: var(--color-warning);
@@ -116,4 +118,21 @@
   --radius-control: var(--radius-control);
   --radius-panel: var(--radius-panel);
   --radius-pill: var(--radius-pill);
+}
+
+@media (pointer: coarse) {
+  [data-slot="button"],
+  [data-slot="icon-button"],
+  [data-slot="select-trigger"] {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
 }

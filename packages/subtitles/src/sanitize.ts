@@ -313,51 +313,48 @@ export interface SanitizeOptions {
  * typographic characters, and an unknown entity is safer left literal (it stays
  * visible in the text) than mapped through a table nobody reviews.
  */
-const NAMED_ENTITIES: Readonly<Record<string, string>> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  // Written as escapes: an invisible character in source is unreviewable.
-  nbsp: "\u00A0",
-  hellip: "…",
-  mdash: "—",
-  ndash: "–",
-  laquo: "«",
-  raquo: "»",
-  ldquo: "“",
-  rdquo: "”",
-  lsquo: "‘",
-  rsquo: "’",
-  copy: "©",
-  reg: "®",
-  trade: "™",
-  deg: "°",
-  plusmn: "±",
-  middot: "·",
-  times: "×",
-  divide: "÷",
-  frac12: "½",
-  eacute: "é",
-  egrave: "è",
-  agrave: "à",
-  ccedil: "ç",
-  uuml: "ü",
-  ouml: "ö",
-  auml: "ä",
-  szlig: "ß",
-  ntilde: "ñ",
-  iexcl: "¡",
-  iquest: "¿",
-  // Arrows and bullets: WebVTT caption files use these for direction cues and
-  // for list-like lines far more often than their spelled-out equivalents.
-  larr: "←",
-  rarr: "→",
-  uarr: "↑",
-  darr: "↓",
-  bull: "•",
-};
+const NAMED_ENTITIES: ReadonlyMap<string, string> = new Map([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+  ["nbsp", "\u00A0"],
+  ["hellip", "…"],
+  ["mdash", "—"],
+  ["ndash", "–"],
+  ["laquo", "«"],
+  ["raquo", "»"],
+  ["ldquo", "“"],
+  ["rdquo", "”"],
+  ["lsquo", "‘"],
+  ["rsquo", "’"],
+  ["copy", "©"],
+  ["reg", "®"],
+  ["trade", "™"],
+  ["deg", "°"],
+  ["plusmn", "±"],
+  ["middot", "·"],
+  ["times", "×"],
+  ["divide", "÷"],
+  ["frac12", "½"],
+  ["eacute", "é"],
+  ["egrave", "è"],
+  ["agrave", "à"],
+  ["ccedil", "ç"],
+  ["uuml", "ü"],
+  ["ouml", "ö"],
+  ["auml", "ä"],
+  ["szlig", "ß"],
+  ["ntilde", "ñ"],
+  ["iexcl", "¡"],
+  ["iquest", "¿"],
+  ["larr", "←"],
+  ["rarr", "→"],
+  ["uarr", "↑"],
+  ["darr", "↓"],
+  ["bull", "•"],
+]);
 
 const ENTITY_PATTERN = /&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z][a-zA-Z0-9]{1,31}));/g;
 
@@ -382,7 +379,7 @@ export function decodeCharacterReferences(input: string): string {
     if (typeof decimal === "string") return codePointToString(Number(decimal));
     if (typeof hex === "string") return codePointToString(Number.parseInt(hex, 16));
     if (typeof name === "string") {
-      const replacement = NAMED_ENTITIES[name.toLowerCase()];
+      const replacement = NAMED_ENTITIES.get(name.toLowerCase());
       // Unknown entity: leave it exactly as written rather than dropping text.
       return replacement ?? match;
     }
@@ -779,12 +776,12 @@ function applyBooleanTag(state: ScanState, value: string, apply: (on: boolean) =
   apply(parsed !== 0);
 }
 
-const ASS_BOOLEAN_TAGS: Readonly<Record<string, keyof InlineState>> = {
-  b: "bold",
-  i: "italic",
-  u: "underline",
-  s: "strike",
-};
+const ASS_BOOLEAN_TAGS: ReadonlyMap<string, keyof InlineState> = new Map([
+  ["b", "bold"],
+  ["i", "italic"],
+  ["u", "underline"],
+  ["s", "strike"],
+]);
 
 /** Tags that are parsed and deliberately not applied, listed so the subset is explicit. */
 const ASS_KNOWN_UNAPPLIED: ReadonlySet<string> = new Set([
@@ -829,7 +826,7 @@ const ASS_KNOWN_UNAPPLIED: ReadonlySet<string> = new Set([
 ]);
 
 function applyOverrideTag(state: ScanState, name: string, value: string): void {
-  const booleanKey = ASS_BOOLEAN_TAGS[name];
+  const booleanKey = ASS_BOOLEAN_TAGS.get(name);
   if (booleanKey !== undefined) {
     applyBooleanTag(state, value, (on) => {
       if (booleanKey === "bold") state.inline.bold = on;
@@ -859,7 +856,9 @@ function applyOverrideTag(state: ScanState, name: string, value: string): void {
     }
 
     case "fs": {
-      const relative = value.startsWith("+") || value.startsWith("-");
+      const isPlus = value.startsWith("+");
+      const isMinus = value.startsWith("-");
+      const relative = isPlus || isMinus;
       const parsed = parseNumber(relative ? value.slice(1) : value);
       if (parsed === undefined) {
         warn(state, {
@@ -877,10 +876,8 @@ function applyOverrideTag(state: ScanState, name: string, value: string): void {
           state.ignoredTagCount++;
           return;
         }
-        size = base + parsed;
+        size = isMinus ? base - parsed : base + parsed;
       }
-      // Nonsense sizes are clamped rather than rejected: a cue that renders
-      // slightly wrong beats a cue that disappears.
       state.inline.size = clamp(size, 1, 10_000);
       syncChain(state);
       return;
@@ -971,20 +968,23 @@ function applyOverrideTag(state: ScanState, name: string, value: string): void {
     }
 
     case "fade": {
-      const numbers = parseNumberList(value, 4);
-      if (!numbers || numbers[0] === undefined || numbers[3] === undefined) {
-        // The four-argument form `\fade(a1,a2,a3,a4)` also supports seven
-        // arguments with explicit times; neither is renderable here, so record
-        // the fade and move on rather than warning twice.
-        state.directives.push({ kind: "unsupported", name: "fade", value: value.slice(0, 16) });
-        state.ignoredTagCount++;
+      const seven = parseNumberList(value, 7);
+      if (
+        seven &&
+        seven[3] !== undefined &&
+        seven[4] !== undefined &&
+        seven[5] !== undefined &&
+        seven[6] !== undefined
+      ) {
+        state.directives.push({
+          kind: "fade",
+          fadeInMs: clamp(seven[4] - seven[3], 0, 3_600_000),
+          fadeOutMs: clamp(seven[6] - seven[5], 0, 3_600_000),
+        });
         return;
       }
-      state.directives.push({
-        kind: "fade",
-        fadeInMs: clamp(numbers[0], 0, 3_600_000),
-        fadeOutMs: clamp(numbers[3], 0, 3_600_000),
-      });
+      state.directives.push({ kind: "unsupported", name: "fade", value: value.slice(0, 16) });
+      state.ignoredTagCount++;
       return;
     }
 
@@ -1018,9 +1018,13 @@ function applyOverrideTag(state: ScanState, name: string, value: string): void {
       return;
     }
 
-    case "k":
-    case "K": {
+    case "k": {
       emitKaraoke(state, value, "k");
+      return;
+    }
+
+    case "K": {
+      emitKaraoke(state, value, "kf");
       return;
     }
 
@@ -1180,16 +1184,17 @@ function splitTagName(
   rawName: string,
   rest: string,
 ): { readonly name: string; readonly argument: string } {
+  if (rawName === "K") return { name: "K", argument: rest.trim() };
   const lowered = rawName.toLowerCase();
-  if (ASS_TAG_NAMES.has(lowered)) return { name: lowered, argument: rest };
+  if (ASS_TAG_NAMES.has(lowered)) return { name: lowered, argument: rest.trim() };
 
   let longest = "";
   for (const candidate of ASS_TAG_NAMES) {
     if (candidate.length <= longest.length || candidate.length >= lowered.length) continue;
     if (lowered.startsWith(candidate)) longest = candidate;
   }
-  if (longest === "") return { name: lowered, argument: rest };
-  return { name: longest, argument: `${rawName.slice(longest.length)}${rest}` };
+  if (longest === "") return { name: lowered, argument: rest.trim() };
+  return { name: longest, argument: `${rawName.slice(longest.length)}${rest}`.trim() };
 }
 
 function consumeOverrideGroup(state: ScanState, content: string, offset: number): void {
@@ -1198,7 +1203,7 @@ function consumeOverrideGroup(state: ScanState, content: string, offset: number)
   let match = ASS_TAG_PATTERN.exec(content);
   while (match !== null) {
     found = true;
-    const { name, argument } = splitTagName(match[1] ?? "", (match[2] ?? match[3] ?? "").trim());
+    const { name, argument } = splitTagName(match[1] ?? "", match[2] ?? match[3] ?? "");
     applyOverrideTag(state, name, argument);
     match = ASS_TAG_PATTERN.exec(content);
   }
@@ -1595,7 +1600,20 @@ interface TagScan {
 function readTag(input: string, start: number): TagScan | undefined {
   const limit = Math.min(input.length, start + MAX_TAG_LENGTH);
   const close = input.indexOf(">", start + 1);
-  if (close === -1 || close > limit) return undefined;
+  if (close === -1) return undefined;
+  if (close > limit) {
+    // Oversized opening tags for content-dropping elements (e.g.
+    // `<script data-pad="...">alert(1)</script>`) must still drop their
+    // element and body rather than bypassing the sanitizer.
+    const head = input.slice(start + 1, Math.min(close, start + 32));
+    const headMatch = /^([a-zA-Z][a-zA-Z0-9-]*)(?:[\s/>]|$)/.exec(head);
+    const lowered = headMatch?.[1]?.toLowerCase();
+    if (lowered !== undefined && CONTENT_DROPPING_ELEMENTS.has(lowered)) {
+      const isContainer = !isVoidElement(lowered) && input.charCodeAt(close - 1) !== 47;
+      return isContainer ? { end: close + 1, skip: lowered } : { end: close + 1 };
+    }
+    return undefined;
+  }
 
   const content = input.slice(start + 1, close);
   const parsed = parseTagContent(content);
@@ -1608,15 +1626,10 @@ function readTag(input: string, start: number): TagScan | undefined {
   }
 
   if (parsed.closing) {
-    if (parsed.name === "rt") {
-      // Emitted unconditionally: the tree builder ignores it when no ruby is
-      // open, which is the same tolerance a browser shows for a stray `</rt>`.
-      return { end: close + 1, token: { kind: "close", tag: "rt" } };
-    }
-    const element = tagForElement(parsed.name, parsed.annotation, parsed.attributes);
-    return element === undefined
+    const closingTag = closingTagForElement(parsed.name);
+    return closingTag === undefined
       ? { end: close + 1 }
-      : { end: close + 1, token: { kind: "close", tag: element.tag } };
+      : { end: close + 1, token: { kind: "close", tag: closingTag } };
   }
 
   if (CONTENT_DROPPING_ELEMENTS.has(parsed.name)) {
@@ -1666,18 +1679,82 @@ function isVoidElement(name: string): boolean {
   return VOID_ELEMENTS.has(name);
 }
 
+function closingTagForElement(name: string): TagName | undefined {
+  switch (name) {
+    case "b":
+    case "strong":
+      return "bold";
+    case "i":
+    case "em":
+      return "italic";
+    case "u":
+      return "underline";
+    case "s":
+    case "strike":
+    case "del":
+      return "strike";
+    case "ruby":
+      return "ruby";
+    case "rt":
+      return "rt";
+    case "v":
+      return "voice";
+    case "lang":
+      return "lang";
+    case "c":
+      return "class";
+    case "font":
+      return "font";
+    default:
+      return undefined;
+  }
+}
+
 /** Index just past `</name ...>`, or -1 when the element is never closed. */
 function findClosingTag(input: string, from: number, name: string): number {
-  const found = input.toLowerCase().indexOf(`</${name}`, from);
-  if (found === -1) return -1;
-  const after = input.indexOf(">", found);
-  if (after === -1) return -1;
-  return after + 1;
+  const target = `</${name.toLowerCase()}`;
+  const targetLen = target.length;
+  for (let i = from; i <= input.length - targetLen; i++) {
+    if (input.charCodeAt(i) !== 60 || input.charCodeAt(i + 1) !== 47) continue;
+    let matched = true;
+    for (let j = 2; j < targetLen; j++) {
+      let code = input.charCodeAt(i + j);
+      if (code >= 65 && code <= 90) code += 32;
+      if (code !== target.charCodeAt(j)) {
+        matched = false;
+        break;
+      }
+    }
+    if (!matched) continue;
+    // Require a tag-name delimiter after `</name` so `</scripture>` cannot
+    // prematurely end skipping a `<script>` block.
+    const delim = input.charCodeAt(i + targetLen);
+    if (
+      delim !== 62 /* > */ &&
+      delim !== 47 /* / */ &&
+      delim !== 32 &&
+      delim !== 9 &&
+      delim !== 10 &&
+      delim !== 12 &&
+      delim !== 13
+    ) {
+      continue;
+    }
+    const after = input.indexOf(">", i + targetLen);
+    return after === -1 ? -1 : after + 1;
+  }
+  return -1;
 }
 
 function buildTree(state: ScanState, frames: BuildFrame[], root: SubtitleSegment[]): void {
   let segmentCount = 0;
   let overLimit = false;
+
+  const pushRaw = (segment: SubtitleSegment): void => {
+    const target = targetFor(frames);
+    if (target) target.push(segment);
+    else root.push(segment);
+  };
 
   const append = (segment: SubtitleSegment): void => {
     if (segmentCount >= state.limits.maxSegmentsPerCue) {
@@ -1691,18 +1768,17 @@ function buildTree(state: ScanState, frames: BuildFrame[], root: SubtitleSegment
       return;
     }
     segmentCount++;
-    const target = targetFor(frames);
-    if (target) target.push(segment);
-    else root.push(segment);
+    pushRaw(segment);
   };
 
   const closeFrame = (frame: BuildFrame): void => {
     const element = buildElement(frame);
     if (!element) return;
     if (frame.transparent) {
-      // Over the depth limit: keep the content, drop the styling.
-      for (const child of frame.children) append(child);
-      for (const child of frame.annotation) append(child);
+      // Children were already counted when appended into this frame; move them
+      // without re-counting.
+      for (const child of frame.children) pushRaw(child);
+      for (const child of frame.annotation) pushRaw(child);
       return;
     }
     append(element);

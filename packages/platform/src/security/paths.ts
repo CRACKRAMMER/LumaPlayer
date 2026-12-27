@@ -32,18 +32,21 @@ import { SecurityRefusal } from "./refusal";
 
 /** Characters that end a path component wherever the filesystem is. */
 const SEPARATORS = /[/\\]/;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 /**
  * Whether a string is a single path component.
  *
- * `.` and `..` are refused as well as separators: they are the traversal, not
- * an accident. So is a leading or trailing space, which the Windows API strips
- * and therefore turns `"a.mkv "` into a *different* file than the one named.
+ * `.` and `..` are refused as well as separators and ASCII control characters:
+ * they are the traversal, not an accident. So is a leading or trailing space,
+ * which the Windows API strips and therefore turns `"a.mkv "` into a
+ * *different* file than the one named.
  */
 export function isSinglePathSegment(segment: string): boolean {
   if (segment === "" || segment === "." || segment === "..") return false;
   if (SEPARATORS.test(segment)) return false;
-  if (segment.includes("\u0000")) return false;
+  if (CONTROL_CHARS.test(segment)) return false;
   if (segment.trim() !== segment) return false;
   return true;
 }
@@ -85,8 +88,12 @@ export function joinLibraryLocation(root: string, ...segments: readonly string[]
  */
 export function isAbsoluteFilesystemPath(location: string): boolean {
   const value = location.trim();
-  if (value === "" || schemeOf(value) !== undefined) return false;
-  if (value.startsWith("/") || value.startsWith("\\")) return true;
+  if (value === "" || CONTROL_CHARS.test(value) || schemeOf(value) !== undefined) return false;
+  if (value.startsWith("/")) return true;
+  if (value.startsWith("\\\\")) {
+    const rest = value.slice(2).split(/[\\/]/).filter(Boolean);
+    return rest.length >= 2;
+  }
   return /^[a-zA-Z]:[/\\]/.test(value);
 }
 
@@ -115,6 +122,11 @@ export function assertRevealablePath(location: string): string {
   if (value === "") {
     throw new SecurityRefusal("malformed", "There is no path to reveal.");
   }
+  if (CONTROL_CHARS.test(value)) {
+    throw new SecurityRefusal("malformed", "The path contains invalid control characters.", {
+      redacted: redactPath(value),
+    });
+  }
   if (schemeOf(value) !== undefined) {
     throw new SecurityRefusal(
       "scheme",
@@ -126,6 +138,13 @@ export function assertRevealablePath(location: string): string {
     throw new SecurityRefusal(
       "relative",
       "Only an absolute path can be revealed in the file manager.",
+      { redacted: redactPath(value) },
+    );
+  }
+  if (value.split(SEPARATORS).includes("..")) {
+    throw new SecurityRefusal(
+      "traversal",
+      "A path containing parent-directory segments cannot be revealed.",
       { redacted: redactPath(value) },
     );
   }

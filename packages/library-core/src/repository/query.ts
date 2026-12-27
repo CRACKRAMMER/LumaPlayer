@@ -138,15 +138,40 @@ function primaryItemComparison(a: LibraryItem, b: LibraryItem, sort: LibraryItem
   }
 }
 
+const TITLE_COLLATOR = new Intl.Collator(undefined, {
+  sensitivity: "base",
+  numeric: true,
+});
+
 /**
- * `localeCompare` with a numeric collator so "Episode 2" sorts before
- * "Episode 10", which is the difference between an episode list and a mess.
+ * `Intl.Collator` with numeric collation so "Episode 2" sorts before
+ * "Episode 10", cached once rather than rebuilding locale collators per comparison.
  */
 function compareTitles(a: LibraryItem, b: LibraryItem): number {
-  return a.metadata.title.localeCompare(b.metadata.title, undefined, {
-    sensitivity: "base",
-    numeric: true,
-  });
+  return TITLE_COLLATOR.compare(a.metadata.title, b.metadata.title);
+}
+
+/**
+ * Precompiled item filter that converts `mediaIds` into a `Set` and normalises
+ * the search needle once per query instead of per scanned row.
+ */
+export function compileItemFilter(
+  query: LibraryItemQuery = {},
+): (item: LibraryItem) => boolean {
+  const missing = query.missing ?? "exclude";
+  const mediaIdSet = query.mediaIds === undefined ? undefined : new Set(query.mediaIds);
+  const needle = query.text === undefined ? "" : normaliseText(query.text).toLowerCase();
+
+  return (item: LibraryItem): boolean => {
+    if (missing === "exclude" && item.missingAt !== undefined) return false;
+    if (missing === "only" && item.missingAt === undefined) return false;
+    if (query.kind !== undefined && item.kind !== query.kind) return false;
+    if (query.favourite !== undefined && item.favourite !== query.favourite) return false;
+    if (query.folderId !== undefined && item.folderId !== query.folderId) return false;
+    if (mediaIdSet !== undefined && !mediaIdSet.has(item.id)) return false;
+    if (needle !== "" && !itemSearchText(item).includes(needle)) return false;
+    return true;
+  };
 }
 
 // --- Progress --------------------------------------------------------------
@@ -304,7 +329,7 @@ export function comparePlaylists(
     sort === "created-desc"
       ? b.createdAt - a.createdAt
       : sort === "name-asc"
-        ? a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true })
+        ? TITLE_COLLATOR.compare(a.name, b.name)
         : b.updatedAt - a.updatedAt;
   return primary !== 0 ? primary : compareIds(a.id, b.id);
 }

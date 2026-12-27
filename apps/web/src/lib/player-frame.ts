@@ -4,6 +4,7 @@
  */
 import { isLikelyAudioSource } from "./playback-plan-runner";
 import type { MediaSource } from "@luma/media-core";
+import type { MpvContract } from "@luma/platform";
 import { PlayerController, type LocalSourceResolver, type QueueEntry } from "@luma/player-core";
 // Type-only, and by namespace: `player-core` exports the modules a player is
 // *made of* as namespaces rather than flattening them, so the resume store's
@@ -21,14 +22,19 @@ export interface PlayerFrame {
    * The element the engines drive. The app mounts this and hands it to
    * `PlayerRoot`'s `surface`; nothing else may set its `src`.
    */
-  readonly element: HTMLMediaElement;
+  readonly element: HTMLElement;
   /**
    * Stable for the frame's whole life, including across engine swaps — which is
    * what lets the UI hold a reference to it rather than to a snapshot.
    */
   readonly controller: PlayerController;
+  /** Mint a unique queue entry id so repeated tracks can coexist in the queue. */
+  nextEntryId(sourceId: string): string;
   /** Make this source current and retain the rest of the queue. */
-  open(source: MediaSource, options?: { readonly autoplay?: boolean }): Promise<void>;
+  open(
+    source: MediaSource,
+    options?: { readonly autoplay?: boolean; readonly title?: string },
+  ): Promise<void>;
   /** Replace the queue and start with its first entry. */
   openQueue(
     entries: readonly QueueEntry[],
@@ -48,13 +54,20 @@ export interface PlayerFrameOptions {
   readonly resolveLocalSource?: LocalSourceResolver;
   /** Where resume positions are read and written. Absent disables resume. */
   readonly progressStore?: resume.ProgressStore;
+  /** Optional desktop native `libmpv` playback bridge. */
+  readonly mpv?: MpvContract;
 }
 
 export function createPlayerFrame(options: PlayerFrameOptions = {}): PlayerFrame {
   const audio = document.createElement("audio");
   const video = document.createElement("video");
   video.playsInline = true;
-  let element: HTMLMediaElement = video;
+  const image = document.createElement("img");
+  image.draggable = false;
+  const nativeSurface = document.createElement("div");
+  nativeSurface.dataset["nativeSurface"] = "mpv";
+  nativeSurface.className = "h-full w-full bg-transparent";
+  let element: HTMLElement = video;
 
   const streamOverrides = new Map<string, string>();
   const resolveLocalSource: LocalSourceResolver | undefined =
@@ -80,18 +93,58 @@ export function createPlayerFrame(options: PlayerFrameOptions = {}): PlayerFrame
 
   let kind: PlaybackEngineKind = "progressive";
   let swapping = Promise.resolve();
+  let swapGeneration = 0;
   let ready = true;
+  let entryCounter = 0;
 
-  // Serialize only selection. A slow HLS import must never install a second
-  // engine over a newer request. The controller discards superseded loads.
+  const nextEntryId = (sourceId: string): string => {
+    entryCounter += 1;
+    return `${sourceId}#${String(entryCounter)}`;
+  };
+
+  // Serialize only active selection and drop superseded builds before installing
+  // them so a slow HLS/DASH import cannot block or overwrite a newer source.
   function prepareEngine(source: MediaSource): Promise<void> {
-    const wanted = engineKindFor(source);
-    const target = isLikelyAudioSource(source) ? audio : video;
+    const myGen = ++swapGeneration;
     const selected = swapping.then(async () => {
+      if (myGen !== swapGeneration) return;
+      const hasOverride =
+        streamOverrides.has(source.id) ||
+        (source.kind === "file" && streamOverrides.has(source.path));
+
+      let mpvAvailable = false;
+      if (!hasOverride && options.mpv !== undefined) {
+        const current = options.mpv.availability;
+        const status =
+          current.available && !current.renderReady
+            ? await options.mpv.status().catch(() => current)
+            : current;
+        mpvAvailable =
+          status.available && (status.renderReady || isLikelyAudioSource(source));
+      }
+      if (myGen !== swapGeneration) return;
+
+      const wanted = engineKindFor(source, { mpvAvailable });
+      const target =
+        wanted === "image"
+          ? image
+          : wanted === "mpv"
+            ? nativeSurface
+            : isLikelyAudioSource(source)
+              ? audio
+              : video;
       if (ready && wanted === kind && target === element) return;
       ready = false;
       await controller.replaceEngine(async () => {
-        const engine = await buildEngine(wanted, { element: target, resolveLocalSource });
+        const engine = await buildEngine(wanted, {
+          element: target,
+          resolveLocalSource,
+          ...(options.mpv === undefined ? {} : { mpv: options.mpv }),
+        });
+        if (myGen !== swapGeneration) {
+          void engine.destroy().catch(() => {});
+          throw new Error("Superseded engine swap");
+        }
         kind = wanted;
         element = target;
         ready = true;
@@ -103,7 +156,7 @@ export function createPlayerFrame(options: PlayerFrameOptions = {}): PlayerFrame
   }
 
   const controller = new PlayerController({
-    engine: createProgressiveEngine({ element, resolveLocalSource }),
+    engine: createProgressiveEngine({ element: video, resolveLocalSource }),
     prepareEngine,
     autoplay: true,
     ...(options.progressStore === undefined ? {} : { progressStore: options.progressStore }),
@@ -115,6 +168,7 @@ export function createPlayerFrame(options: PlayerFrameOptions = {}): PlayerFrame
     },
     controller,
     engineKind: () => kind,
+    nextEntryId,
 
     registerStreamOverride(key, streamUrl) {
       const old = streamOverrides.get(key);
@@ -127,7 +181,11 @@ export function createPlayerFrame(options: PlayerFrameOptions = {}): PlayerFrame
     },
 
     async open(source, openOptions = {}): Promise<void> {
-      await controller.openEntry({ id: source.id, source }, openOptions.autoplay);
+      const entry: QueueEntry =
+        openOptions.title === undefined
+          ? { id: nextEntryId(source.id), source }
+          : { id: nextEntryId(source.id), source, title: openOptions.title };
+      await controller.openEntry(entry, openOptions.autoplay);
     },
 
     async openQueue(entries, openOptions = {}): Promise<void> {

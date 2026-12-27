@@ -27,6 +27,11 @@ import { formatRate, nearestPlaybackRate, playbackRateOptions } from "../lib/men
 
 import type { ReactNode } from "react";
 
+export interface PlaybackRateMenuLabels {
+  readonly heading?: string;
+  readonly triggerAria?: (formattedRate: string) => string;
+}
+
 export interface PlaybackRateMenuProps {
   /** The rate the engine reported, which may not be one of the offered rows. */
   readonly rate: number;
@@ -34,6 +39,7 @@ export interface PlaybackRateMenuProps {
   readonly onRateChange: (rate: number) => void;
   readonly disabled?: boolean;
   readonly trigger?: ReactNode;
+  readonly labels?: PlaybackRateMenuLabels;
   readonly className?: string;
 }
 
@@ -42,10 +48,12 @@ export function PlaybackRateMenu({
   onRateChange,
   disabled = false,
   trigger,
+  labels,
   className,
 }: PlaybackRateMenuProps) {
   const options = playbackRateOptions();
   const checked = nearestPlaybackRate(rate);
+  const formatted = formatRate(rate);
 
   return (
     <DropdownMenu>
@@ -57,17 +65,16 @@ export function PlaybackRateMenu({
             size="sm"
             disabled={disabled}
             className={className}
-            // The visible text already says the rate; the label adds what the
-            // number is *of*, which a screen reader has no way to infer from
-            // "1.5×" on its own.
-            aria-label={`Playback speed: ${formatRate(rate)}`}
+            aria-label={
+              labels?.triggerAria ? labels.triggerAria(formatted) : `Playback speed: ${formatted}`
+            }
           >
-            {formatRate(rate)}
+            {formatted}
           </Button>
         )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-40">
-        <DropdownMenuLabel>Playback speed</DropdownMenuLabel>
+        <DropdownMenuLabel>{labels?.heading ?? "Playback speed"}</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={String(checked)}
           onValueChange={(value: string) => onRateChange(Number(value))}

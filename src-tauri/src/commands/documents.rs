@@ -102,9 +102,22 @@ pub struct PickedText {
 /// last two into replacement characters rather than a hard failure — and a
 /// subtitle that renders as mojibake is a bug the user can report, while one
 /// that refuses to load at all reads as Luma being broken. Detection is a real
-/// feature and belongs in `@luma/subtitles`, which already has the parsing
-/// machinery; guessing an encoding here would be a second opinion about the
-/// bytes.
+/// Text extensions permitted when `read_text_source` is called with a path.
+const ALLOWED_TEXT_SOURCE_EXTENSIONS: [&str; 9] = [
+    "srt", "vtt", "ass", "ssa", "lrc", "sub", "m3u", "m3u8", "pls",
+];
+
+fn has_allowed_text_extension(path: &std::path::Path) -> bool {
+    path.extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|ext| ALLOWED_TEXT_SOURCE_EXTENSIONS.contains(&ext.as_str()))
+}
+
+/// Ask the user to pick a text document and return its raw bytes.
+///
+/// The bytes are returned verbatim rather than decoded to UTF-8: subtitle and
+/// playlist encoding detection belongs in `@luma/subtitles`, which owns the
+/// parsing machinery.
 #[tauri::command]
 pub async fn pick_and_read_text(
     app: tauri::AppHandle,
@@ -125,26 +138,12 @@ pub async fn pick_and_read_text(
     };
 
     let name = file_name_of(&path);
-    let metadata = std::fs::metadata(&path).map_err(|_| {
-        MediaError::new(RefusalKind::Malformed, "That file could not be read.")
-            .with_subject(redact_path(&path.to_string_lossy()))
-    })?;
-
-    // Checked before the read, and the read is capped as well. Both, for the
-    // reason `security/limits.ts` gives on the web side: a reported size is a
-    // number, and the bytes behind it are the thing that fills memory.
-    if metadata.len() > limit {
-        return Err(MediaError::new(
-            RefusalKind::Oversize,
-            format!("That file is larger than the {limit} byte limit for this kind of file."),
-        )
-        .with_subject(redact_path(&path.to_string_lossy())));
-    }
-
-    let bytes = read_capped(&path, limit).map_err(|_| {
-        MediaError::new(RefusalKind::Malformed, "That file could not be read.")
-            .with_subject(redact_path(&path.to_string_lossy()))
-    })?;
+    let subject = redact_path(&path.to_string_lossy());
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        read_regular_text_bounded(&path, limit, &subject)
+    })
+    .await
+    .map_err(|_| MediaError::new(RefusalKind::Malformed, "That file could not be read."))??;
 
     Ok(Some(PickedText {
         name,
@@ -184,7 +183,7 @@ pub struct ReadTextArgs {
 /// outright — a URL's text is an HTTP fetch, and Luma does not fetch on a
 /// document's behalf (§ 67).
 #[tauri::command]
-pub fn read_text_source(
+pub async fn read_text_source(
     state: tauri::State<'_, AppState>,
     request: ReadTextArgs,
 ) -> Result<PickedText, MediaError> {
@@ -202,25 +201,23 @@ pub fn read_text_source(
         }
     };
 
-    let name = file_name_of(&path);
-    let subject = resolved.subject;
-
-    let metadata = std::fs::metadata(&path).map_err(|_| {
-        MediaError::new(RefusalKind::Malformed, "That file could not be read.")
-            .with_subject(subject.clone())
-    })?;
-    if metadata.len() > limit {
+    // Enforce the text-document allowlist for BOTH Path and Local { id } sources
+    // so arbitrary non-subtitle/playlist files can never be read as text.
+    if !has_allowed_text_extension(&path) {
         return Err(MediaError::new(
-            RefusalKind::Oversize,
-            format!("That file is larger than the {limit} byte limit for this kind of file."),
+            RefusalKind::Unsupported,
+            "Only subtitle and playlist text files can be read.",
         )
-        .with_subject(subject));
+        .with_subject(resolved.subject));
     }
 
-    let bytes = read_capped(&path, limit).map_err(|_| {
-        MediaError::new(RefusalKind::Malformed, "That file could not be read.")
-            .with_subject(subject)
-    })?;
+    let name = file_name_of(&path);
+    let subject = resolved.subject;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        read_regular_text_bounded(&path, limit, &subject)
+    })
+    .await
+    .map_err(|_| MediaError::new(RefusalKind::Malformed, "That file could not be read."))??;
 
     Ok(PickedText {
         name,
@@ -248,6 +245,12 @@ pub struct SaveTextArgs {
 /// express.
 #[tauri::command]
 pub async fn save_text(app: tauri::AppHandle, request: SaveTextArgs) -> Result<bool, MediaError> {
+    if request.text.len() as u64 > MAX_TEXT_BYTES_CEILING {
+        return Err(MediaError::new(
+            RefusalKind::Oversize,
+            format!("That document exceeds the {MAX_TEXT_BYTES_CEILING} byte export limit."),
+        ));
+    }
     let extension = canonical_extension(&request.extension);
     let suggested = sanitise_file_name(&request.suggested_name, &extension);
 
@@ -256,18 +259,19 @@ pub async fn save_text(app: tauri::AppHandle, request: SaveTextArgs) -> Result<b
         return Ok(false);
     };
 
-    // `-n`'s equivalent, and the reason it is stated: a save dialog already
-    // asked about replacing, so refusing here would fail a choice the user made.
-    // What this does *not* do is accept a directory — `fs::write` on one fails,
-    // and the message says nothing about which path it was.
-    std::fs::write(&path, request.text.as_bytes()).map_err(|error| {
-        let message = match error.kind() {
-            std::io::ErrorKind::PermissionDenied => "Luma is not allowed to write there.",
-            _ => "That file could not be written.",
-        };
-        MediaError::new(RefusalKind::Tool, message)
-            .with_subject(redact_path(&path.to_string_lossy()))
-    })?;
+    let text_bytes = request.text.into_bytes();
+    tauri::async_runtime::spawn_blocking(move || {
+        atomic_write_text(&path, &text_bytes).map_err(|error| {
+            let message = match error.kind() {
+                std::io::ErrorKind::PermissionDenied => "Luma is not allowed to write there.",
+                _ => "That file could not be written.",
+            };
+            MediaError::new(RefusalKind::Tool, message)
+                .with_subject(redact_path(&path.to_string_lossy()))
+        })
+    })
+    .await
+    .map_err(|_| MediaError::new(RefusalKind::Tool, "That file could not be written."))??;
 
     Ok(true)
 }
@@ -295,10 +299,12 @@ pub struct ConfirmArgs {
 /// dialog rather than an English one with a translated title.
 #[tauri::command]
 pub async fn confirm(app: tauri::AppHandle, request: ConfirmArgs) -> bool {
+    let title: String = request.title.chars().take(256).collect();
+    let message: String = request.message.chars().take(4096).collect();
     let mut builder = app
         .dialog()
-        .message(request.message)
-        .title(request.title)
+        .message(message)
+        .title(title)
         .kind(if request.destructive {
             MessageDialogKind::Warning
         } else {
@@ -306,10 +312,13 @@ pub async fn confirm(app: tauri::AppHandle, request: ConfirmArgs) -> bool {
         });
 
     builder = match request.confirm_label {
-        Some(label) if !label.is_empty() => builder.buttons(MessageDialogButtons::OkCancelCustom(
-            label,
-            String::from("Cancel"),
-        )),
+        Some(label) if !label.is_empty() => {
+            let bounded: String = label.chars().take(64).collect();
+            builder.buttons(MessageDialogButtons::OkCancelCustom(
+                bounded,
+                String::from("Cancel"),
+            ))
+        }
         _ => builder.buttons(MessageDialogButtons::OkCancel),
     };
 
@@ -335,8 +344,9 @@ pub async fn confirm(app: tauri::AppHandle, request: ConfirmArgs) -> bool {
 /// answers "which files may this picker show", and the two would be joined only
 /// to be unjoined the first time one needed a rule the other did not.
 fn canonical_extensions(extensions: &[String]) -> Vec<String> {
+    const MAX_EXTENSION_COUNT: usize = 64;
     let mut seen = Vec::new();
-    for extension in extensions {
+    for extension in extensions.iter().take(MAX_EXTENSION_COUNT) {
         let cleaned = canonical_extension(extension);
         if !cleaned.is_empty() && !seen.contains(&cleaned) {
             seen.push(cleaned);
@@ -435,15 +445,94 @@ fn file_name_of(path: &std::path::Path) -> String {
         .unwrap_or_else(|| String::from("Untitled"))
 }
 
+fn atomic_write_text(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
+    let Some(parent) = path.parent() else {
+        return std::fs::write(path, bytes);
+    };
+    let seq = SAVE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".luma-save-{}-{seq}.tmp", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    let res = (|| -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    drop(file);
+    if let Err(err) = res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Open a regular file once (without following symlinks on Unix or reparse
+/// points on Windows), verify `metadata.is_file()`, and read at most
+/// `limit + 1` bytes so a file that grows past `limit` is refused as `Oversize`
+/// instead of silently truncated.
+fn read_regular_text_bounded(
+    path: &std::path::Path,
+    limit: u64,
+    subject: &str,
+) -> Result<Vec<u8>, MediaError> {
+    use std::io::Read;
+
+    let file = crate::protocol::open_regular_nofollow(path).map_err(|_| {
+        MediaError::new(RefusalKind::Malformed, "That file could not be read.")
+            .with_subject(subject)
+    })?;
+    let metadata = file.metadata().map_err(|_| {
+        MediaError::new(RefusalKind::Malformed, "That file could not be read.")
+            .with_subject(subject)
+    })?;
+    if !metadata.is_file() {
+        return Err(
+            MediaError::new(RefusalKind::Malformed, "Only a regular file can be read.")
+                .with_subject(subject),
+        );
+    }
+    if metadata.len() > limit {
+        return Err(MediaError::new(
+            RefusalKind::Oversize,
+            format!("That file is larger than the {limit} byte limit for this kind of file."),
+        )
+        .with_subject(subject));
+    }
+
+    let mut buffer = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut buffer)
+        .map_err(|_| {
+            MediaError::new(RefusalKind::Malformed, "That file could not be read.")
+                .with_subject(subject)
+        })?;
+    if buffer.len() as u64 > limit {
+        return Err(MediaError::new(
+            RefusalKind::Oversize,
+            format!("That file is larger than the {limit} byte limit for this kind of file."),
+        )
+        .with_subject(subject));
+    }
+    Ok(buffer)
+}
+
 /// Read at most `limit` bytes, whatever the file's real size is.
+#[cfg(test)]
 fn read_capped(path: &std::path::Path, limit: u64) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
 
     let file = std::fs::File::open(path)?;
     let mut buffer = Vec::new();
-    // `take` rather than `read_to_end`: the metadata check above can be wrong on
-    // a file that grew between the two calls, and a size that is merely reported
-    // is not a bound.
     file.take(limit).read_to_end(&mut buffer)?;
     Ok(buffer)
 }

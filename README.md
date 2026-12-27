@@ -2,15 +2,11 @@ English | [简体中文](README.zh-CN.md)
 
 # Luma
 
-Audio and video use separate playback elements with one queue. The shared controls use a local PrismDesign archive. See the [integration notes](docs/PLAYER_V1.zh-CN.md).
+[Download Luma](https://github.com/CRACKRAMMER/LumaPlayer/releases/latest) · [Packaging](docs/PACKAGING.md) · [Platform support](docs/PLATFORM.md)
 
-A local audio/video player and media library. The Web/PWA and Tauri 2 apps for Android, Windows,
-macOS, and Linux share one player and UI. Android opens File/Blob media in the WebView; desktop uses
-the native path registry and media tools. See the [v1 refactor notes](docs/PLAYER_V1.zh-CN.md) for
-the verified scope.
+Luma is a local audio and video player with a media library. The Web/PWA and Tauri 2 apps for Android, Windows, macOS and Linux share a queue and controls. View the queue beside the player on a wide screen. On a phone in portrait mode, video takes the place of album art. Linux also supports native playback through libmpv.
 
-Luma plays what you already have. There is no account, no upload, no telemetry, and no request that
-carries a filename anywhere.
+Local playback requires no account. Luma has no telemetry and does not upload local media. Opening a remote URL or stream contacts the relevant media servers.
 
 ```
 apps/web  ──┐
@@ -26,17 +22,17 @@ apps/desktop┘
 
 ## Status
 
-Local release candidate, 2026-12-20. See [known limitations](docs/KNOWN_LIMITATIONS.md).
+**v0.2.0** · [Known limitations](docs/KNOWN_LIMITATIONS.md) · [Continuous integration](https://github.com/CRACKRAMMER/LumaPlayer/actions)
 
-| Check | Scope |
-| --- | --- |
-| `pnpm verify` | GitHub archive verification, ESLint, type checking, styles and unit tests |
-| `pnpm test:e2e` | Chromium playback, file handles, portrait layout, subtitles, queues and playback tools |
-| `cargo test --workspace --locked` | Rust workspace tests from `src-tauri` |
-| Linux | Arch Linux x86_64, KDE Wayland, AppImage |
-| Android | [Locally signed universal APK](releases/README.md) for ARM64 and x86_64. ARM64 hardware testing is pending |
-| Windows and macOS | Build jobs configured. Installation and playback still require validation |
-| Firefox and Safari | Firefox 153 passed a portrait navigation and WebM smoke test. Safari is unverified |
+| Platform | Package | Validation scope |
+| --- | --- | --- |
+| Linux | x86_64 AppImage | Arch Linux, KDE Wayland, native playback and desktop integration |
+| Android | Signed ARM64 and x86_64 APK | x86_64 emulator. ARM64 device testing pending |
+| Windows | x64 installer | Build and package inspection. Installation and playback pending |
+| macOS | Apple Silicon DMG | Build and package inspection. Installation and playback pending |
+| Web | Browser and PWA | Automated Chromium and WebKit checks. Safari testing pending |
+
+The player uses `@luma/media-ui`. For optional PrismDesign controls, use the [verified GitHub 1.1.0 archive](vendor/README.md).
 
 ---
 
@@ -46,17 +42,17 @@ Local release candidate, 2026-12-20. See [known limitations](docs/KNOWN_LIMITATI
 
 | Tool      | Version                | Needed for                          |
 | --------- | ---------------------- | ----------------------------------- |
-| Node      | ≥ 22 (26.8.2 verified) | everything                          |
-| pnpm      | 12.4.1                 | the workspace                       |
-| Rust      | ≥ 1.93 (1.93.1 verified)| the desktop build only             |
-| ffmpeg    | ≥ 9 (9.0.1 verified)   | test fixtures; desktop media tooling |
+| Node      | 22.13+ / 24 / 26+ (26.15.1 verified) | everything                          |
+| pnpm      | 12.31.0                 | the workspace                       |
+| Rust      | 1.96.0 (1.96.0 verified)| native builds             |
+| ffmpeg    | 9 (9.0.1 verified)   | test fixtures; desktop media tooling |
 | webkit2gtk-4.1 | 2.52.6            | the desktop build on Linux          |
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 
 pnpm dev              # the web app          → http://localhost:5173
-pnpm dev:showcase     # the component workbench → http://localhost:5174
+pnpm dev:showcase     # the component workbench → http://localhost:5175
 pnpm desktop:dev      # the Tauri app (opens a window)
 ```
 
@@ -146,7 +142,7 @@ union per file set. They are a **build-time** guarantee: `pnpm lint` fails, not 
 | Script                | What it does                                                        |
 | --------------------- | ------------------------------------------------------------------- |
 | `pnpm dev`            | Web app, port 5173.                                                  |
-| `pnpm dev:showcase`   | Component workbench, port 5174.                                      |
+| `pnpm dev:showcase`   | Component workbench, port 5175.                                      |
 | `pnpm desktop:dev`    | `tauri dev` — the desktop window.                                    |
 | `pnpm desktop:build`  | Builds the desktop frontend. Add `pnpm --filter @luma/desktop tauri:build` for a bundle. |
 | `pnpm build`          | Packages, then web, then showcase.                                   |
@@ -177,29 +173,10 @@ union per file set. They are a **build-time** guarantee: `pnpm lint` fails, not 
 
 ---
 
-## Security posture, in brief
+## Privacy and security
 
-Luma opens files it did not create and documents it did not write. The full account is in
-[`docs/SECURITY.md`](docs/SECURITY.md); the shape of it is:
-
-- **The renderer never executes anything it composed.** There is no `exec`, no shell, and no
-  string-interpolated command line anywhere in the desktop build. Media tools are invoked through a
-  structured argument builder in Rust that takes a fixed argument list, and the arguments are never
-  a string a caller can extend.
-- **The renderer never holds a local path.** Local media is served over a custom `luma://` scheme by
-  **opaque id**, so there is no traversal to guard against and no `file://` URL to leak.
-- **Subtitles are parsed, never injected.** A `.ass` file is untrusted input; its tags become
-  structured runs and are rendered as elements. No subtitle content reaches `innerHTML`.
-- **Everything an attacker controls has a limit.** Subtitle size, playlist size, drop size, sniff
-  length, fetch timeout — each is a named constant with a stated reason rather than a number that
-  seemed large enough. (Redirect count is not one of them: Luma never performs the fetch, so that
-  bound belongs to the browser or media element that does. `SECURITY.md` § 3 says so rather than
-  implying otherwise.)
-- **No telemetry, and no path ever leaves the machine.** Not in a request, not in a log line, not in
-  a job-failure diagnostic.
-
----
+Desktop access comes from a system picker, a drop or launch arguments. Manage saved access separately from playback history. When saving access is disabled, new grants last for the current session. Remove personal paths and URLs with credentials before sharing diagnostics. See the [security notes](docs/SECURITY.md).
 
 ## License
 
-MIT.
+The application source uses the [MIT license](LICENSE). Bundled components retain their [own licenses](docs/THIRD_PARTY.md).

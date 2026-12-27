@@ -234,13 +234,14 @@ export class DesktopDragDropAdapter implements DragDropContract {
     file: OpenedMedia,
     rejected: RejectedDrop[],
   ): Promise<PickedText | undefined> {
-    const limit = mediaKindFromPath(file.name) === "subtitle" ? MAX_SUBTITLE_BYTES : MAX_PLAYLIST_BYTES;
+    const isSubtitle = mediaKindFromPath(file.name) === "subtitle";
+    const limit = isSubtitle ? MAX_SUBTITLE_BYTES : MAX_PLAYLIST_BYTES;
     try {
       return await withTimeout(
         this.bridge.call<PickedText>(
           "read_text_source",
           { request: { source: { id: file.id }, maxBytes: limit } },
-          "subtitle-parse",
+          isSubtitle ? "subtitle-parse" : "unknown",
         ),
         READ_TIMEOUT_MS,
       );

@@ -57,6 +57,20 @@ function vitePort(relative: string): string {
 }
 
 describe("the Tauri configuration", () => {
+  it("keeps Android user data out of backups and limits shared files to camera captures", () => {
+    const nativeRoot = path.join(repoRoot, "src-tauri/gen/android/app/src/main");
+    const manifest = readFileSync(path.join(nativeRoot, "AndroidManifest.xml"), "utf8");
+    const paths = readFileSync(path.join(nativeRoot, "res/xml/file_paths.xml"), "utf8");
+    expect(manifest).toContain('android:allowBackup="false"');
+    expect(paths).toContain('path="Pictures/"');
+    expect(paths).not.toMatch(/<(?:root-path|external-path|cache-path)\b/);
+    expect(paths).not.toMatch(/path="(?:\.|\/|)"/);
+  });
+
+  it("serves the desktop WebView on a different port from the showcase", () => {
+    expect(vitePort("apps/desktop/vite.config.ts")).not.toBe(vitePort("apps/showcase/vite.config.ts"));
+  });
+
   it("ships the same ICO in the Windows app, installer and uninstaller", () => {
     const { bundle } = readJson<{
       bundle: { windows: { nsis: { installerIcon: string; uninstallerIcon: string } } };
@@ -110,6 +124,13 @@ describe("the Tauri configuration", () => {
     const mediaSrc = /media-src([^;]*)/.exec(csp)?.[1] ?? "";
     expect(mediaSrc.trim().split(/\s+/)).toEqual(
       expect.arrayContaining(["luma:", "https:", "http:", "blob:"]),
+    );
+
+    // Native raster image viewing loads local files through the loopback media
+    // server (`http://127.0.0.1:<port>/media/...`) as well as `luma:` and blobs.
+    const imgSrc = /img-src([^;]*)/.exec(csp)?.[1] ?? "";
+    expect(imgSrc.trim().split(/\s+/)).toEqual(
+      expect.arrayContaining(["luma:", "https:", "http:", "blob:", "data:"]),
     );
   });
 

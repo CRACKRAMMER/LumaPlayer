@@ -99,10 +99,11 @@ export function markFolderScanned(
  * inside would make a scan of the library rewrite items that do not belong to it.
  */
 export function isInsideFolder(folder: LibraryFolder, path: string): boolean {
-  const root = folder.caseInsensitive ? folder.path.toLowerCase() : folder.path;
-  const candidate = folder.caseInsensitive ? path.toLowerCase() : path;
+  const root = canonicalFilePath(folder.path, { caseInsensitive: folder.caseInsensitive });
+  const candidate = canonicalFilePath(path, { caseInsensitive: folder.caseInsensitive });
+  if (root === "" || candidate === "") return false;
   if (candidate === root) return true;
-  // A root of `/` already ends in the separator, and `//x` would match nothing.
+  // A root of `/` or `C:/` already ends in the separator, and `//x` would match nothing.
   const prefix = root.endsWith("/") ? root : `${root}/`;
   return candidate.startsWith(prefix);
 }

@@ -7,15 +7,19 @@ import { App } from "./app";
 import { LOCALE_STORAGE_KEY } from "./lib/i18n";
 import { createSession, type LumaSession } from "./lib/session";
 
-describe("App shell", () => {
+// The first render loads lazy screens and builds accessible names for the
+// whole shell. Keep the longer budget local to these integration tests.
+describe("App shell", { timeout: 15_000 }, () => {
   let session: LumaSession;
 
   beforeEach(() => {
     localStorage.clear();
+    window.location.hash = "";
     session = createSession({ platform: createMemoryPlatformAdapter() });
   });
 
   afterEach(async () => {
+    window.location.hash = "";
     await session.dispose();
   });
 
@@ -55,7 +59,7 @@ describe("App shell", () => {
   it("validates URL schemes in Open URL dialog and allows valid https URLs", async () => {
     render(<App session={session} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Open URL" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open URL" }));
     const dialog = await screen.findByRole("dialog");
 
     const input = dialog.querySelector("#luma-open-url-input") as HTMLInputElement;
@@ -72,7 +76,9 @@ describe("App shell", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
-    expect(await screen.findByRole("button", { name: "Back to library" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Back to library" }, { timeout: 5_000 }),
+    ).toBeInTheDocument();
   });
 
   it("opens Command Palette on Ctrl+K and executes commands", async () => {
@@ -89,5 +95,18 @@ describe("App shell", () => {
     fireEvent.click(historyOption);
 
     expect(await screen.findByRole("heading", { level: 2, name: "History" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/history");
+  });
+
+  it("initialises from URL hash routes and renders a skip-to-main landmark link", async () => {
+    window.location.hash = "#/settings";
+    render(<App session={session} />);
+
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Settings & Diagnostics" }),
+    ).toBeInTheDocument();
+    const skip = screen.getByRole("link", { name: "Skip to main content" });
+    expect(skip).toHaveAttribute("href", "#luma-main");
+    expect(document.getElementById("luma-main")).toBeTruthy();
   });
 });

@@ -31,17 +31,17 @@ const METADATA_TAG = /^([A-Za-z]{1,8}):(.*)$/;
 const WORD_TIMING = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
 
 /** Metadata tags with a canonical document field. */
-const METADATA_KEYS: Readonly<Record<string, string>> = {
-  ti: "title",
-  ar: "artist",
-  al: "album",
-  by: "by",
-  au: "by",
-  re: "editor",
-  ve: "version",
-  length: "length",
-  offset: "offset",
-};
+const METADATA_KEYS = new Map<string, string>([
+  ["ti", "title"],
+  ["ar", "artist"],
+  ["al", "album"],
+  ["by", "by"],
+  ["au", "by"],
+  ["re", "editor"],
+  ["ve", "version"],
+  ["length", "length"],
+  ["offset", "offset"],
+]);
 
 interface LrcTimestamp {
   readonly seconds: number;
@@ -87,7 +87,9 @@ export function parseLrc(content: string, options: LrcParseOptions = {}): Subtit
     const body = header.rest;
 
     for (const [key, value] of header.metadata) {
-      const canonical = METADATA_KEYS[key.toLowerCase()] ?? key.toLowerCase();
+      const lowered = key.toLowerCase();
+      if (lowered === "__proto__" || lowered === "constructor" || lowered === "prototype") continue;
+      const canonical = METADATA_KEYS.get(lowered) ?? lowered;
       metadata[canonical] = value;
       if (canonical === "offset") {
         const parsed = Number.parseInt(value.trim(), 10);

@@ -60,9 +60,10 @@ export const DATABASE_NAME = "luma-library";
  * intact and a newer build reads it fine, which is what the message tells the
  * user.
  */
-export const DATABASE_VERSION = 1;
+export const DATABASE_VERSION = 2;
 
 export const ITEMS_STORE = "items";
+export const ITEMS_FOLDER_ID_INDEX = "by-folderId";
 export const PROGRESS_STORE = "progress";
 export const HISTORY_STORE = "history";
 export const HISTORY_PLAYED_AT_INDEX = "by-playedAt";
@@ -86,6 +87,8 @@ export interface OpenDatabaseOptions {
   /** Injected so tests can use a fresh, isolated factory. Defaults to the global. */
   readonly factory?: IDBFactory;
   readonly name?: string;
+  /** Called when another tab triggers a schema upgrade and closes this handle. */
+  readonly onVersionChange?: () => void;
 }
 
 /**
@@ -116,7 +119,7 @@ export function openLibraryDatabase(options: OpenDatabaseOptions = {}): Promise<
     }
 
     request.onupgradeneeded = () => {
-      createSchema(request.result);
+      createSchema(request.result, request.transaction);
     };
 
     request.onsuccess = () => {
@@ -125,6 +128,7 @@ export function openLibraryDatabase(options: OpenDatabaseOptions = {}): Promise<
       // The alternative is an app that works until the first schema change and
       // then hangs on a blank screen in whichever tab was open at the time.
       db.onversionchange = () => {
+        options.onVersionChange?.();
         db.close();
       };
       resolve(db);
@@ -155,8 +159,18 @@ export function openLibraryDatabase(options: OpenDatabaseOptions = {}): Promise<
  * that creates everything unconditionally fails on the second upgrade with
  * `ConstraintError`.
  */
-function createSchema(db: IDBDatabase): void {
-  for (const store of [ITEMS_STORE, PLAYLISTS_STORE, FOLDERS_STORE]) {
+function createSchema(db: IDBDatabase, upgradeTx: IDBTransaction | null): void {
+  if (!db.objectStoreNames.contains(ITEMS_STORE)) {
+    const items = db.createObjectStore(ITEMS_STORE, { keyPath: "id" });
+    items.createIndex(ITEMS_FOLDER_ID_INDEX, "folderId", { unique: false });
+  } else if (upgradeTx !== null) {
+    const items = upgradeTx.objectStore(ITEMS_STORE);
+    if (!items.indexNames.contains(ITEMS_FOLDER_ID_INDEX)) {
+      items.createIndex(ITEMS_FOLDER_ID_INDEX, "folderId", { unique: false });
+    }
+  }
+
+  for (const store of [PLAYLISTS_STORE, FOLDERS_STORE]) {
     if (!db.objectStoreNames.contains(store)) {
       db.createObjectStore(store, { keyPath: "id" });
     }
@@ -278,6 +292,21 @@ export class TransactionScope {
   /** Visit every record in the store, in primary-key order. */
   values<T>(store: string, visit: (value: T) => boolean | void): void {
     this.bind<IDBCursorWithValue | null>(this.store(store).openCursor(), (cursor) => {
+      if (cursor === null) return;
+      if (visit(cursor.value as T) === false) return;
+      cursor.continue();
+    });
+  }
+
+  /** Visit records matching an index key range without scanning the whole store. */
+  indexValues<T>(
+    store: string,
+    index: string,
+    range: IDBKeyRange | IDBValidKey,
+    visit: (value: T) => boolean | void,
+  ): void {
+    const source = this.store(store).index(index);
+    this.bind<IDBCursorWithValue | null>(source.openCursor(range), (cursor) => {
       if (cursor === null) return;
       if (visit(cursor.value as T) === false) return;
       cursor.continue();

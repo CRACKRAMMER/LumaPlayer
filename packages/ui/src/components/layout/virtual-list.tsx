@@ -365,6 +365,13 @@ export interface VirtualListProps<Item> extends Omit<
   label?: string;
   /** Called when the rendered window changes — for analytics, or for prefetching. */
   onRangeChange?: (window: VirtualWindow) => void;
+  /**
+   * Set when each rendered row already contains its own interactive controls
+   * (such as `<button>`s in a play queue). Omits `tabIndex` on the outer
+   * `listitem` wrapper and moves arrow-key focus directly to the row's first
+   * enabled button, avoiding nested tab stops.
+   */
+  interactiveRows?: boolean;
   /** The scrolling element. */
   viewportRef?: Ref<HTMLDivElement>;
 }
@@ -379,6 +386,7 @@ export function VirtualList<Item>({
   overscan = 4,
   label,
   onRangeChange,
+  interactiveRows = false,
   className,
   style,
   viewportRef,
@@ -549,9 +557,17 @@ export function VirtualList<Item>({
     const index = pendingFocus.current;
     if (index === null) return;
     pendingFocus.current = null;
-    scroll.current
-      ?.querySelector<HTMLElement>(`[data-slot="virtual-list-row"][data-index="${index}"]`)
-      ?.focus({ preventScroll: true });
+    const row = scroll.current?.querySelector<HTMLElement>(
+      `[data-slot="virtual-list-row"][data-index="${index}"]`,
+    );
+    if (!row) return;
+    if (interactiveRows) {
+      const target =
+        row.querySelector<HTMLElement>("button:not(:disabled), a[href], [tabindex='0']") ?? row;
+      target.focus({ preventScroll: true });
+    } else {
+      row.focus({ preventScroll: true });
+    }
   });
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -623,9 +639,9 @@ export function VirtualList<Item>({
         aria-posinset={index + 1}
         aria-setsize={layout.count}
         // Roving tabindex: the active row is the list's tab stop, and the arrow
-        // keys move it. Every other row is reachable by keyboard and not by Tab,
-        // which is what keeps a ten-thousand-row list one tab stop.
-        tabIndex={index === activeRow ? 0 : -1}
+        // keys move it. When `interactiveRows` is true, rows carry their own
+        // focusable buttons so the wrapper avoids creating a redundant tab stop.
+        tabIndex={interactiveRows ? undefined : index === activeRow ? 0 : -1}
         onFocus={() => setActiveIndex(index)}
         style={{
           position: "absolute",

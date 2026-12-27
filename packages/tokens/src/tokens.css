@@ -33,6 +33,8 @@
   --color-text-subtle: #66666f;
   --color-accent: #7c3aed;
   --color-accent-foreground: #ffffff;
+  --color-accent-solid: #6d28d9;
+  --color-accent-solid-foreground: #ffffff;
   --color-danger: #b91c1c;
   --color-danger-foreground: #ffffff;
   --color-warning: #92400e;
@@ -59,8 +61,8 @@
 [data-theme="dark"] {
   color-scheme: dark;
   --color-background: #09090b;
-  --color-surface: #18181b;
-  --color-surface-elevated: #27272a;
+  --color-surface: #121216;
+  --color-surface-elevated: #1c1c21;
   --color-surface-hover: rgb(255 255 255 / 0.05);
   --color-overlay: rgb(0 0 0 / 0.68);
   --color-text: #fafafa;
@@ -68,13 +70,15 @@
   --color-text-subtle: #a1a1aa;
   --color-accent: #a78bfa;
   --color-accent-foreground: #18181b;
+  --color-accent-solid: #864bf5;
+  --color-accent-solid-foreground: #fcfcfd;
   --color-danger: #f87171;
   --color-danger-foreground: #18181b;
   --color-warning: #fbbf24;
   --color-warning-foreground: #18181b;
   --color-success: #4ade80;
   --color-success-foreground: #18181b;
-  --color-border: #3f3f46;
+  --color-border: #2a2a32;
   --color-border-strong: #8b8b95;
   --color-focus-ring: #a78bfa;
 }
@@ -83,8 +87,8 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --color-background: #09090b;
-    --color-surface: #18181b;
-    --color-surface-elevated: #27272a;
+    --color-surface: #121216;
+    --color-surface-elevated: #1c1c21;
     --color-surface-hover: rgb(255 255 255 / 0.05);
     --color-overlay: rgb(0 0 0 / 0.68);
     --color-text: #fafafa;
@@ -92,13 +96,15 @@
     --color-text-subtle: #a1a1aa;
     --color-accent: #a78bfa;
     --color-accent-foreground: #18181b;
+    --color-accent-solid: #864bf5;
+    --color-accent-solid-foreground: #fcfcfd;
     --color-danger: #f87171;
     --color-danger-foreground: #18181b;
     --color-warning: #fbbf24;
     --color-warning-foreground: #18181b;
     --color-success: #4ade80;
     --color-success-foreground: #18181b;
-    --color-border: #3f3f46;
+    --color-border: #2a2a32;
     --color-border-strong: #8b8b95;
     --color-focus-ring: #a78bfa;
   }

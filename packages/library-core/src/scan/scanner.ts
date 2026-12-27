@@ -249,15 +249,24 @@ export class LibraryScanner {
       ...(mode === "manual" ? { force: true } : {}),
     });
 
-    this.publish((current) => ({ ...current, total: diff.changes.length }));
-
     const failures: ScanFileFailure[] = [];
     const counts: Record<keyof ScanCounts, number> = { ...EMPTY_SCAN_COUNTS };
 
-    // Only the changes that need work: `unchanged` entries are the majority of a
-    // large folder and cost nothing but a loop iteration.
-    const work = diff.changes.filter((change) => change.kind !== "unchanged");
+    // Only the changes that need probing/upserting now: `unchanged` entries cost
+    // nothing, and `missing` marks are written *only* inside `finish()` once the
+    // walk and probe pass reach the end (a cancelled scan must never mark files
+    // missing prematurely).
+    const work = diff.changes.filter(
+      (change) => change.kind !== "unchanged" && change.kind !== "missing",
+    );
     counts.unchanged = diff.counts.unchanged;
+    // Count `unchanged` as already completed so incremental rescans progress to 100%.
+    this.publish((current) => ({
+      ...current,
+      total: diff.changes.length,
+      completed: diff.counts.unchanged,
+      counts: { ...current.counts, unchanged: diff.counts.unchanged },
+    }));
 
     // One buffer, flushed by however many workers happen to fill it. The write
     // is serialised through a promise chain rather than a lock: two overlapping
@@ -288,7 +297,7 @@ export class LibraryScanner {
       });
     };
     const scheduleFlush = (): Promise<void> => {
-      chain = chain.then(flush, flush);
+      chain = chain.then(flush);
       return chain;
     };
 
@@ -328,7 +337,15 @@ export class LibraryScanner {
 
       // The walk reached the end, so absence is now evidence. See the header.
       cancellation?.throwIfCancelled();
-      await this.finish(diff, folder, countOf(counts));
+      const missingCount = await this.finish(diff, folder, countOf(counts));
+      counts.missing = missingCount;
+      if (missingCount > 0) {
+        this.publish((current) => ({
+          ...current,
+          completed: current.completed + missingCount,
+          counts: { ...current.counts, missing: missingCount },
+        }));
+      }
       this.settle("completed");
       return { state: "completed", counts: countOf(counts), failures, skipped: diff.skipped };
     } catch (error) {
@@ -409,9 +426,8 @@ export class LibraryScanner {
     cancellation: Cancellation | undefined,
   ): Promise<Applied | undefined> {
     if (change.kind === "missing") {
-      if (change.item === undefined) return undefined;
-      // A mark, never a delete — see `LibraryItem.missingAt`.
-      return { item: markItemMissing(change.item, this.clock) };
+      // Missing marks are written atomically in `finish()` only after a complete scan.
+      return undefined;
     }
 
     const file = change.file;
@@ -428,18 +444,23 @@ export class LibraryScanner {
     const probe = await this.probe(source, failures, file, change, cancellation);
 
     if (probe === undefined) {
-      // The probe failed. A *new* file still becomes an item — with the facts
-      // the walk knows and no duration — so it does not vanish from the grid.
-      // An *existing* item is left exactly as it was, because writing fallback
-      // facts would erase a duration and a track count we already have, and the
-      // failure is reported instead. See the header.
-      //
-      // The one exception is a file that had been marked missing and is now back:
-      // "missing" means the scan did not find it, and this scan did find it, at
-      // the path the row names. That mark is therefore false whatever a probe has
-      // to say, and a row left marked missing is a file the user cannot reach
-      // through the library. Clearing it writes no facts at all.
       if (change.item === undefined) return { item: this.fallbackItem(file, folder, change) };
+      if (change.kind === "moved") {
+        // The file moved and the new probe failed: still migrate the row and its
+        // progress to the new path while keeping existing metadata and facts so
+        // the library does not leave a stale missing row behind.
+        return this.migrate(change.item, {
+          source,
+          metadata: change.item.metadata,
+          facts: {
+            ...change.item.facts,
+            ...(file.size === undefined ? {} : { size: file.size }),
+            ...(file.modifiedAt === undefined ? {} : { modifiedAt: file.modifiedAt }),
+          },
+          kind: change.item.kind,
+          folderId: folder.id,
+        });
+      }
       return change.kind === "restored"
         ? { item: markItemPresent(change.item, this.clock) }
         : undefined;
@@ -567,7 +588,7 @@ export class LibraryScanner {
    * fully scanned, and these files are not in it". A stamp without the marks
    * would leave items the scan knows are gone looking present forever.
    */
-  private async finish(diff: ScanDiff, folder: LibraryFolder, counts: ScanCounts): Promise<void> {
+  private async finish(diff: ScanDiff, folder: LibraryFolder, counts: ScanCounts): Promise<number> {
     const missing: LibraryItem[] = [];
     for (const change of diff.changes) {
       if (change.kind !== "missing" || change.item === undefined) continue;
@@ -581,6 +602,7 @@ export class LibraryScanner {
       if (missing.length > 0) tx.upsertItems(missing);
       tx.putFolder(markFolderScanned(folder, { at: this.clock(), itemCount }));
     });
+    return missing.length;
   }
 
   private async findFolder(id: string): Promise<LibraryFolder | undefined> {

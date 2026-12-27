@@ -1,28 +1,3 @@
-/**
- * The library, as the screens need it: folders, cards, and the ways to change
- * both.
- *
- * Three packages meet here and none of them knows about the others. The session
- * built a `LibraryService` and a `LibraryScanner`; `@luma/media-ui` renders a
- * `LibraryLoadState<LibraryItemView>` and knows nothing about where those come
- * from; `@luma/library-core` decides what is resumable. This hook is the seam,
- * and it is deliberately the only place that calls all three.
- *
- * ## Why the cards are assembled here rather than in the component
- *
- * `libraryItemView` needs a resume affordance per item, and the resumable
- * decision is library-core's — `library.resumeOffer` applies the near-start
- * window, the completion threshold and the finished flag. The hook reads the
- * page's progress in a batch and applies those rules once per page.
- *
- * ## Why a scan is followed by a reload
- *
- * The scanner writes rows; it does not push them. `scan()`'s promise settling
- * means the transaction committed, so reading immediately afterwards sees
- * everything the scan found — no event, no polling, and no window in which the
- * grid shows a folder that looks empty because the read raced the write.
- */
-
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { resumeOffer } from "@luma/library-core";
@@ -35,6 +10,7 @@ import type {
 } from "@luma/library-core";
 import { libraryItemView, libraryState } from "@luma/media-ui";
 import type { LibraryItemView, LibraryLoadState } from "@luma/media-ui";
+import type { FolderAccessState } from "@luma/platform";
 
 import { LIBRARY_PAGE_SIZE } from "../components/library-pagination";
 import type { LumaSession } from "./session";
@@ -47,34 +23,27 @@ export interface LibraryFilterOptions {
   readonly favouriteOnly?: boolean;
   readonly folderId?: string;
   readonly sort?: LibraryItemSort;
+  readonly formatResumeLabel?: (formattedTime: string) => string;
+  readonly untitledLabel?: string;
 }
 
 export interface LibraryViewState {
   readonly folders: readonly LibraryFolder[];
+  readonly folderAccess: ReadonlyMap<string, FolderAccessState>;
+  readonly persistsFolderHandles: boolean;
   readonly total: number;
   readonly watched: ReadonlySet<string>;
   readonly state: LibraryLoadState<LibraryItemView>;
-  /** The items as loaded, so a screen can find the one behind an id. */
   readonly items: readonly LibraryItemView[];
-  /** Full underlying library items for inspection, folder metadata, and actions. */
   readonly rawItems: readonly LibraryItem[];
-  /** Items with an active resumable progress record. */
   readonly continueWatching: readonly LibraryItemView[];
-  /** Existing user and imported playlists, for "Add to playlist" actions. */
   readonly playlists: readonly PlaylistSummary[];
-  /** True while a scan is running. The banner reads the session's `ScanStatus`. */
   readonly scanning: boolean;
-  /**
-   * A scan that failed before it could report anything — a storage error, not a
-   * media one. Distinct from the grid's own error, because a library that could
-   * not be *walked* is still a library that can be *read*.
-   */
   readonly scanError: string | undefined;
   reload(): Promise<void>;
-  /** Ask for a folder and add it. Resolves to the folder, or `undefined`. */
   addFolder(): Promise<LibraryFolder | undefined>;
   removeFolder(id: string): Promise<void>;
-  /** Rescan a folder, or all of them when no id is given. */
+  requestFolderPermission(folderId: string): Promise<boolean>;
   rescan(folderId?: string): Promise<void>;
   toggleFavourite(id: string): Promise<boolean>;
   markWatched(id: string): Promise<void>;
@@ -101,7 +70,7 @@ export function useLibrary(
   session: LumaSession,
   filters: LibraryFilterOptions = {},
 ): LibraryViewState {
-  const { library, scanStatus } = session;
+  const { library, scanStatus, platform } = session;
   const search = filters.search?.trim() || undefined;
   const kind = filters.kind;
   const favouriteOnly = filters.favouriteOnly === true ? true : undefined;
@@ -109,10 +78,15 @@ export function useLibrary(
   const sort = filters.sort;
   const offset = filters.offset ?? 0;
   const continueOnly = filters.continueOnly ?? false;
+  const formatResumeLabel = filters.formatResumeLabel;
+  const untitledLabel = filters.untitledLabel;
+
   const [total, setTotal] = useState(0);
   const [watched, setWatched] = useState<ReadonlySet<string>>(new Set());
-
   const [folders, setFolders] = useState<readonly LibraryFolder[]>([]);
+  const [folderAccess, setFolderAccess] = useState<ReadonlyMap<string, FolderAccessState>>(
+    () => new Map(),
+  );
   const [items, setItems] = useState<readonly LibraryItemView[]>([]);
   const [rawItems, setRawItems] = useState<readonly LibraryItem[]>([]);
   const [continueWatching, setContinueWatching] = useState<readonly LibraryItemView[]>([]);
@@ -122,8 +96,6 @@ export function useLibrary(
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | undefined>(undefined);
 
-  // Guards every write after an await: two loads can be in flight — a reload
-  // racing a scan's own reload — and the slower one must not win.
   const loadToken = useRef(0);
   const mounted = useRef(true);
 
@@ -163,6 +135,18 @@ export function useLibrary(
         library.progressRules(),
       ]);
       if (token !== loadToken.current || !mounted.current) return;
+
+      const accessEntries =
+        platform.localFolders !== undefined && nextFolders.length > 0
+          ? await Promise.all(
+              nextFolders.map(async (folder) => [
+                folder.id,
+                await platform.localFolders!.accessState(folder.path),
+              ] as const),
+            )
+          : [];
+      if (token !== loadToken.current || !mounted.current) return;
+
       const rows = page?.items ?? [];
       const progress = new Map(cwPage.items.map((entry) => [entry.item.id, entry.progress]));
       if (rows.length > 0) {
@@ -172,10 +156,15 @@ export function useLibrary(
       if (token !== loadToken.current || !mounted.current) return;
       const view = (item: LibraryItem) => {
         const resume = resumeOffer(progress.get(item.id), rules);
-        return libraryItemView(item, resume ? { resume } : {});
+        return libraryItemView(item, {
+          ...(resume ? { resume } : {}),
+          ...(formatResumeLabel ? { formatResumeLabel } : {}),
+          ...(untitledLabel ? { untitledLabel } : {}),
+        });
       };
       const cwItems = cwPage.items.map((entry) => entry.item);
       setFolders(nextFolders);
+      setFolderAccess(new Map(accessEntries));
       setTotal(page?.total ?? cwPage.total);
       setWatched(
         new Set([...progress.values()].filter((row) => row.finished).map((row) => row.mediaId)),
@@ -187,57 +176,47 @@ export function useLibrary(
       setError(undefined);
     } catch (cause) {
       if (token !== loadToken.current || !mounted.current) return;
-      // The message, not the error: this is rendered, and a stack trace in the
-      // grid's error slot is not something a user can act on.
       setError(cause instanceof Error ? cause.message : "The library could not be read.");
     } finally {
       if (token === loadToken.current && mounted.current) setLoading(false);
     }
-  }, [library, search, kind, favouriteOnly, folderId, sort, offset, continueOnly]);
+  }, [
+    library,
+    platform.localFolders,
+    search,
+    kind,
+    favouriteOnly,
+    folderId,
+    sort,
+    offset,
+    continueOnly,
+    formatResumeLabel,
+    untitledLabel,
+  ]);
 
-  // A mutation may finish after the user has changed pages or filters.
   const latestReload = useRef(reload);
   useEffect(() => {
     latestReload.current = reload;
   }, [reload]);
 
-  // The first read.
-  //
-  // The rule this disables exists because a synchronous `setState` in an effect
-  // body cascades a second render before the first has painted. `reload` does
-  // not: its first `setState` is behind an `await`, and `loading` already starts
-  // `true`, so the first pass through it renders nothing new. The rule cannot
-  // see through the call.
-  //
-  // Folding this into the subscription below — which the rule would allow, since
-  // its callback is an external system — was the alternative, and it silently
-  // loses the first read whenever a scan is already running when the screen
-  // mounts: the signal's immediate emission arrives `busy`, so nothing loads,
-  // and the grid stays empty until that scan finishes.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- `reload` awaits before it sets anything
     void reload();
   }, [reload]);
 
-  // The scanner's own signal, so the banner reflects a scan this tab did not
-  // start — the same `ScanStatus` instance is handed to both.
   useEffect(() => {
     let initial = true;
     const off = scanStatus.subscribe((progress) => {
       const busy = progress?.state === "scanning" || progress?.state === "cancelling";
       setScanning(busy);
-      // The scan finishing is the reload's cue. Subscribing rather than awaiting
-      // `scan()` is what makes a scan started before this screen mounted — or
-      // finished while it was hidden — still refresh the grid.
-      //
-      // Every terminal state reloads, not just `completed`: a cancelled scan has
-      // still committed whatever it found, and a failed one has still written
-      // the items it got through before it stopped.
-      if (!initial && progress !== undefined && !busy) void reload();
+      if (!initial && progress !== undefined && !busy) {
+        session.thumbnails.clearFailed();
+        void latestReload.current();
+      }
       initial = false;
     });
     return off;
-  }, [scanStatus, reload]);
+  }, [scanStatus, session.thumbnails]);
 
   const runScan = useCallback(
     async (id?: string) => {
@@ -253,7 +232,7 @@ export function useLibrary(
 
   const addFolder = useCallback(async (): Promise<LibraryFolder | undefined> => {
     try {
-      const picked = await session.platform.dialogs.pickDirectory();
+      const picked = await platform.dialogs.pickDirectory();
       if (!picked) return undefined;
       const folder = await library.addFolder(picked.root, {
         name: picked.name,
@@ -266,14 +245,33 @@ export function useLibrary(
       setScanError(cause instanceof Error ? cause.message : "A folder could not be opened.");
       return undefined;
     }
-  }, [session.platform.dialogs, library, runScan]);
+  }, [platform.dialogs, library, runScan]);
 
   const removeFolder = useCallback(
     async (id: string): Promise<void> => {
+      const existing = folders.find((entry) => entry.id === id);
+      if (existing !== undefined && platform.localFolders !== undefined) {
+        await platform.localFolders.forget(existing.path);
+      }
       await library.detachFolder(id);
       await latestReload.current();
     },
-    [library],
+    [folders, library, platform.localFolders],
+  );
+
+  const requestFolderPermission = useCallback(
+    async (id: string): Promise<boolean> => {
+      const existing = folders.find((entry) => entry.id === id);
+      if (existing === undefined || platform.localFolders === undefined) return false;
+      const granted = await platform.localFolders.requestAccess(existing.path);
+      if (granted) {
+        session.thumbnails.clearFailed();
+        await runScan(id);
+      }
+      await latestReload.current();
+      return granted;
+    },
+    [folders, platform.localFolders, runScan, session.thumbnails],
   );
 
   const rescan = runScan;
@@ -306,9 +304,10 @@ export function useLibrary(
   const forgetItem = useCallback(
     async (id: string): Promise<void> => {
       await library.purgeMedia([id]);
+      session.removeSessionSources([id]);
       await latestReload.current();
     },
-    [library],
+    [library, session],
   );
 
   const addItemToPlaylist = useCallback(
@@ -340,6 +339,8 @@ export function useLibrary(
 
   return {
     folders,
+    folderAccess,
+    persistsFolderHandles: platform.localFolders?.persistsHandles ?? true,
     total,
     watched,
     items,
@@ -355,6 +356,7 @@ export function useLibrary(
     reload,
     addFolder,
     removeFolder,
+    requestFolderPermission,
     rescan,
     toggleFavourite,
     markWatched,

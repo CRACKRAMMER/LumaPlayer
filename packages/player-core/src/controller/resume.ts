@@ -93,6 +93,10 @@ export type ResumeDecision =
  * it started over — "it resumed at 0 and I don't know why" is otherwise an
  * unanswerable support question.
  */
+function completionTailFor(duration: number): number {
+  return Math.min(COMPLETION_TAIL_SECONDS, duration * 0.1);
+}
+
 export function decideResume(
   progress: WatchProgress | undefined,
   duration: number | undefined,
@@ -110,7 +114,7 @@ export function decideResume(
   // resume because the length is unknown would break exactly the long files
   // where resuming matters most.
   if (duration !== undefined && Number.isFinite(duration)) {
-    if (duration - position <= COMPLETION_TAIL_SECONDS) {
+    if (duration - position <= completionTailFor(duration)) {
       return { kind: "start-over", reason: "near-end" };
     }
   }
@@ -142,7 +146,7 @@ export function shouldRecordProgress(
  */
 export function isCompleted(duration: number, position: number): boolean {
   if (!Number.isFinite(duration) || duration <= 0) return false;
-  return duration - position <= COMPLETION_TAIL_SECONDS;
+  return duration - position <= completionTailFor(duration);
 }
 
 /** A progress record for the moment playback finished. */

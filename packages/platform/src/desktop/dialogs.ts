@@ -342,7 +342,8 @@ function extensionFor(suggestedName: string, mimeType: string | undefined): stri
   const fromName = normaliseExtension(extensionOf(suggestedName));
   if (fromName !== "") return fromName;
   if (mimeType === undefined) return "";
-  return EXTENSION_BY_MIME[mimeType.toLowerCase()] ?? "";
+  const essence = (mimeType.split(";")[0] ?? "").trim().toLowerCase();
+  return EXTENSION_BY_MIME.get(essence) ?? "";
 }
 
 /**
@@ -353,14 +354,14 @@ function extensionFor(suggestedName: string, mimeType: string | undefined): stri
  * is a guess about a user's intent. Anything absent yields no extension and the
  * user names the file themselves.
  */
-const EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
-  "audio/x-mpegurl": "m3u",
-  "audio/mpegurl": "m3u",
-  "application/vnd.apple.mpegurl": "m3u8",
-  "application/x-mpegurl": "m3u8",
-  "application/json": "json",
-  "text/plain": "txt",
-};
+const EXTENSION_BY_MIME = new Map<string, string>([
+  ["audio/x-mpegurl", "m3u"],
+  ["audio/mpegurl", "m3u"],
+  ["application/vnd.apple.mpegurl", "m3u8"],
+  ["application/x-mpegurl", "m3u8"],
+  ["application/json", "json"],
+  ["text/plain", "txt"],
+]);
 
 /**
  * Whether a folder on this OS should be treated as case-insensitive.

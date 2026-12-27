@@ -1,13 +1,13 @@
 {
   "name": "luma",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Luma \u2014 a web-first, desktop-enhanced cross-platform local media player and library.",
   "license": "MIT",
   "type": "module",
-  "packageManager": "pnpm@12.4.1",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
-    "node": ">=22"
+    "node": "^22.13.0 || ^24.0.0 || >=26"
   },
   "scripts": {
     "build": "pnpm -r --workspace-concurrency=1 --filter './packages/*' build && pnpm --filter @luma/web build && pnpm --filter @luma/showcase build",
@@ -16,7 +16,7 @@
     "build:showcase": "pnpm --filter @luma/showcase build",
     "dev": "pnpm --filter @luma/web dev",
     "dev:showcase": "pnpm --filter @luma/showcase dev",
-    "desktop:dev": "pnpm --filter @luma/desktop dev",
+    "desktop:dev": "pnpm tauri dev",
     "desktop:build": "pnpm --filter @luma/desktop build",
     "desktop:package": "pnpm tauri build",
     "desktop:package:linux": "node scripts/package-linux.mjs build",
@@ -37,6 +37,7 @@
     "icons": "node scripts/generate-icons.mjs",
     "fixtures": "node scripts/generate-fixtures.mjs",
     "verify:prism": "node scripts/verify-prism.mjs",
+    "verify:desktop": "node scripts/verify-desktop-bundle.mjs",
     "verify": "pnpm verify:prism && pnpm lint && pnpm typecheck && pnpm styles:check && pnpm test",
     "clean": "node scripts/clean.mjs"
   },

@@ -65,10 +65,9 @@ describe("the region and its slots", () => {
     expect(region).toBeInTheDocument();
     expect(region).toContainElement(document.querySelector('[data-slot="player-viewport"]'));
 
-    // And the picture is a region of its own with a name of its own. Two nested
-    // regions answering to the same name is a landmark list where "Media player"
-    // appears twice and neither entry means anything.
-    expect(screen.getByRole("region", { name: "Video player" })).toBeInTheDocument();
+    // PlayerViewport omits its own nested role="region" inside PlayerRoot so
+    // assistive technology sees a single Media player landmark.
+    expect(screen.getAllByRole("region")).toHaveLength(1);
   });
 
   it("takes a name of its own", () => {
@@ -319,6 +318,40 @@ describe("the keyboard", () => {
 
     key(document, { key: "F" });
     expect(player.engine.calls.exitFullscreen).toBe(1);
+
+    Object.defineProperty(document, "fullscreenElement", {
+      value: null,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  it("toggles page fullscreen on W and exits on Escape", async () => {
+    const player = createTestPlayer();
+    const onTogglePageFullscreen = vi.fn();
+    const view = renderPlayer(player, {
+      pageFullscreen: false,
+      onTogglePageFullscreen,
+    });
+    await act(async () => {
+      await openMedia(player, { autoplay: true });
+    });
+
+    key(document, { key: "w" });
+    expect(onTogglePageFullscreen).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <PlayerControllerProvider controller={player.controller}>
+        <PlayerRoot
+          controller={player.controller}
+          pageFullscreen={true}
+          onTogglePageFullscreen={onTogglePageFullscreen}
+        />
+      </PlayerControllerProvider>,
+    );
+
+    key(document, { key: "Escape" });
+    expect(onTogglePageFullscreen).toHaveBeenCalledTimes(2);
   });
 
   it("steps frames when the engine can, and asks first when it cannot", async () => {
@@ -547,15 +580,36 @@ describe("auto-hiding", () => {
     expect(bar()).toHaveAttribute("data-visible", "false");
   });
 
-  it("keeps the bar up while the pointer is over the player", async () => {
+  it("keeps the bar up while the pointer is over the controls bar, and hides when resting over video", async () => {
     await renderIdlePlayer();
     const root = document.querySelector('[data-slot="player-root"]') as HTMLElement;
 
+    // Resting motionless over the video hides controls after the idle delay.
     fireEvent.pointerEnter(root);
-    advance(IDLE_HIDE_DELAY_MS * 4);
+    advance(IDLE_HIDE_DELAY_MS);
+    expect(bar()).toHaveAttribute("data-visible", "false");
 
-    // The user is reaching for a button; the button must not leave.
+    // Hovering over the controls bar itself keeps the buttons up.
+    fireEvent.pointerMove(root);
+    fireEvent.pointerEnter(bar());
+    advance(IDLE_HIDE_DELAY_MS * 4);
     expect(bar()).toHaveAttribute("data-visible", "true");
+  });
+
+  it("keeps letter and arrow shortcuts working while a toolbar button has focus", async () => {
+    const player = createTestPlayer();
+    renderPlayer(player);
+    await act(async () => {
+      await openMedia(player, { autoplay: true });
+    });
+
+    const stop = screen.getByRole("button", { name: "Stop" });
+    stop.focus();
+    fireEvent.keyDown(stop, { key: "k" });
+    expect(player.engine.calls.pause).toBe(1);
+
+    fireEvent.keyDown(stop, { key: "m" });
+    expect(player.engine.mutedValue).toBe(true);
   });
 
   it("keeps the bar up while the focus is inside it", async () => {
@@ -593,5 +647,69 @@ describe("auto-hiding", () => {
 
     expect(statusOf(player)).toBe("buffering");
     expect(bar()).toHaveAttribute("data-visible", "true");
+  });
+
+  it("hides overlay controls after idle delay even while paused, and toggles manually with H", async () => {
+    vi.useFakeTimers();
+    const player = createTestPlayer();
+    renderPlayer(player, { overlayControls: true });
+    await act(async () => {
+      await openMedia(player, { autoplay: false });
+    });
+
+    expect(bar()).toHaveAttribute("data-visible", "true");
+    advance(IDLE_HIDE_DELAY_MS);
+    expect(bar()).toHaveAttribute("data-visible", "false");
+
+    // Pressing H manually brings the floating toolbar back and hides it again.
+    fireEvent.keyDown(document, { key: "h" });
+    expect(bar()).toHaveAttribute("data-visible", "true");
+
+    fireEvent.keyDown(document, { key: "h" });
+    expect(bar()).toHaveAttribute("data-visible", "false");
+  });
+
+  it("hides immediately when the pointer leaves the player and does not get trapped by pointer focus", async () => {
+    await renderIdlePlayer();
+    const root = document.querySelector('[data-slot="player-root"]') as HTMLElement;
+    const pauseButton = screen.getByRole("button", { name: "Pause" });
+
+    // Simulate pointer-driven focus on a toolbar button (e.g., clicking a button or closing a popover).
+    fireEvent.pointerDown(pauseButton, { pointerType: "mouse" });
+    pauseButton.focus();
+
+    // Pointer moves off the controls bar, then leaves the player: HUD hides cleanly instead of sticking.
+    fireEvent.pointerLeave(bar(), { pointerType: "mouse" });
+    fireEvent.pointerLeave(root, { pointerType: "mouse" });
+    expect(bar()).toHaveAttribute("data-visible", "false");
+  });
+
+  it("ignores pointerup on the viewport when pointerdown originated elsewhere (drag release)", async () => {
+    vi.useFakeTimers();
+    try {
+      const player = createTestPlayer();
+      renderPlayer(player, { gestures: true, overlayControls: true });
+      await act(async () => {
+        await openMedia(player, { autoplay: true });
+      });
+
+      const viewport = document.querySelector<HTMLElement>('[data-slot="player-viewport"]')!;
+      // Releasing a drag started on the timeline over the viewport must NOT pause.
+      fireEvent.pointerUp(viewport, { pointerId: 1, button: 0, pointerType: "mouse", clientX: 100, clientY: 100 });
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(player.engine.calls.pause).toBe(0);
+
+      // A genuine click starting and ending on the viewport DOES toggle pause.
+      fireEvent.pointerDown(viewport, { pointerId: 2, button: 0, pointerType: "mouse", clientX: 100, clientY: 100 });
+      fireEvent.pointerUp(viewport, { pointerId: 2, button: 0, pointerType: "mouse", clientX: 102, clientY: 101 });
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(player.engine.calls.pause).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

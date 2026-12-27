@@ -57,13 +57,15 @@ export interface PlayerKeyboardOptions {
    */
   readonly isFullscreen?: boolean;
   /**
+   * Optional custom fullscreen toggle handler so hosts can fullscreen a
+   * wrapper container (preserving subtitle overlays and controls) instead of
+   * only the raw media element.
+   */
+  readonly onToggleFullscreen?: () => void;
+  /** Optional page-fullscreen toggle handler (triggered by `W`). */
+  readonly onTogglePageFullscreen?: () => void;
+  /**
    * Called after a key ran a command.
-   *
-   * This exists for the auto-hiding controls, which have to reappear when
-   * someone presses Space at a hidden player. Subscribing to `document`
-   * themselves would mean the player's chrome re-renders when the user types in
-   * some other part of the page; being told exactly when the player acted keeps
-   * the two hooks independent and the reveal exact.
    */
   readonly onCommand?: (command: PlayerCommand) => void;
 }
@@ -75,7 +77,15 @@ export interface PlayerKeyboardOptions {
  * through the state machine like any other.
  */
 export function usePlayerKeyboard(options: PlayerKeyboardOptions): void {
-  const { controller, target, enabled = true, isFullscreen = false, onCommand } = options;
+  const {
+    controller,
+    target,
+    enabled = true,
+    isFullscreen = false,
+    onToggleFullscreen,
+    onTogglePageFullscreen,
+    onCommand,
+  } = options;
 
   useEffect(() => {
     if (!enabled) return;
@@ -99,13 +109,12 @@ export function usePlayerKeyboard(options: PlayerKeyboardOptions): void {
         metaKey: event.metaKey,
         altKey: event.altKey,
         textEntry: isTextEntry(event.target instanceof Element ? event.target : null),
-        // The focused control, not the event target: a key pressed while a
-        // button has focus is delivered to the button, and a player that read
-        // `event.target` would see the button only when it is also the origin of
-        // the bubble — which it is not for a key released after focus moved.
-        ownsKeys: ownsKeyHandling(focused),
+        // Key-aware check: buttons still own Space/Enter, but clicking a
+        // toolbar button no longer disables K/M/F/Arrow shortcuts.
+        ownsKeys: ownsKeyHandling(focused, event.key),
       });
       if (command === undefined) return;
+      if (command.kind === "toggle-page-fullscreen" && onTogglePageFullscreen === undefined) return;
 
       // Holding a key is a legitimate gesture for seeking and for volume, and a
       // malfunction for everything else — see `allowsKeyRepeat`.
@@ -116,13 +125,21 @@ export function usePlayerKeyboard(options: PlayerKeyboardOptions): void {
       // before the command runs rather than after, because a command that
       // rejects must still not have scrolled the page on its way out.
       event.preventDefault();
-      runCommand(command, controller, isFullscreen);
+      runCommand(command, controller, isFullscreen, onToggleFullscreen, onTogglePageFullscreen);
       onCommand?.(command);
     };
 
     node.addEventListener("keydown", onKeyDown as EventListener);
     return () => node.removeEventListener("keydown", onKeyDown as EventListener);
-  }, [controller, target, enabled, isFullscreen, onCommand]);
+  }, [
+    controller,
+    target,
+    enabled,
+    isFullscreen,
+    onToggleFullscreen,
+    onTogglePageFullscreen,
+    onCommand,
+  ]);
 }
 
 /**
@@ -136,6 +153,8 @@ function runCommand(
   command: PlayerCommand,
   controller: PlayerController,
   isFullscreen: boolean,
+  onToggleFullscreen?: () => void,
+  onTogglePageFullscreen?: () => void,
 ): void {
   switch (command.kind) {
     case "toggle-play":
@@ -160,7 +179,15 @@ function runCommand(
       invoke(() => controller.toggleMute(), "toggle-mute");
       return;
 
+    case "toggle-page-fullscreen":
+      onTogglePageFullscreen?.();
+      return;
+
     case "toggle-fullscreen":
+      if (onToggleFullscreen !== undefined) {
+        onToggleFullscreen();
+        return;
+      }
       invoke(() => controller.toggleFullscreen(isFullscreen), "toggle-fullscreen");
       return;
 

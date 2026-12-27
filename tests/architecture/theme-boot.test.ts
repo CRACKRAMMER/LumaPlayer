@@ -46,57 +46,62 @@ const ENTRY_POINTS = [
   "apps/showcase/index.html",
 ] as const;
 
+/** The external pre-paint script each HTML entry point loads synchronously. */
+const BOOT_SCRIPTS = [
+  "apps/web/public/theme-boot.js",
+  "apps/desktop/public/theme-boot.js",
+  "apps/showcase/public/theme-boot.js",
+] as const;
+
 function read(relative: string): string {
   return readFileSync(path.join(repoRoot, relative), "utf8");
 }
 
 describe("the pre-paint theme script", () => {
-  it.each(ENTRY_POINTS)("%s reads the key the app writes", (file) => {
+  it.each(ENTRY_POINTS)("%s loads the synchronous external /theme-boot.js without inline scripts", (file) => {
     const html = read(file);
 
-    // Asserted as "the literal appears inside a getItem call", because a bare
-    // substring match would also pass on the key appearing in a comment — and
-    // these files are mostly comment.
-    expect(html).toContain(`localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)})`);
+    expect(html).toContain('<script src="/theme-boot.js"></script>');
+    expect(html).not.toMatch(/<script(?:\s[^>]*)?>[\s\S]*?localStorage\.getItem/);
   });
 
-  it.each(ENTRY_POINTS)("%s writes the attribute the stylesheet matches", (file) => {
-    const html = read(file);
+  it("enforces a strict script-src 'self' CSP and no-referrer policy on the web app", () => {
+    const html = read("apps/web/index.html");
 
-    expect(html).toContain(
-      `setAttribute(${JSON.stringify(THEME_ATTRIBUTE)}, stored)`,
-    );
+    expect(html).toContain('http-equiv="Content-Security-Policy"');
+    expect(html).toContain("script-src 'self'");
+    expect(html).not.toContain("frame-ancestors");
+    expect(html).toContain('name="referrer" content="no-referrer"');
   });
 
-  it.each(ENTRY_POINTS)("%s accepts exactly the modes the type defines", (file) => {
-    const html = read(file);
+  it.each(BOOT_SCRIPTS)("%s reads the key the app writes", (file) => {
+    const script = read(file);
 
-    // The script's own comparison, which is a chain of `||` over string
-    // literals. Reading it out of the file rather than restating it is the
-    // point: a mode added to `ThemeMode` and not to the HTML fails here.
-    const compared = [...html.matchAll(/stored === "([a-z]+)"/g)].map((match) => match[1]);
+    expect(script).toContain(`localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)})`);
+  });
+
+  it.each(BOOT_SCRIPTS)("%s writes the attribute the stylesheet matches", (file) => {
+    const script = read(file);
+
+    expect(script).toContain(`setAttribute(${JSON.stringify(THEME_ATTRIBUTE)}, stored)`);
+  });
+
+  it.each(BOOT_SCRIPTS)("%s accepts exactly the modes the type defines", (file) => {
+    const script = read(file);
+
+    const compared = [...script.matchAll(/stored === "([a-z]+)"/g)].map((match) => match[1]);
     expect([...compared].sort()).toEqual([...THEME_MODES].sort());
   });
 
-  it("is the same script in every entry point", () => {
-    // The files are duplicates by necessity — HTML cannot import — so this
-    // compares the parts that matter rather than the whole file, which differs
-    // in the manifest link and in the comments explaining that.
-    const body = (html: string): string =>
-      /\(function \(\) \{[\s\S]*?\}\)\(\);\n/.exec(html)?.[0] ?? "";
-
-    const scripts = ENTRY_POINTS.map((file) => [file, body(read(file))] as const);
-    // An empty body would make every entry point "the same script" as every
-    // other one that also has none, so the comparison is anchored to a script
-    // actually being there. Without this the whole file passes if the regex
-    // stops matching, which is how this kind of test dies.
+  it("is byte-identical in every entry point", () => {
+    const scripts = BOOT_SCRIPTS.map((file) => [file, read(file)] as const);
     for (const [file, script] of scripts) {
       expect(script, `${file} has no pre-paint script`).toContain("localStorage.getItem");
     }
 
     const [, reference] = scripts[0] ?? [];
     for (const [file, script] of scripts) {
-      expect(script, `${file} differs from ${ENTRY_POINTS[0]}`).toBe(reference);
+      expect(script, `${file} differs from ${BOOT_SCRIPTS[0]}`).toBe(reference);
     }
   });
 });

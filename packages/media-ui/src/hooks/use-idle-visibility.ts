@@ -52,6 +52,18 @@ export interface IdleVisibilityOptions {
    * error message, a loading indicator, an open menu.
    */
   readonly pinned?: boolean;
+  /**
+   * Optional sub-element (typically the controls overlay container) whose
+   * hover and focus hold the controls visible, while resting motionless over
+   * the video surface still allows auto-hiding. Defaults to `container`.
+   */
+  readonly holdTarget?: RefObject<HTMLElement | null>;
+  /**
+   * Optional CSS selector inside `container` whose matching element holds
+   * controls visible on hover/focus (e.g. `[data-slot="player-controls"]`),
+   * avoiding passing refs through render props.
+   */
+  readonly holdSelector?: string;
 }
 
 export interface IdleVisibility {
@@ -81,7 +93,14 @@ export function useIdleVisibility(
   container: RefObject<HTMLElement | null>,
   options: IdleVisibilityOptions = {},
 ): IdleVisibility {
-  const { delay = IDLE_HIDE_DELAY_MS, enabled = true, pinned = false } = options;
+  const {
+    delay = IDLE_HIDE_DELAY_MS,
+    enabled = true,
+    pinned = false,
+    holdTarget,
+    holdSelector,
+  } = options;
+  const watchTarget = holdTarget ?? container;
 
   /**
    * The timer's opinion, and nothing else's.
@@ -100,6 +119,15 @@ export function useIdleVisibility(
 
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pointerInside = useRef(false);
+  /**
+   * Whether the latest focus inside the player came from a pointer click rather
+   * than keyboard navigation. Pointer clicks on toolbar buttons or closing a
+   * popover must NOT permanently trap the floating HUD open, while Tab / arrow
+   * keyboard focus still holds controls visible for accessibility.
+   */
+  const focusFromPointer = useRef(false);
+  /** Timestamp of explicit manual `conceal()` to absorb tiny mouse release jitter. */
+  const concealedAt = useRef(0);
 
   // The one transition the timer cannot see for itself. `hidden` may still be set
   // from before the pin — the bar was hidden, the error appeared — and a countdown
@@ -137,19 +165,22 @@ export function useIdleVisibility(
     timer.current = setTimeout(() => {
       timer.current = undefined;
       if (pointerInside.current) return;
-      if (hasFocusWithin(container)) return;
+      if (!focusFromPointer.current && hasFocusWithin(watchTarget, holdSelector)) return;
+      if (hasActiveDragWithin(container)) return;
       setHidden(true);
     }, delay);
-  }, [clear, container, delay, held]);
+  }, [clear, container, watchTarget, holdSelector, delay, held]);
 
   /** Show the controls and restart the countdown. Stable, so it can be a prop. */
   const reveal = useCallback(() => {
+    concealedAt.current = 0;
     setHidden(false);
     arm();
   }, [arm]);
 
   const conceal = useCallback(() => {
     clear();
+    concealedAt.current = Date.now();
     setHidden(true);
   }, [clear]);
 
@@ -165,42 +196,109 @@ export function useIdleVisibility(
   useEffect(() => {
     const node = container.current;
     if (node === null || !enabled) return;
+    const matchedHoldNodes =
+      holdSelector !== undefined
+        ? Array.from(node.querySelectorAll<HTMLElement>(holdSelector))
+        : [];
+    const holdNodes =
+      matchedHoldNodes.length > 0 ? matchedHoldNodes : [watchTarget.current ?? node];
 
-    const onPointerMove = (): void => reveal();
-    const onPointerDown = (): void => reveal();
-    const onPointerEnter = (): void => {
+    const onPointerMove = (event: PointerEvent): void => {
+      // Touch taps are handled explicitly so dragging/tapping does not fight toggle.
+      if (event.pointerType === "touch") return;
+      if (concealedAt.current > 0 && Date.now() - concealedAt.current < 250) return;
+      if (holdSelector !== undefined) {
+        pointerInside.current =
+          event.target instanceof Element && event.target.closest(holdSelector) !== null;
+      }
+      reveal();
+    };
+    const onPointerOver = (event: PointerEvent): void => {
+      if (event.pointerType === "touch" || holdSelector === undefined) return;
+      if (concealedAt.current > 0 && Date.now() - concealedAt.current < 250) return;
+      if (event.target instanceof Element && event.target.closest(holdSelector) !== null) {
+        pointerInside.current = true;
+        reveal();
+      }
+    };
+    const onPointerDown = (event: PointerEvent): void => {
+      focusFromPointer.current = true;
+      if (event.pointerType === "touch") return;
+      if (holdSelector !== undefined) {
+        pointerInside.current =
+          event.target instanceof Element && event.target.closest(holdSelector) !== null;
+      }
+      reveal();
+    };
+    const onKeyDown = (): void => {
+      focusFromPointer.current = false;
+    };
+    const onPointerEnter = (event: PointerEvent): void => {
+      if (event.pointerType === "touch") return;
+      if (concealedAt.current > 0 && Date.now() - concealedAt.current < 250) return;
       pointerInside.current = true;
       reveal();
     };
-    const onPointerLeave = (): void => {
+    const onPointerLeave = (event: PointerEvent): void => {
+      if (event.pointerType === "touch") return;
       pointerInside.current = false;
-      // Restarted rather than left running: the countdown may have already
-      // expired while the pointer was inside and been skipped by the guard
-      // above, and without this the controls would stay up until the next
-      // unrelated interaction.
-      reveal();
+      arm();
     };
-    const onFocusIn = (): void => reveal();
-    // Focus leaving is not an interaction to hold the controls for, but it does
-    // take away the guard's reason to skip hiding, so the clock is restarted
-    // and the next tick decides honestly.
-    const onFocusOut = (): void => reveal();
+    const onContainerLeave = (event: PointerEvent): void => {
+      if (event.pointerType === "touch") return;
+      pointerInside.current = false;
+      if (
+        !held &&
+        !hasActiveDragWithin(container) &&
+        (focusFromPointer.current || !hasFocusWithin(watchTarget, holdSelector))
+      ) {
+        clear();
+        setHidden(true);
+        return;
+      }
+      arm();
+    };
+    const onFocusIn = (): void => {
+      if (!focusFromPointer.current) {
+        reveal();
+      } else {
+        arm();
+      }
+    };
+    const onFocusOut = (): void => {
+      if (!focusFromPointer.current) {
+        reveal();
+      } else {
+        arm();
+      }
+    };
 
     node.addEventListener("pointermove", onPointerMove);
-    node.addEventListener("pointerdown", onPointerDown);
-    node.addEventListener("pointerenter", onPointerEnter);
-    node.addEventListener("pointerleave", onPointerLeave);
+    node.addEventListener("pointerover", onPointerOver);
+    node.addEventListener("pointerdown", onPointerDown, true);
+    node.addEventListener("keydown", onKeyDown, true);
+    node.addEventListener("pointerleave", onContainerLeave);
+    for (const holdNode of holdNodes) {
+      holdNode.addEventListener("pointerenter", onPointerEnter);
+      holdNode.addEventListener("pointerleave", onPointerLeave);
+    }
     node.addEventListener("focusin", onFocusIn);
     node.addEventListener("focusout", onFocusOut);
     return () => {
+      pointerInside.current = false;
       node.removeEventListener("pointermove", onPointerMove);
-      node.removeEventListener("pointerdown", onPointerDown);
-      node.removeEventListener("pointerenter", onPointerEnter);
-      node.removeEventListener("pointerleave", onPointerLeave);
+      node.removeEventListener("pointerover", onPointerOver);
+      node.removeEventListener("pointerdown", onPointerDown, true);
+      node.removeEventListener("keydown", onKeyDown, true);
+      node.removeEventListener("pointerleave", onContainerLeave);
+      for (const holdNode of holdNodes) {
+        holdNode.removeEventListener("pointerenter", onPointerEnter);
+        holdNode.removeEventListener("pointerleave", onPointerLeave);
+      }
       node.removeEventListener("focusin", onFocusIn);
       node.removeEventListener("focusout", onFocusOut);
     };
-  }, [container, enabled, reveal]);
+  }, [arm, clear, container, watchTarget, holdSelector, enabled, held, reveal]);
 
   const toggle = useCallback(() => {
     if (visible) conceal();
@@ -225,9 +323,28 @@ export function useIdleVisibility(
  * argument has a dependency the dependency array cannot express, and React's
  * compiler refuses to preserve the memoization rather than guess.
  */
-function hasFocusWithin(container: RefObject<HTMLElement | null>): boolean {
+function hasFocusWithin(
+  container: RefObject<HTMLElement | null>,
+  holdSelector?: string,
+): boolean {
   const element = container.current;
   if (element === null || typeof document === "undefined") return false;
   const focused = document.activeElement;
-  return focused !== null && element.contains(focused);
+  if (focused === null) return false;
+  if (holdSelector !== undefined) {
+    const holds = Array.from(element.querySelectorAll<HTMLElement>(holdSelector));
+    return holds.some((hold) => hold.contains(focused));
+  }
+  return element.contains(focused);
+}
+
+/**
+ * Whether an interactive timeline scrub or drag gesture is active inside the
+ * player root. Keeps floating controls from auto-hiding (and becoming `inert`)
+ * if the pointer drifts outside the bottom bar while scrubbing for >3 seconds.
+ */
+function hasActiveDragWithin(container: RefObject<HTMLElement | null>): boolean {
+  const element = container.current;
+  if (element === null) return false;
+  return element.querySelector('[data-scrub="preview"],[data-dragging="true"]') !== null;
 }

@@ -35,6 +35,7 @@ import {
   type Playlist,
   type PlaylistEntry,
   parsePlaylist,
+  schemeOf,
   serialisePlaylist,
 } from "@luma/media-core";
 import { normaliseText, shortId } from "@luma/shared";
@@ -134,7 +135,10 @@ export function createPlaylistDocument(
   clock: Clock,
 ): PlaylistDocument {
   const now = clock();
-  const items = (options.items ?? []).slice(0, MAX_PLAYLIST_ITEMS).map(buildPlaylistItem);
+  const items = (options.items ?? [])
+    .filter((item) => !isUnsafePlaylistLocation(item.location))
+    .slice(0, MAX_PLAYLIST_ITEMS)
+    .map(buildPlaylistItem);
 
   return {
     id: shortId("pl"),
@@ -150,16 +154,34 @@ export function createPlaylistDocument(
   };
 }
 
+function isUnsafePlaylistLocation(location: string): boolean {
+  const trimmed = location.trim();
+  if (trimmed === "") return true;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return true;
+  const scheme = schemeOf(trimmed);
+  return scheme !== undefined && scheme !== "http:" && scheme !== "https:" && scheme !== "file:";
+}
+
 /**
  * Build one entry, deriving its media identity when the location is storable.
  *
- * The identity is derived here rather than at render time so that a playlist
- * exported and re-imported keeps the same key, and so a library row can be found
- * from an entry without a lookup table.
+ * Refuses blocked or unsupported URL schemes (such as `javascript:`, `data:`,
+ * `vbscript:`) and control characters so hostile locations cannot be stored in
+ * persisted playlists.
  */
 export function buildPlaylistItem(init: PlaylistItemInit): PlaylistItem {
-  const source = librarySourceFromLocation(init.location, { origin: "playlist" });
-  const location = source === undefined ? init.location.trim() : locationOf(source);
+  const trimmed = init.location.trim();
+  if (isUnsafePlaylistLocation(trimmed)) {
+    const scheme = schemeOf(trimmed);
+    throw new Error(
+      scheme === undefined
+        ? "Playlist item location is empty or contains invalid characters."
+        : `Playlist item uses an unsupported scheme (${scheme}).`,
+    );
+  }
+  const source = librarySourceFromLocation(trimmed, { origin: "playlist" });
+  const location = source === undefined ? trimmed : locationOf(source);
   const title = normaliseText(init.title ?? "") || titleFromLocation(location);
 
   return {
@@ -232,11 +254,20 @@ export function addPlaylistItems(
     return { playlist, rejected: [`This playlist is full (${MAX_PLAYLIST_ITEMS} entries).`] };
   }
 
-  const accepted = items.slice(0, room);
-  const rejected =
-    items.length > room
-      ? [`${items.length - room} entries were not added; the playlist is full.`]
-      : [];
+  const safeItems: PlaylistItemInit[] = [];
+  const rejected: string[] = [];
+  for (const item of items) {
+    if (isUnsafePlaylistLocation(item.location)) {
+      rejected.push("Skipped an entry with an unsupported or unsafe location.");
+      continue;
+    }
+    safeItems.push(item);
+  }
+
+  const accepted = safeItems.slice(0, room);
+  if (safeItems.length > room) {
+    rejected.push(`${safeItems.length - room} entries were not added; the playlist is full.`);
+  }
   if (accepted.length === 0) return { playlist, rejected };
 
   const index = clampIndex(options.at ?? playlist.entries.length, 0, playlist.entries.length);
@@ -377,6 +408,8 @@ export interface ImportPlaylistOptions {
 
 export interface ImportedPlaylist {
   readonly document: PlaylistDocument;
+  /** Set when the source playlist was refused before parsing (for example, oversize). */
+  readonly rejected?: "too-large";
   /**
    * Everything the parser and this module refused or dropped. Surfaced rather
    * than swallowed: a user whose 4 000-entry IPTV list lost three entries needs
@@ -429,7 +462,11 @@ export function importPlaylistDocument(
   const dropped = items.length - document.entries.length;
   if (dropped > 0) warnings.push(`${dropped} entries were not imported; the playlist is full.`);
 
-  return { document, warnings };
+  return {
+    document,
+    ...(parsed.playlist.rejected === undefined ? {} : { rejected: parsed.playlist.rejected }),
+    warnings,
+  };
 }
 
 export interface ExportPlaylistOptions {

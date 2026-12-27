@@ -109,13 +109,17 @@ function usePlayerValue<T>(
     setValue(read(controller));
   }
 
-  useEffect(
-    () =>
-      subscribe(controller, (next) =>
-        setValue((previous) => (equal(previous, next) ? previous : next)),
-      ),
-    [controller, read, subscribe, equal],
-  );
+  useEffect(() => {
+    const sync = (next: T): void => {
+      setValue((previous) => (equal(previous, next) ? previous : next));
+    };
+    const unsubscribe = subscribe(controller, sync);
+    // Catch transitions that fired between render's initial `useState` read and
+    // passive `useEffect` subscription (for example fast local decode errors or
+    // metadata arriving while a lazy player screen mounts).
+    sync(read(controller));
+    return unsubscribe;
+  }, [controller, read, subscribe, equal]);
 
   return value;
 }
@@ -171,6 +175,9 @@ const readVolume = (controller: PlayerController): PlayerVolume => {
   return { volume: snapshot.volume, muted: snapshot.muted };
 };
 
+const sameVolume = (a: PlayerVolume, b: PlayerVolume): boolean =>
+  a.volume === b.volume && a.muted === b.muted;
+
 const subscribeVolume = (
   controller: PlayerController,
   onChange: (value: PlayerVolume) => void,
@@ -188,12 +195,25 @@ const subscribeVolume = (
  * back at 100%.
  */
 export function usePlayerVolume(controller: PlayerController): PlayerVolume {
-  return usePlayerValue(controller, readVolume, subscribeVolume);
+  return usePlayerValue(controller, readVolume, subscribeVolume, sameVolume);
 }
 
 // --- tracks, queue, buffered, A-B ----------------------------------------
 
 const readTracks = (controller: PlayerController): MediaTracks => controller.getTracks();
+
+const sameIdList = (
+  a: readonly { readonly id: string }[],
+  b: readonly { readonly id: string }[],
+): boolean => a.length === b.length && a.every((entry, idx) => entry.id === b[idx]?.id);
+
+const sameTracks = (a: MediaTracks, b: MediaTracks): boolean =>
+  a === b ||
+  (sameIdList(a.video, b.video) &&
+    sameIdList(a.audio, b.audio) &&
+    sameIdList(a.subtitle, b.subtitle) &&
+    sameIdList(a.chapters, b.chapters));
+
 const subscribeTracks = (
   controller: PlayerController,
   onChange: (tracks: MediaTracks) => void,
@@ -211,7 +231,7 @@ const subscribeTracks = (
 
 /** Audio, subtitle and video tracks in the loaded source. */
 export function usePlayerTracks(controller: PlayerController): MediaTracks {
-  return usePlayerValue(controller, readTracks, subscribeTracks);
+  return usePlayerValue(controller, readTracks, subscribeTracks, sameTracks);
 }
 
 const readQueue = (controller: PlayerController): PlaybackQueue => controller.getQueue();
@@ -240,6 +260,12 @@ export function usePlayerQueue(controller: PlayerController): PlaybackQueue {
 
 const readBuffered = (controller: PlayerController): readonly BufferedRange[] =>
   controller.getBuffered();
+
+const sameBuffered = (a: readonly BufferedRange[], b: readonly BufferedRange[]): boolean =>
+  a === b ||
+  (a.length === b.length &&
+    a.every((range, idx) => range.start === b[idx]?.start && range.end === b[idx]?.end));
+
 const subscribeBuffered = (
   controller: PlayerController,
   onChange: (ranges: readonly BufferedRange[]) => void,
@@ -254,7 +280,7 @@ const subscribeBuffered = (
  * change at all.
  */
 export function usePlayerBuffered(controller: PlayerController): readonly BufferedRange[] {
-  return usePlayerValue(controller, readBuffered, subscribeBuffered);
+  return usePlayerValue(controller, readBuffered, subscribeBuffered, sameBuffered);
 }
 
 const readAbRepeat = (controller: PlayerController): AbRepeat => controller.getAbRepeat();
@@ -277,17 +303,50 @@ export function usePlayerAbRepeat(controller: PlayerController): AbRepeat {
 
 // --- capabilities --------------------------------------------------------
 
+const readCapabilities = (controller: PlayerController): EngineCapabilities =>
+  controller.getCapabilities();
+
+const sameCapabilities = (a: EngineCapabilities, b: EngineCapabilities): boolean =>
+  a.id === b.id &&
+  a.frameStep === b.frameStep &&
+  a.frameAccurate === b.frameAccurate &&
+  a.screenshot === b.screenshot &&
+  a.pictureInPicture === b.pictureInPicture &&
+  a.fullscreen === b.fullscreen &&
+  a.audioTrackSelection === b.audioTrackSelection &&
+  a.subtitleTrackSelection === b.subtitleTrackSelection &&
+  a.qualitySelection === b.qualitySelection &&
+  a.localFileAccess === b.localFileAccess &&
+  a.rateRange.min === b.rateRange.min &&
+  a.rateRange.max === b.rateRange.max;
+
+const subscribeCapabilities = (
+  controller: PlayerController,
+  onChange: (value: EngineCapabilities) => void,
+): Unsubscribe => {
+  const offState = controller.on("state-changed", (payload) => {
+    if (payload.reason === "engine-replaced") {
+      onChange(controller.getCapabilities());
+    }
+  });
+  const offLoaded = controller.on("media-loaded", () => {
+    onChange(controller.getCapabilities());
+  });
+  return () => {
+    offState();
+    offLoaded();
+  };
+};
+
 /**
- * What the engine can do.
+ * What the currently attached engine can do.
  *
- * Constant for the controller's lifetime, so there is nothing to subscribe to.
- * It is a hook rather than a direct call so that a component reads it the same
- * way it reads everything else, and so that the day capabilities become
- * media-dependent there is one call site to change rather than every component.
+ * Refreshes when `replaceEngine` swaps between audio/video/streaming engines
+ * (e.g. an `<audio>` element replaced by a `<video>` element) while avoiding
+ * re-renders on ordinary playback ticks.
  */
 export function usePlayerCapabilities(controller: PlayerController): EngineCapabilities {
-  const [value] = useState(() => controller.getCapabilities());
-  return value;
+  return usePlayerValue(controller, readCapabilities, subscribeCapabilities, sameCapabilities);
 }
 
 // --- the transport bar, as one subscription ------------------------------

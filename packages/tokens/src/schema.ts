@@ -152,18 +152,18 @@ export const TOKENS = {
     group: "surface",
     description: "Panels on the page: cards, the sidebar, list rows, text fields.",
     rationale:
-      "One step up the ladder from `--color-background` (zinc-50 on dark's zinc-900): enough that a panel is visible without a border, small enough that a screen full of panels still reads as one surface.",
+      "One step up the ladder from `--color-background` (zinc-50 in light, deep obsidian #121216 in dark): enough that a panel is visible without a heavy border, small enough that a screen full of panels still reads as one cohesive surface.",
     light: "#fafafa",
-    dark: "#18181b",
+    dark: "#121216",
   },
   "--color-surface-elevated": {
     kind: "themed",
     group: "surface",
     description: "Things that float above the page: dialogs, menus, popovers, toasts.",
     rationale:
-      "The top of the ladder (white / zinc-800). A dialog is also separated by `--color-overlay`; the extra lightness is what makes it read as *above* rather than *beside* the page, which matters most in dark where a shadow barely registers.",
+      "The top of the ladder (white in light, obsidian #1c1c21 in dark). A dialog is also separated by `--color-overlay`; the extra lightness is what makes it read as *above* rather than *beside* the page, while keeping enough headroom for vibrant solid accent fills to clear 3:1 contrast.",
     light: "#ffffff",
-    dark: "#27272a",
+    dark: "#1c1c21",
   },
   "--color-surface-hover": {
     kind: "themed",
@@ -234,6 +234,25 @@ export const TOKENS = {
     light: "#ffffff",
     dark: "#18181b",
   },
+  "--color-accent-solid": {
+    kind: "themed",
+    group: "status",
+    description:
+      "Rich solid brand fill for primary call-to-action buttons and emphasized pills.",
+    rationale:
+      "Separates rich primary button fills from text/icon `--color-accent` so dark mode keeps a saturated violet (#864bf5) with crisp white foreground (4.7:1) while clearing 3.0:1 against every dark surface including hovered `--color-surface-elevated`. Light mode pairs violet-700 (#6d28d9) with pure white (8.3:1).",
+    light: "#6d28d9",
+    dark: "#864bf5",
+  },
+  "--color-accent-solid-foreground": {
+    kind: "themed",
+    group: "status",
+    description: "Text and icons drawn on top of `--color-accent-solid`.",
+    rationale:
+      "Pure white (#ffffff) on light's violet-700 and crisp near-white (#fcfcfd) on dark's #864bf5 — both clear 4.5:1 AA on their fill so primary CTAs read as luminous white-on-violet in every theme.",
+    light: "#ffffff",
+    dark: "#fcfcfd",
+  },
   "--color-danger": {
     kind: "themed",
     group: "status",
@@ -296,9 +315,9 @@ export const TOKENS = {
     description:
       "Decorative separators: the line under a header, a divider between list rows, a card outline.",
     rationale:
-      "zinc-700 / zinc-200 — deliberately low contrast: 1.9:1 at its strongest, on dark's page, and as little as 1.1:1 where a surface is already close to it. WCAG 1.4.11 exempts a separator that only repeats what the layout already says, and a 3:1 divider would draw a visible grid over every screen. Anything whose border is the *only* thing identifying it uses `--color-border-strong`.",
+      "Soft obsidian #2a2a32 in dark / zinc-200 in light — deliberately low contrast: well under 3:1 across every surface so dividers whisper rather than drawing a visible grid over every screen. Anything whose border is the *only* thing identifying it uses `--color-border-strong`.",
     light: "#e4e4e7",
-    dark: "#3f3f46",
+    dark: "#2a2a32",
   },
   "--color-border-strong": {
     kind: "themed",

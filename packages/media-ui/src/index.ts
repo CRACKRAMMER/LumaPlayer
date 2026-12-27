@@ -85,16 +85,17 @@ export { useStableValue, signatureOf } from "./hooks/use-stable-value";
 
 // --- the player chrome ---
 export { PlayerRoot } from "./player/player-root";
-export type { PlayerRootProps } from "./player/player-root";
+export type { PlayerControlsRenderContext, PlayerRootProps } from "./player/player-root";
 export { PlayerViewport } from "./player/player-viewport";
-export type { PlayerViewportProps } from "./player/player-viewport";
+export type { PlayerViewportLabels, PlayerViewportProps } from "./player/player-viewport";
 export { PlayerControls } from "./player/player-controls";
-export type { PlayerControlsProps } from "./player/player-controls";
+export type { PlayerControlLabels, PlayerControlsProps } from "./player/player-controls";
 export {
   CAPTURE_FAILED_MESSAGE,
   FullscreenButton,
   MuteButton,
   NextButton,
+  PageFullscreenButton,
   PictureInPictureButton,
   PlayPauseButton,
   PreviousButton,
@@ -104,7 +105,17 @@ export {
   StopButton,
   TransportButton,
 } from "./player/buttons";
-export type { ScreenshotButtonProps, SeekButtonProps, TransportButtonProps } from "./player/buttons";
+export type {
+  FullscreenButtonProps,
+  LabeledTransportButtonProps,
+  MuteButtonProps,
+  PageFullscreenButtonProps,
+  PictureInPictureButtonProps,
+  PlayPauseButtonProps,
+  ScreenshotButtonProps,
+  SeekButtonProps,
+  TransportButtonProps,
+} from "./player/buttons";
 export { VOLUME_SLIDER_STEP, VolumeControl } from "./player/volume-control";
 export type { VolumeControlProps } from "./player/volume-control";
 
@@ -149,7 +160,11 @@ export type { SubtitleTextProps } from "./subtitles/subtitle-text";
 export { SubtitleMenu } from "./subtitles/subtitle-menu";
 export type { SubtitleMenuProps, SubtitleSelection } from "./subtitles/subtitle-menu";
 export { SUBTITLE_OFF_VALUE, SubtitleLayerControls } from "./subtitles/subtitle-layer-controls";
-export type { SubtitleLayerControlsProps } from "./subtitles/subtitle-layer-controls";
+export type {
+  SubtitleColorLabels,
+  SubtitleLayerControlsLabels,
+  SubtitleLayerControlsProps,
+} from "./subtitles/subtitle-layer-controls";
 export {
   DEFAULT_SUBTITLE_LAYER_SETTINGS,
   SUBTITLE_DELAY_RANGE_MS,
@@ -205,13 +220,13 @@ export {
   AUDIO_DEFAULT_VALUE,
   AudioTrackMenu,
 } from "./menus/audio-track-menu";
-export type { AudioTrackMenuProps } from "./menus/audio-track-menu";
+export type { AudioTrackMenuLabels, AudioTrackMenuProps } from "./menus/audio-track-menu";
 export { ChapterMenu, OUTSIDE_CHAPTERS_LABEL } from "./menus/chapter-menu";
-export type { ChapterMenuProps } from "./menus/chapter-menu";
+export type { ChapterMenuLabels, ChapterMenuProps } from "./menus/chapter-menu";
 export { PlaybackRateMenu } from "./menus/playback-rate-menu";
-export type { PlaybackRateMenuProps } from "./menus/playback-rate-menu";
+export type { PlaybackRateMenuLabels, PlaybackRateMenuProps } from "./menus/playback-rate-menu";
 export { NO_QUALITY_OPTIONS_LABEL, QualityMenu } from "./menus/quality-menu";
-export type { QualityMenuProps } from "./menus/quality-menu";
+export type { QualityMenuLabels, QualityMenuProps } from "./menus/quality-menu";
 export {
   audioTrackOptions,
   chapterOptions,
@@ -269,8 +284,14 @@ export type {
 
 // --- music mode ---
 export { AlbumArt, safeArtworkUrl } from "./music/album-art";
-export { PlayerLayout } from "./player/player-layout";
-export type { PlayerLayoutPreset, PlayerLayoutProps } from "./player/player-layout";
+export {
+  PLAYER_SPLIT_COLLAPSE_THRESHOLD,
+  PLAYER_SPLIT_DEFAULT,
+  PLAYER_SPLIT_MAX,
+  PLAYER_SPLIT_MIN,
+  PlayerLayout,
+} from "./player/player-layout";
+export type { PlayerLayoutProps } from "./player/player-layout";
 export type { AlbumArtProps, AlbumArtSize } from "./music/album-art";
 export { NowPlaying, UNTITLED_TRACK, describeTrack } from "./music/now-playing";
 export type { NowPlayingProps, TrackDescription } from "./music/now-playing";
@@ -334,8 +355,10 @@ export {
   CameraIcon,
   ChapterMarkIcon,
   ExitFullscreenIcon,
+  ExitPageFullscreenIcon,
   FullscreenIcon,
   NextIcon,
+  PageFullscreenIcon,
   PauseIcon,
   PictureInPictureIcon,
   PlayIcon,

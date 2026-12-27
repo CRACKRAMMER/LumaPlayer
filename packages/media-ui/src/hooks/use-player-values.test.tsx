@@ -242,6 +242,35 @@ describe("usePlayerBuffered", () => {
     });
     expect(renders).toBe(2);
   });
+
+  it("syncs transitions that occurred between render and effect subscription", async () => {
+    const player = createTestPlayer();
+    await openMedia(player, { autoplay: true });
+    let failedOnce = false;
+    const realOn = player.controller.on.bind(player.controller);
+    const spyOn: typeof player.controller.on = ((event, listener) => {
+      if (!failedOnce) {
+        failedOnce = true;
+        // Simulate an error arriving just before the effect attaches its listener.
+        player.engine.failWith(permanentFailure);
+      }
+      return realOn(event, listener);
+    }) as typeof player.controller.on;
+    player.controller.on = spyOn;
+
+    controller = player.controller;
+    renders = 0;
+    renderInPlayer(
+      <Probe
+        read={usePlayerStatus}
+        onRender={() => {
+          renders += 1;
+        }}
+      />,
+      player.controller,
+    );
+    expect(shownValue()).toBe('"error"');
+  });
 });
 
 /** Re-exported by `@luma/media-core`; spelled out so the failure is readable. */

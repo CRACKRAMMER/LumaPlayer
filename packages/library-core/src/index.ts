@@ -111,7 +111,13 @@ export {
   recentlyPlayed,
   recordPlay,
 } from "./history";
-export type { HistoryEntry, HistoryPlay, HistoryPolicy, HistoryPrivacy } from "./history";
+export type {
+  HistoryEntry,
+  HistoryPlay,
+  HistoryPolicy,
+  HistoryPrivacy,
+  HistorySourceRef,
+} from "./history";
 
 export {
   MAX_PLAYLIST_ITEMS,

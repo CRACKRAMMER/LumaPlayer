@@ -112,12 +112,12 @@ const VIDEO_CANDIDATES: Record<string, readonly string[]> = {
 
 const AUDIO_CANDIDATES: Record<string, readonly string[]> = {
   aac: ['audio/mp4; codecs="mp4a.40.2"', "audio/aac"],
-  mp3: ["audio/mpeg"],
+  mp3: ['audio/mp4; codecs="mp3"', "audio/mpeg"],
   opus: ['audio/webm; codecs="opus"', 'audio/ogg; codecs="opus"'],
   vorbis: ['audio/webm; codecs="vorbis"', 'audio/ogg; codecs="vorbis"'],
   flac: ["audio/flac", 'audio/ogg; codecs="flac"'],
   alac: ['audio/mp4; codecs="alac"'],
-  pcm: ["audio/wav", "audio/wave"],
+  pcm: ['audio/wav; codecs="1"', "audio/wav", "audio/wave"],
   ac3: ["audio/ac3"],
   eac3: ["audio/eac3"],
 };

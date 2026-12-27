@@ -12,8 +12,8 @@
 pnpm install
 
 pnpm dev              # web app            → http://localhost:5173
-pnpm dev:showcase     # component workbench → http://localhost:5174
-pnpm desktop:dev      # the Tauri window   (also uses 5174 — do not run both)
+pnpm dev:showcase     # component workbench → http://localhost:5175
+pnpm desktop:dev      # the Tauri window   → http://localhost:5174
 ```
 
 There is **no build step before `dev`**. The packages export TypeScript source through their
@@ -25,9 +25,9 @@ not for the inner loop.
 
 | Tool           | Version                   | Needed for                             |
 | -------------- | ------------------------- | --------------------------------------- |
-| Node           | ≥ 22 (26.8.2 verified)    | everything                              |
-| pnpm           | 12.4.1                    | the workspace                           |
-| Rust           | ≥ 1.93 (1.93.1 verified)  | `pnpm desktop:*`, `cargo test`          |
+| Node           | 22.13+ / 24 / 26+ (26.8.2 verified)    | everything                              |
+| pnpm           | 12.31.0                    | the workspace                           |
+| Rust           | ≥ 1.96 (1.96.0 verified)  | `pnpm desktop:*`, `cargo test`          |
 | ffmpeg         | ≥ 9 (9.0.1 verified)      | `pnpm fixtures`; desktop media tooling  |
 | webkit2gtk-4.1 | 2.52.6                    | the desktop build on Linux              |
 
@@ -63,7 +63,7 @@ bump happens once.
 | ESLint         | 10.10.0 | Flat config.                                                                |
 | Tailwind       | 4.3.3   | The compiler as a binary as well as a Vite plugin.                          |
 | Playwright     | 1.63.0  | Chromium 1243.                                                            |
-| Rust / Cargo   | 1.93.1  | Edition 2021.                                                               |
+| Rust / Cargo   | 1.96.0  | Edition 2021.                                                               |
 
 ### TypeScript 7 is a Go binary, and that has consequences
 

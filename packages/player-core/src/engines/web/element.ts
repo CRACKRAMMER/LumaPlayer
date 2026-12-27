@@ -248,8 +248,16 @@ export function bufferedRanges(ranges: TimeRangesLike | undefined): readonly Buf
   if (!ranges || ranges.length <= 0) return [];
   const out: BufferedRange[] = [];
   for (let index = 0; index < ranges.length; index += 1) {
-    const start = safeRangeValue(ranges.start(index));
-    const end = safeRangeValue(ranges.end(index));
+    let rawStart: number;
+    let rawEnd: number;
+    try {
+      rawStart = ranges.start(index);
+      rawEnd = ranges.end(index);
+    } catch {
+      break;
+    }
+    const start = safeRangeValue(rawStart);
+    const end = safeRangeValue(rawEnd);
     if (start === undefined || end === undefined || end <= start) continue;
     out.push({ start, end });
   }
@@ -271,8 +279,14 @@ function safeRangeValue(value: number): number | undefined {
 export function rangesContain(ranges: TimeRangesLike | undefined, time: number): boolean {
   if (!ranges || !Number.isFinite(time)) return false;
   for (let index = 0; index < ranges.length; index += 1) {
-    const start = ranges.start(index);
-    const end = ranges.end(index);
+    let start: number;
+    let end: number;
+    try {
+      start = ranges.start(index);
+      end = ranges.end(index);
+    } catch {
+      break;
+    }
     if (Number.isFinite(start) && Number.isFinite(end) && time >= start && time <= end) return true;
   }
   return false;

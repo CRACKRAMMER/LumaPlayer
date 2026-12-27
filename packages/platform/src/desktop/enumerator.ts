@@ -162,7 +162,7 @@ export class DesktopDirectoryEnumerator implements EnumeratorPort {
       yield {
         location: file.path,
         size: file.size,
-        ...(file.modifiedMs === undefined ? {} : { modifiedAt: file.modifiedMs }),
+        ...(file.modifiedMs == null ? {} : { modifiedAt: file.modifiedMs }),
         kind,
       };
     }

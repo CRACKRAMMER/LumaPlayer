@@ -1,8 +1,10 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { itemTitle, type LibraryItem, type PlaylistSummary } from "@luma/library-core";
 import { CommandPalette, type CommandItem } from "@luma/ui";
 
 import { useI18n } from "../lib/i18n";
+import type { LumaSession } from "../lib/session";
 
 export interface AppCommandEntry {
   readonly item: CommandItem;
@@ -14,6 +16,9 @@ export interface AppCommandPaletteProps {
   readonly onOpenChange: (open: boolean) => void;
   readonly onToggleHelp: () => void;
   readonly entries: readonly AppCommandEntry[];
+  readonly session?: LumaSession;
+  readonly onOpenLibraryItem?: (item: LibraryItem) => void;
+  readonly onOpenPlaylist?: (playlistId: string) => void;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -28,8 +33,32 @@ export function AppCommandPalette({
   onOpenChange,
   onToggleHelp,
   entries,
+  session,
+  onOpenLibraryItem,
+  onOpenPlaylist,
 }: AppCommandPaletteProps) {
   const { t } = useI18n();
+  const [libraryItems, setLibraryItems] = useState<readonly LibraryItem[]>([]);
+  const [playlists, setPlaylists] = useState<readonly PlaylistSummary[]>([]);
+
+  // Load recent library media & playlists only when the palette opens.
+  useEffect(() => {
+    if (!open || session === undefined) return;
+    let cancelled = false;
+    void Promise.all([
+      session.library.items({ sort: "updated-desc", page: { limit: 40, offset: 0 } }),
+      session.library.playlistSummaries(),
+    ])
+      .then(([page, nextPlaylists]) => {
+        if (cancelled) return;
+        setLibraryItems(page.items.filter((item) => item.missingAt === undefined));
+        setPlaylists(nextPlaylists);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, session]);
 
   const { items, handlers } = useMemo(() => {
     const map = new Map<string, () => void>();
@@ -38,8 +67,49 @@ export function AppCommandPalette({
       list.push(entry.item);
       map.set(entry.item.id, entry.run);
     }
+
+    if (onOpenLibraryItem !== undefined) {
+      for (const media of libraryItems) {
+        const id = `library-item:${media.id}`;
+        const label = itemTitle(media);
+        list.push({
+          id,
+          label,
+          group: t.commandPalette.groupLibrary,
+          keywords: [
+            media.kind,
+            ...(media.metadata.artist ? [media.metadata.artist] : []),
+            ...(media.metadata.album ? [media.metadata.album] : []),
+          ],
+        });
+        map.set(id, () => onOpenLibraryItem(media));
+      }
+    }
+
+    if (onOpenPlaylist !== undefined) {
+      for (const playlist of playlists) {
+        const id = `playlist:${playlist.id}`;
+        list.push({
+          id,
+          label: playlist.name,
+          group: t.commandPalette.groupPlaylists,
+          keywords: [t.nav.playlists],
+        });
+        map.set(id, () => onOpenPlaylist(playlist.id));
+      }
+    }
+
     return { items: list, handlers: map };
-  }, [entries]);
+  }, [
+    entries,
+    libraryItems,
+    onOpenLibraryItem,
+    onOpenPlaylist,
+    playlists,
+    t.commandPalette.groupLibrary,
+    t.commandPalette.groupPlaylists,
+    t.nav.playlists,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -54,7 +124,10 @@ export function AppCommandPalette({
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey &&
-        !isEditableElement(event.target)
+        !isEditableElement(event.target) &&
+        !document.querySelector(
+          'dialog[open],[role="dialog"]:not([data-state="closed"]),[role="alertdialog"]',
+        )
       ) {
         event.preventDefault();
         onToggleHelp();

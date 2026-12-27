@@ -80,11 +80,11 @@ export function normaliseChapters(
     const next = sorted[index + 1];
     const explicitEnd = current.endTime;
     const derivedEnd =
-      explicitEnd !== undefined && explicitEnd > current.startTime
+      explicitEnd !== undefined && Number.isFinite(explicitEnd) && explicitEnd > current.startTime
         ? explicitEnd
         : next
           ? next.startTime
-          : duration !== undefined && duration > current.startTime
+          : duration !== undefined && Number.isFinite(duration) && duration > current.startTime
             ? duration
             : current.startTime;
 
@@ -199,7 +199,7 @@ export function generateChapters(
   if (duration <= intervalSeconds) return [];
 
   const inputs: ChapterInput[] = [];
-  for (let start = 0; start < duration; start += intervalSeconds) {
+  for (let start = 0; start < duration && inputs.length < MAX_CHAPTERS; start += intervalSeconds) {
     inputs.push({
       title: formatChapterTimestamp(start),
       startTime: start,

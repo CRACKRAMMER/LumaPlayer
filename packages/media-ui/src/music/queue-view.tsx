@@ -167,6 +167,7 @@ export function QueueView({
           itemHeight={QUEUE_ROW_HEIGHT}
           {...(height === "fill" ? { className: "h-full" } : { height })}
           overscan={QUEUE_OVERSCAN}
+          interactiveRows
           label={label}
         >
           {(entry, index) => (

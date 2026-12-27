@@ -40,7 +40,10 @@ export const PopoverAnchor = PopoverPrimitive.Anchor;
 
 export const PopoverClose = PopoverPrimitive.Close;
 
-export interface PopoverContentProps extends ComponentProps<typeof PopoverPrimitive.Content> {}
+export interface PopoverContentProps extends ComponentProps<typeof PopoverPrimitive.Content> {
+  /** Optional portal mount container so popovers stay visible inside system fullscreen elements. */
+  container?: HTMLElement | null;
+}
 
 /**
  * `align="start"` rather than Radix's `center`: a popover is anchored to a
@@ -58,16 +61,17 @@ export function PopoverContent({
   className,
   align = "start",
   sideOffset = 6,
+  container,
   children,
   ...props
 }: PopoverContentProps) {
   return (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal container={container ?? undefined}>
       <PopoverPrimitive.Content
         data-slot="popover-content"
         align={align}
         sideOffset={sideOffset}
-        className={cn(floatingSurface, "w-72 p-4", className)}
+        className={cn(floatingSurface, "w-72 rounded-panel p-4", className)}
         {...props}
       >
         {children}

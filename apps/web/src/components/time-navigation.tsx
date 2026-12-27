@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 import { resolveTarget, type MediaSource } from "@luma/media-core";
 import { formatTimelineTime, usePlayerState } from "@luma/media-ui";
@@ -6,7 +6,6 @@ import { canSeek, playbackDuration, playbackPosition } from "@luma/player-core";
 import {
   Button,
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogTitle,
@@ -29,13 +28,52 @@ export function parseSeekTime(value: string): number | undefined {
   return seconds <= Number.MAX_SAFE_INTEGER ? seconds : undefined;
 }
 
-export function TimeNavigation({ session, source }: { session: LumaSession; source: MediaSource }) {
-  const media = resolveTarget(source);
-  // A change of track closes the old form, including any in-flight seek errors.
-  return <TimeDialog key={media.id} session={session} mediaId={media.id} />;
+export interface TimeNavigationProps {
+  readonly session: LumaSession;
+  readonly source: MediaSource;
+  readonly open?: boolean;
+  readonly onOpenChange?: (open: boolean) => void;
+  readonly hideTrigger?: boolean;
+  readonly portalContainer?: HTMLElement | null;
 }
 
-function TimeDialog({ session, mediaId }: { session: LumaSession; mediaId: string }) {
+export function TimeNavigation({
+  session,
+  source,
+  open,
+  onOpenChange,
+  hideTrigger = false,
+  portalContainer,
+}: TimeNavigationProps) {
+  const media = resolveTarget(source);
+  return (
+    <TimeDialog
+      key={media.id}
+      session={session}
+      mediaId={media.id}
+      {...(open === undefined ? {} : { controlledOpen: open })}
+      {...(onOpenChange === undefined ? {} : { onControlledOpenChange: onOpenChange })}
+      hideTrigger={hideTrigger}
+      portalContainer={portalContainer}
+    />
+  );
+}
+
+function TimeDialog({
+  session,
+  mediaId,
+  controlledOpen,
+  onControlledOpenChange,
+  hideTrigger,
+  portalContainer,
+}: {
+  session: LumaSession;
+  mediaId: string;
+  controlledOpen?: boolean;
+  onControlledOpenChange?: (open: boolean) => void;
+  hideTrigger: boolean;
+  portalContainer?: HTMLElement | null;
+}) {
   const { locale, t } = useI18n();
   const zh = locale === "zh-CN";
   const { controller } = session.player;
@@ -43,7 +81,15 @@ function TimeDialog({ session, mediaId }: { session: LumaSession; mediaId: strin
   const duration = playbackDuration(state) ?? 0;
   const enabled = canSeek(state) && duration > 0;
   const title = zh ? "时间与书签" : "Time & bookmarks";
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = useCallback(
+    (next: boolean): void => {
+      if (onControlledOpenChange !== undefined) onControlledOpenChange(next);
+      else setUncontrolledOpen(next);
+    },
+    [onControlledOpenChange],
+  );
   const [owner, setOwner] = useState(session);
   const [marks, setMarks] = useState<readonly number[]>(
     () => bookmarks.get(session)?.get(mediaId) ?? [],
@@ -62,17 +108,13 @@ function TimeDialog({ session, mediaId }: { session: LumaSession; mediaId: strin
   useEffect(() => {
     if (!enabled || open) return;
     const shortcut = (event: KeyboardEvent) => {
-      if (
-        !event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        event.altKey ||
-        event.defaultPrevented ||
-        event.repeat ||
-        event.isComposing ||
-        event.key.toLowerCase() !== "t"
-      )
-        return;
+      if (event.defaultPrevented || event.repeat || event.isComposing) return;
+      const lower = event.key.toLowerCase();
+      const isCtrlT =
+        event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && lower === "t";
+      const isBareG =
+        !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && lower === "g";
+      if (!isCtrlT && !isBareG) return;
       if (
         event.target instanceof Element &&
         event.target.closest(
@@ -82,7 +124,7 @@ function TimeDialog({ session, mediaId }: { session: LumaSession; mediaId: strin
         return;
       if (
         document.querySelector(
-          'dialog[open],[role="dialog"]:not([data-state="closed"]),[role="alertdialog"]',
+          'dialog[open],[role="dialog"]:not([data-state="closed"]),[role="alertdialog"],[role="menu"]',
         )
       )
         return;
@@ -91,7 +133,7 @@ function TimeDialog({ session, mediaId }: { session: LumaSession; mediaId: strin
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [enabled, open]);
+  }, [enabled, open, setOpen]);
 
   function changeOpen(next: boolean) {
     setOpen(next);
@@ -135,35 +177,36 @@ function TimeDialog({ session, mediaId }: { session: LumaSession; mediaId: strin
     }
   }
 
+  const errorId = `${id}-error`;
+
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogTrigger asChild>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={!enabled}
-          aria-keyshortcuts="Control+t"
-          title={`${title} (Ctrl+T)`}
-          className="gap-1.5"
-        >
-          <ClockIcon className="size-4" />
-          {title}
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="max-w-md space-y-5">
-        <div className="flex items-start justify-between gap-2">
-          <div className="space-y-1">
-            <DialogTitle className="text-base font-semibold">{title}</DialogTitle>
-            <DialogDescription className="text-sm text-text-muted">
-              {zh ? "书签仅在本次使用期间保留。" : "Bookmarks are kept for this session only."}
-            </DialogDescription>
-          </div>
-          <DialogClose asChild>
-            <Button type="button" size="sm" variant="ghost">
-              {t.actions.close}
-            </Button>
-          </DialogClose>
+      {!hideTrigger ? (
+        <DialogTrigger asChild>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={!enabled}
+            aria-keyshortcuts="g Control+t"
+            title={`${title} (G / Ctrl+T)`}
+            className="gap-1.5"
+          >
+            <ClockIcon className="size-4" />
+            {title}
+          </Button>
+        </DialogTrigger>
+      ) : null}
+      <DialogContent
+        closeLabel={t.actions.close}
+        portalContainer={portalContainer}
+        className="max-w-md space-y-5"
+      >
+        <div className="space-y-1">
+          <DialogTitle className="text-base font-semibold">{title}</DialogTitle>
+          <DialogDescription className="text-sm text-text-muted">
+            {zh ? "书签仅在本次使用期间保留。" : "Bookmarks are kept for this session only."}
+          </DialogDescription>
         </div>
         <form
           className="space-y-2"
@@ -187,7 +230,7 @@ function TimeDialog({ session, mediaId }: { session: LumaSession; mediaId: strin
               autoComplete="off"
               value={value}
               disabled={!enabled}
-              aria-describedby={`${id}-hint`}
+              aria-describedby={error ? `${id}-hint ${errorId}` : `${id}-hint`}
               aria-invalid={!!error}
               placeholder="01:23:45"
               className="min-w-0 flex-1 tabular-nums"
@@ -204,7 +247,7 @@ function TimeDialog({ session, mediaId }: { session: LumaSession; mediaId: strin
             {zh ? "支持秒数、分:秒和时:分:秒" : "Seconds, mm:ss or hh:mm:ss"}
           </p>
           {error && (
-            <p role="alert" className="text-sm text-danger">
+            <p id={errorId} role="alert" className="text-sm text-danger">
               {error}
             </p>
           )}

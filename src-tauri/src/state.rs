@@ -1,119 +1,165 @@
 //! What the application holds between commands.
 //!
-//! Three things, and the shape of each follows from a rule rather than from
-//! convenience:
-//!
-//! - **The media registry** is behind a `Mutex` because the custom-protocol
-//!   handler reads it from a WebView thread while a command may be registering
-//!   into it from another. It is not an `RwLock`: the protocol handler takes the
-//!   lock for the length of one lookup, and contention is between a handful of
-//!   media requests and the occasional registration — a read-write lock would
-//!   add a failure mode (writer starvation) to save nothing measurable.
-//! - **The job table** maps a job id to the switch that cancels it. Nothing else
-//!   about a running job is kept, because the answer to "how is it going" is an
-//!   event the job emits, not a field someone polls.
-//! - **The session directory** is where every generated artefact goes. It is
-//!   isolated per instance and removed at exit, with stale sessions reclaimed on launch.
+//! - **The media registry** sits behind a `RwLock` so concurrent HTTP Range and
+//!   protocol lookups never block each other, while filesystem `canonicalize`
+//!   and `metadata` calls execute **outside** the lock.
+//! - **The grant store** persists user-approved folder roots and bounded recent
+//!   single-file grants atomically in `<app_local_data_dir>/grants.v1.json`.
+//! - **The loopback media server** sits in a lock-free `OnceLock`.
+//! - **The job table** maps a job id to the switch that cancels it.
+//! - **The session directory** isolates per-instance generated artefacts; stale
+//!   abandoned directories are atomically renamed out of the way on startup and
+//!   deleted asynchronously so first paint is never delayed.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use luma_media::error::{MediaError, RefusalKind};
 use luma_stream::MediaRegistry;
 use tokio::sync::watch;
 
+use crate::grants::GrantStore;
+use crate::media_server::MediaServerHandle;
+
 /// The running application's shared state.
 pub struct AppState {
     /// Which files may be read, addressed by opaque id.
-    pub registry: Mutex<MediaRegistry>,
+    pub registry: Arc<RwLock<MediaRegistry>>,
+    /// Persistent user-approved desktop folder and file grants.
+    pub grants: GrantStore,
+    /// Order registry mutations with their disk counterpart without blocking
+    /// HTTP media readers on file syncs.
+    pub grant_change: Mutex<()>,
+    /// Authenticated loopback HTTP Range server for streaming local files.
+    media_server: OnceLock<MediaServerHandle>,
     /// The jobs that can still be cancelled.
     jobs: Mutex<HashMap<String, watch::Sender<bool>>>,
-    /// Where generated files live for this run.
+    /// Where generated files live for this run (canonicalised when available).
     pub session_dir: PathBuf,
-    // Keep the session lease until all jobs and the application state are gone.
-    _lease: Option<std::fs::File>,
+    // Keep the session lease until sweep/drop; wrapped in Mutex<Option<File>> so
+    // `sweep()` can close the handle before `remove_dir_all` on Windows.
+    lease: Mutex<Option<std::fs::File>>,
     /// Source of job ids. Monotonic; see [`AppState::begin_job`].
     job_counter: AtomicU64,
 }
 
-impl AppState {
-    /// Build the state, sweeping anything a previous run left behind.
-    ///
-    /// `cache_dir` is the platform's per-application cache directory, which the
-    /// caller reads from Tauri's path resolver.
-    ///
-    /// ## Why the session directory is a registry root
-    ///
-    /// A transcode writes a file and then hands the renderer an id to play it
-    /// by, which means the registry has to be able to serve a file the app
-    /// itself produced. Registering it needs a root that contains it, so the
-    /// session directory is granted here, once, before any command can run.
-    ///
-    /// That grant does not widen what a renderer can reach. The registry refuses
-    /// every path outside a root, and this root contains only files Luma created
-    /// during this run — a thumbnail it generated, a remux it wrote, all named
-    /// after job ids it minted. The renderer still cannot name a path; it can
-    /// only play back its own job's output.
-    ///
-    /// A root that cannot be created is not fatal. Probes, thumbnails and
-    /// playback of files the user opened all work without it; only conversions
-    /// need somewhere to write, and they will say so when they fail.
-    pub fn new(cache_dir: PathBuf) -> Self {
-        let jobs_dir = cache_dir.join("jobs");
-        let (session_dir, lease) = claim_session(&jobs_dir);
-        let mut registry = MediaRegistry::new();
+/// RAII guard that removes a finished/dropped job from the job table (and
+/// optionally deletes its working directory if not kept).
+pub struct JobGuard<'a> {
+    state: &'a AppState,
+    job_id: String,
+    remove_dir: bool,
+}
 
-        if lease.is_some() {
-            // Canonicalised because that is what the registry stores, and a
-            // cache path that is a symlink — which it is on macOS, where the
-            // temporary directory is `/var` → `/private/var` — would otherwise
-            // produce two spellings of the same directory and a containment
-            // check that fails against the one it did not record.
-            if let Ok(canonical) = std::fs::canonicalize(&session_dir) {
-                let _ = registry.grant_root(&canonical);
-            }
+impl<'a> JobGuard<'a> {
+    /// The job identifier managed by this guard.
+    pub fn id(&self) -> &str {
+        &self.job_id
+    }
+
+    /// Prevent removing the working directory on drop (e.g. when a derived file
+    /// was registered and must remain readable for the session).
+    pub fn keep_dir(&mut self) {
+        self.remove_dir = false;
+    }
+}
+
+impl Drop for JobGuard<'_> {
+    fn drop(&mut self) {
+        self.state.finish_job(&self.job_id);
+        if self.remove_dir {
+            self.state.remove_job_dir(&self.job_id);
         }
+    }
+}
 
+impl AppState {
+    /// Build an isolated state without disk grant persistence (primarily for tests).
+    pub fn new(cache_dir: PathBuf) -> Self {
+        Self::with_data_dir(cache_dir, None)
+    }
+
+    /// Build the state, hydrating persisted grants from `data_dir` and
+    /// reclaiming abandoned session directories without blocking startup.
+    pub fn with_data_dir(cache_dir: PathBuf, data_dir: Option<PathBuf>) -> Self {
+        let jobs_dir = cache_dir.join("jobs");
+        let (raw_session_dir, lease) = claim_session(&jobs_dir);
+        let session_dir = if lease.is_some() {
+            std::fs::canonicalize(&raw_session_dir).unwrap_or(raw_session_dir)
+        } else {
+            raw_session_dir
+        };
+
+        let mut registry = MediaRegistry::new();
+        let grants = GrantStore::load_into(data_dir, &mut registry);
+
+        // `session_dir` is deliberately NOT added to `registry.roots()`.
+        // Derived artefacts (remux/transcode outputs) are registered exclusively
+        // through `register_derived`.
         Self {
-            registry: Mutex::new(registry),
+            registry: Arc::new(RwLock::new(registry)),
+            grants,
+            grant_change: Mutex::new(()),
+            media_server: OnceLock::new(),
             jobs: Mutex::new(HashMap::new()),
             session_dir,
-            _lease: lease,
+            lease: Mutex::new(lease),
             job_counter: AtomicU64::new(0),
         }
     }
 
+    /// Attach the running loopback HTTP Range media server to this state.
+    pub fn attach_media_server(&self, server: MediaServerHandle) {
+        let _ = self.media_server.set(server);
+    }
+
+    /// Authenticated loopback streaming URL for `id`, when the media server is active.
+    pub fn stream_url_for(&self, id: &str) -> Option<String> {
+        self.media_server.get().map(|server| server.url_for(id))
+    }
+
+    /// Whether this instance owns a live session cache directory.
+    fn has_lease(&self) -> bool {
+        self.lease
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
     /// Register a file this session produced and return an id for it.
-    ///
-    /// Separate from the command the renderer calls, because that one exists to
-    /// serve files the *user* opened and this one serves files Luma made.
-    /// Keeping them apart is what lets [`AppState::user_granted_roots`] tell the
-    /// truth about which directories the user chose.
     pub fn register_derived(&self, path: &Path) -> Result<String, MediaError> {
-        let mut registry = self.registry.lock().map_err(|_| {
+        if !self.has_lease() {
+            return Err(MediaError::new(
+                RefusalKind::Tool,
+                "The conversion cache is unavailable.",
+            ));
+        }
+        let mut registry = self.registry.write().map_err(|_| {
             MediaError::new(
                 RefusalKind::Tool,
                 "The media registry is unavailable, so the result cannot be opened.",
             )
         })?;
-        registry.register(path)
+        registry.register_derived(&self.session_dir, path)
     }
 
     /// Remove only this instance's job files at exit.
     pub fn sweep(&self) {
-        if self._lease.is_some() {
+        if let Some(server) = self.media_server.get() {
+            server.stop();
+        }
+        let held = self.lease.lock().ok().and_then(|mut guard| guard.take());
+        if let Some(file) = held {
+            drop(file);
             let _ = std::fs::remove_dir_all(&self.session_dir);
         }
     }
 
     /// A directory inside the session area, created on demand.
-    ///
-    /// The name is a job id, which is generated here and never comes from the
-    /// caller, so it cannot contain a separator or a `..`.
     pub fn job_dir(&self, job_id: &str) -> Result<PathBuf, MediaError> {
-        if self._lease.is_none() {
+        if !self.has_lease() {
             return Err(MediaError::new(
                 RefusalKind::Tool,
                 "The conversion cache is unavailable.",
@@ -129,14 +175,14 @@ impl AppState {
         Ok(dir)
     }
 
+    /// Best-effort removal of a single job's working directory.
+    pub fn remove_job_dir(&self, job_id: &str) {
+        if self.has_lease() {
+            let _ = std::fs::remove_dir_all(self.session_dir.join(job_id));
+        }
+    }
+
     /// Register a job and hand back the id and the switch that stops it.
-    ///
-    /// Ids are `job-<n>` with `n` monotonic for the process. They are not secret
-    /// and do not need to be: a job id is only ever used by the renderer that
-    /// asked for the job, over the same channel it asked on, and knowing one
-    /// buys nothing but the ability to cancel work you started. That is the
-    /// opposite of a media id, which is why [`luma_stream::MediaRegistry`]
-    /// mints those from a random seed and this does not.
     pub fn begin_job(&self) -> (String, watch::Receiver<bool>) {
         let id = format!(
             "job-{}",
@@ -149,21 +195,27 @@ impl AppState {
         (id, rx)
     }
 
+    /// Register a job with an RAII cleanup guard so dropped futures cannot leak
+    /// job entries or temporary working directories.
+    pub fn begin_job_guarded(&self, remove_dir: bool) -> (JobGuard<'_>, watch::Receiver<bool>) {
+        let (job_id, rx) = self.begin_job();
+        (
+            JobGuard {
+                state: self,
+                job_id,
+                remove_dir,
+            },
+            rx,
+        )
+    }
+
     /// Stop a job and drop it from the table. Returns whether it was running.
-    ///
-    /// The entry is removed here rather than by the job when it finishes, so
-    /// that a caller holding an id from a job that has already completed gets
-    /// `false` — "there is nothing to cancel" — rather than silently signalling
-    /// a channel nobody is reading.
     pub fn cancel_job(&self, id: &str) -> bool {
         let Ok(mut jobs) = self.jobs.lock() else {
             return false;
         };
         match jobs.remove(id) {
             Some(sender) => {
-                // A send fails only when the receiver is already gone, which
-                // means the job finished between the lookup and here. The
-                // removal above is still the right answer.
                 let _ = sender.send(true);
                 true
             }
@@ -184,13 +236,8 @@ impl AppState {
     }
 
     /// The canonical path behind a media id, or a refusal if it names nothing.
-    ///
-    /// Every command that touches a file goes through this. The renderer sends
-    /// an id it was given; the path is resolved on this side and never travels
-    /// back. That is the property that makes the command surface free of path
-    /// validation: there is no path in a request to validate.
     pub fn resolve_media(&self, id: &str) -> Result<PathBuf, MediaError> {
-        let registry = self.registry.lock().map_err(|_| {
+        let registry = self.registry.read().map_err(|_| {
             MediaError::new(
                 RefusalKind::Tool,
                 "The media registry is unavailable, so nothing can be opened.",
@@ -208,12 +255,6 @@ impl AppState {
     }
 
     /// The canonical path behind a media id, checking it is still a file.
-    ///
-    /// [`AppState::resolve_media`] answers from the registry, which records what
-    /// the path was when it was registered. A file can be deleted or replaced in
-    /// between — by the user, or by another program — and a job that starts on a
-    /// path that no longer exists produces an ffmpeg error naming a file the
-    /// user deleted, which is a worse error than "that file is gone".
     pub fn resolve_existing_media(&self, id: &str) -> Result<PathBuf, MediaError> {
         let path = self.resolve_media(id)?;
         if !path.is_file() {
@@ -225,53 +266,75 @@ impl AppState {
         Ok(path)
     }
 
-    /// Every directory the registry will read from, including Luma's own.
+    /// Every directory the registry will read from.
     pub fn granted_roots(&self) -> Vec<PathBuf> {
         self.registry
-            .lock()
+            .read()
             .map(|registry| registry.roots().to_vec())
             .unwrap_or_default()
     }
 
-    /// The directories the **user** granted, which is what a settings screen
-    /// should show.
-    ///
-    /// Filtered rather than tracked in a second list: the session directory is a
-    /// real root and the registry must know it, but "Luma's own cache" is not
-    /// something the user added and a list that showed it would be describing
-    /// the implementation instead of their library.
+    /// The directories the **user** explicitly granted as library folders.
     pub fn user_granted_roots(&self) -> Vec<PathBuf> {
-        let session = std::fs::canonicalize(&self.session_dir).ok();
         self.granted_roots()
-            .into_iter()
-            .filter(|root| match &session {
-                Some(session) => !root.starts_with(session),
-                None => !root.starts_with(&self.session_dir),
-            })
-            .collect()
     }
 
-    /// Whether a path is inside a directory the **user** granted.
+    /// Resolve `path` and return its single canonical path if it lies inside an
+    /// explicit user-granted folder root, matches an exact granted file, or is
+    /// a non-recursive sidecar subtitle beside a granted file.
     ///
-    /// Canonicalising, like the registry's own check — a lexical test would
-    /// accept a symlink pointing out of the tree. Used by the directory walk,
-    /// which needs the answer for paths it discovered rather than for a path a
-    /// caller named.
-    ///
-    /// Against [`AppState::user_granted_roots`] and not every root: browsing
-    /// Luma's own cache directory is not a feature, and a walk that started
-    /// there would list the user's transcodes as though they were library items.
+    /// Performs filesystem `canonicalize` outside the registry lock so slow
+    /// network shares cannot stall media streaming lookups.
+    pub fn resolve_within_granted_root(&self, path: &Path) -> Result<PathBuf, MediaError> {
+        let canonical = std::fs::canonicalize(path).map_err(|_| {
+            MediaError::new(
+                RefusalKind::Scope,
+                "That file is outside the folders this session was granted access to.",
+            )
+            .with_subject(luma_media::redact::redact_path(&path.to_string_lossy()))
+        })?;
+        let registry = self.registry.read().map_err(|_| {
+            MediaError::new(
+                RefusalKind::Tool,
+                "The media registry is unavailable, so nothing can be opened.",
+            )
+        })?;
+        registry.check_canonical_in_scope(&canonical)?;
+        Ok(canonical)
+    }
+
+    /// Resolve `path` strictly within explicitly granted folder roots (used by
+    /// directory walks like `list_media_files`, which must not walk single-file
+    /// parent directories).
+    pub fn resolve_within_granted_folder(&self, path: &Path) -> Result<PathBuf, MediaError> {
+        let canonical = std::fs::canonicalize(path).map_err(|_| {
+            MediaError::new(
+                RefusalKind::Scope,
+                "That folder has not been opened, so it cannot be listed.",
+            )
+            .with_subject(luma_media::redact::redact_path(&path.to_string_lossy()))
+        })?;
+        let allowed = self
+            .registry
+            .read()
+            .map(|registry| registry.is_canonical_within_folder_root(&canonical))
+            .unwrap_or(false);
+        if allowed {
+            return Ok(canonical);
+        }
+        Err(MediaError::new(
+            RefusalKind::Scope,
+            "That folder has not been opened, so it cannot be listed.",
+        )
+        .with_subject(luma_media::redact::redact_path(&path.to_string_lossy())))
+    }
+
+    /// Whether a path is inside a user-granted scope.
     pub fn is_within_granted_root(&self, path: &Path) -> bool {
-        self.user_granted_roots()
-            .iter()
-            .any(|root| luma_media::path::assert_within_root(root, path).is_ok())
+        self.resolve_within_granted_root(path).is_ok()
     }
 
     /// Stop every running job.
-    ///
-    /// Called when the application is closing. Without it a transcode outlives
-    /// the window that started it and keeps writing into a cache directory the
-    /// exit sweep is trying to delete.
     pub fn cancel_all(&self) {
         let Ok(mut jobs) = self.jobs.lock() else {
             return;
@@ -283,41 +346,110 @@ impl AppState {
 }
 
 // A concurrent launch must never delete a movie being played by another window.
-// Each session owns its lease file. A crashed process releases the file lock
-// automatically. Only a process that holds the lease may remove its directory.
+// New sessions create and lock `.lease` inside a `.tmp-session-*` staging dir
+// before atomically renaming to `session-*`, closing the create-then-lock race.
+// Abandoned sessions are atomically renamed to `stale-*` and removed off the
+// startup path so multi-GB leftover transcodes never delay first paint.
 fn claim_session(jobs: &Path) -> (PathBuf, Option<std::fs::File>) {
     use std::fs::{self, File};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
     let _ = fs::create_dir_all(jobs);
+    let mut to_reap: Vec<PathBuf> = Vec::new();
     if let Ok(entries) = fs::read_dir(jobs) {
         for entry in entries.flatten() {
             let dir = entry.path();
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir())
-                || !entry.file_name().to_string_lossy().starts_with("session-")
-            {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("stale-") {
+                to_reap.push(dir);
+                continue;
+            }
+            if !name.starts_with("session-") {
                 continue;
             }
             let Ok(lease) = File::options().write(true).open(dir.join(".lease")) else {
                 continue;
             };
             if lease.try_lock().is_ok() {
-                let _ = fs::remove_dir_all(dir);
+                // Rename while holding lock (or release right before rename on Windows)
+                // so no concurrent instance can reclaim or confuse this directory.
+                let stale = jobs.join(format!(
+                    "stale-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                #[cfg(windows)]
+                drop(lease);
+                let renamed = fs::rename(&dir, &stale).is_ok();
+                #[cfg(not(windows))]
+                drop(lease);
+                if renamed {
+                    to_reap.push(stale);
+                } else {
+                    to_reap.push(dir);
+                }
             }
         }
     }
-    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    if !to_reap.is_empty() {
+        #[cfg(test)]
+        for dir in to_reap {
+            let _ = fs::remove_dir_all(dir);
+        }
+        #[cfg(not(test))]
+        std::thread::spawn(move || {
+            for dir in to_reap {
+                let _ = fs::remove_dir_all(dir);
+            }
+        });
+    }
+
     loop {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = jobs.join(format!("session-{}-{id}", std::process::id()));
-        if let Err(err) = fs::create_dir(&dir) {
+        let staging = jobs.join(format!(".tmp-session-{}-{id}", std::process::id()));
+        let final_dir = jobs.join(format!("session-{}-{id}", std::process::id()));
+        if let Err(err) = fs::create_dir(&staging) {
             if err.kind() == std::io::ErrorKind::AlreadyExists {
                 continue;
             }
-            return (dir, None);
+            return (final_dir, None);
         }
-        let lease = File::create_new(dir.join(".lease"))
+        let lease = File::create_new(staging.join(".lease"))
             .ok()
             .filter(|f| f.try_lock().is_ok());
-        return (dir, lease);
+        if lease.is_none() {
+            let _ = fs::remove_dir_all(&staging);
+            return (final_dir, None);
+        }
+        // On Windows a locked handle inside staging prevents renaming the dir,
+        // so fall back to direct creation of final_dir there.
+        #[cfg(windows)]
+        {
+            drop(lease);
+            let _ = fs::remove_dir_all(&staging);
+            if let Err(err) = fs::create_dir(&final_dir) {
+                if err.kind() == std::io::ErrorKind::AlreadyExists {
+                    continue;
+                }
+                return (final_dir, None);
+            }
+            let win_lease = File::create_new(final_dir.join(".lease"))
+                .ok()
+                .filter(|f| f.try_lock().is_ok());
+            return (final_dir, win_lease);
+        }
+        #[cfg(not(windows))]
+        {
+            if fs::rename(&staging, &final_dir).is_ok() {
+                return (final_dir, lease);
+            }
+            drop(lease);
+            let _ = fs::remove_dir_all(&staging);
+        }
     }
 }
 

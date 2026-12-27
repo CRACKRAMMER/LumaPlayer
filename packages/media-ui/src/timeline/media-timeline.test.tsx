@@ -15,7 +15,7 @@
  * See the package report for what that leaves unverified.
  */
 
-import { act, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -195,6 +195,15 @@ describe("live media", () => {
 
     expect(screen.getByText("2:05")).toBeInTheDocument();
   });
+
+  it("suppresses the Live badge when allowLiveMark is false (local files)", async () => {
+    await openMedia(player, { duration: Number.POSITIVE_INFINITY, autoplay: false });
+    renderInPlayer(<MediaTimeline allowLiveMark={false} />, player.controller);
+
+    expect(slots("timeline-live")).toBe(0);
+    expect(screen.queryByText("Live")).toBeNull();
+    expect(thumb()).toHaveAttribute("data-disabled");
+  });
 });
 
 describe("when the player cannot seek", () => {
@@ -352,5 +361,70 @@ describe("scrubbing with the keyboard", () => {
     // reading a number nobody speaks.
     expect(player.engine.seeks).toEqual([65.5]);
     expect(thumb()).toHaveAttribute("aria-valuetext", "1:05");
+  });
+});
+
+describe("scrubbing with the pointer", () => {
+  it("drags smoothly without coarse step snaps, commits on release, and never sticks in preview", async () => {
+    await openMedia(player, { autoplay: true });
+    renderInPlayer(<MediaTimeline />, player.controller);
+
+    const root = document.querySelector<HTMLElement>('[data-slot="media-timeline"]')!;
+    const slider = document.querySelector<HTMLElement>('[data-slot="slider"]')!;
+    slider.getBoundingClientRect = () =>
+      ({
+        left: 100,
+        right: 400,
+        width: 300,
+        top: 0,
+        bottom: 24,
+        height: 24,
+        x: 100,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    // Pointer down at 50% (150s of 300s) -> enters preview, does NOT seek yet.
+    fireEvent.pointerDown(slider, { pointerId: 1, button: 0, pointerType: "mouse", clientX: 250 });
+    expect(root).toHaveAttribute("data-scrub", "preview");
+    expect(player.engine.seeks).toEqual([]);
+    expect(valueNow()).toBeCloseTo(150, 2);
+
+    // Continuous drag to an exact non-step position (25.1% -> 75.3s; step would be 0.5s).
+    fireEvent(
+      window,
+      new PointerEvent("pointermove", { pointerId: 1, pointerType: "mouse", clientX: 175.3 }),
+    );
+    expect(player.engine.seeks).toEqual([]);
+    expect(valueNow()).toBeCloseTo(75.3, 2);
+
+    // Release commits exactly once and leaves preview cleanly.
+    fireEvent(
+      window,
+      new PointerEvent("pointerup", { pointerId: 1, pointerType: "mouse", clientX: 175.3 }),
+    );
+    expect(player.engine.seeks).toHaveLength(1);
+    expect(player.engine.seeks[0]).toBeCloseTo(75.3, 2);
+    expect(root).toHaveAttribute("data-scrub", "idle");
+
+    // Dragging away and releasing back at the starting position must still exit preview.
+    fireEvent.pointerDown(slider, { pointerId: 2, button: 0, pointerType: "mouse", clientX: 175.3 });
+    fireEvent(
+      window,
+      new PointerEvent("pointermove", { pointerId: 2, pointerType: "mouse", clientX: 300 }),
+    );
+    fireEvent(
+      window,
+      new PointerEvent("pointerup", { pointerId: 2, pointerType: "mouse", clientX: 175.3 }),
+    );
+    expect(root).toHaveAttribute("data-scrub", "idle");
+
+    // Window blur mid-drag cancels cleanly without issuing a seek.
+    const seeksBeforeCancel = player.engine.seeks.length;
+    fireEvent.pointerDown(slider, { pointerId: 3, button: 0, pointerType: "mouse", clientX: 280 });
+    expect(root).toHaveAttribute("data-scrub", "preview");
+    fireEvent(window, new Event("blur"));
+    expect(root).toHaveAttribute("data-scrub", "idle");
+    expect(player.engine.seeks).toHaveLength(seeksBeforeCancel);
   });
 });

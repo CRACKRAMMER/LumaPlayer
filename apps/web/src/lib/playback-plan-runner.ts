@@ -24,6 +24,25 @@ import {
 } from "@luma/media-core";
 import type { PlatformAdapter } from "@luma/platform";
 
+const IMAGE_EXTENSIONS = new Set([
+  "avif",
+  "bmp",
+  "gif",
+  "jpeg",
+  "jpg",
+  "png",
+  "webp",
+]);
+
+const IMAGE_MIME_LABELS: Readonly<Record<string, string>> = {
+  "image/avif": "AVIF",
+  "image/bmp": "BMP",
+  "image/gif": "GIF",
+  "image/jpeg": "JPEG",
+  "image/png": "PNG",
+  "image/webp": "WebP",
+};
+
 const AUDIO_EXTENSIONS = new Set([
   "aac",
   "aif",
@@ -76,7 +95,50 @@ export function extensionOf(location: string): string {
   return lastSegment.slice(dotIndex + 1).toLowerCase();
 }
 
+export function isLikelyImageSource(source: MediaSource): boolean {
+  const resolved = resolveTarget(source);
+  const mime = resolved.mimeType?.toLowerCase().split(";")[0]?.trim();
+  if (mime === "image/svg+xml") return false;
+  if (mime !== undefined && mime.startsWith("image/")) return true;
+  if (mime !== undefined && (mime.startsWith("video/") || mime.startsWith("audio/"))) return false;
+
+  const locationExt = extensionOf(sourceLocation(resolved));
+  if (locationExt !== "" && IMAGE_EXTENSIONS.has(locationExt)) return true;
+
+  const nameExt = extensionOf(resolved.displayName);
+  if (nameExt !== "" && IMAGE_EXTENSIONS.has(nameExt)) return true;
+
+  return false;
+}
+
+export function imageFormatLabel(source: MediaSource): string {
+  const resolved = resolveTarget(source);
+  const mime = resolved.mimeType?.toLowerCase().split(";")[0]?.trim();
+  if (mime !== undefined && IMAGE_MIME_LABELS[mime] !== undefined) {
+    return IMAGE_MIME_LABELS[mime];
+  }
+  const ext = extensionOf(sourceLocation(resolved)) || extensionOf(resolved.displayName);
+  switch (ext) {
+    case "jpg":
+    case "jpeg":
+      return "JPEG";
+    case "png":
+      return "PNG";
+    case "webp":
+      return "WebP";
+    case "gif":
+      return "GIF";
+    case "avif":
+      return "AVIF";
+    case "bmp":
+      return "BMP";
+    default:
+      return "Image";
+  }
+}
+
 export function isLikelyAudioSource(source: MediaSource, probe?: ProbeResult): boolean {
+  if (isLikelyImageSource(source)) return false;
   if (probe !== undefined) {
     if (!isAudioOnly(probe.tracks)) return false;
     if (probe.tracks.audio.length > 0) return true;
@@ -85,7 +147,7 @@ export function isLikelyAudioSource(source: MediaSource, probe?: ProbeResult): b
   const resolved = resolveTarget(source);
   const byMime = mediaKindFromMimeType(resolved.mimeType);
   if (byMime === "audio") return true;
-  if (byMime === "video") return false;
+  if (byMime === "video" || byMime === "image") return false;
 
   const location = sourceLocation(resolved);
   const ext = extensionOf(location);
@@ -107,6 +169,7 @@ const KNOWN_CONTAINERS: ReadonlySet<string> = new Set<ContainerFormat>([
   "ogg",
   "avi",
   "flv",
+  "asf",
   "wav",
   "flac",
   "mp3",
@@ -182,6 +245,7 @@ export interface InspectionReport {
   readonly plan: PlaybackPlan;
   readonly explanation: UnsupportedExplanation;
   readonly isAudioOnly: boolean;
+  readonly isImage?: boolean;
   readonly mediaToolInput?: LocalMediaInput;
 }
 
@@ -190,8 +254,25 @@ export async function inspectAndPlan(
   platform: PlatformAdapter,
   engineTracks?: MediaTracks,
   capabilities?: CapabilityRecord,
+  options?: { readonly nativeMpvActive?: boolean },
 ): Promise<InspectionReport> {
   const resolved = resolveTarget(source);
+  if (isLikelyImageSource(resolved)) {
+    const plan: PlaybackPlan = {
+      strategy: "direct",
+      requiresDesktop: false,
+      reason: "container-and-codecs-supported",
+      alternatives: [],
+    };
+    return {
+      container: "unknown",
+      containerName: imageFormatLabel(resolved),
+      plan,
+      explanation: explainUnsupported(plan, platform.kind === "desktop" ? "WebView" : "Browser"),
+      isAudioOnly: false,
+      isImage: true,
+    };
+  }
   const localInput = toMediaToolSourceInput(resolved);
   const { mediaTools } = platform;
   const mediaToolInput = mediaTools.available.includes("ffmpeg") ? localInput : undefined;
@@ -209,14 +290,24 @@ export async function inspectAndPlan(
 
   const tracks = probe?.tracks ?? engineTracks ?? EMPTY_TRACKS;
   const isStream = resolved.kind === "url" && resolved.stream !== undefined;
-  const plan = planPlayback({
-    container,
-    tracks,
-    capabilities: capabilities ?? detectSessionCapabilities(),
-    hasDesktopFallback: mediaToolInput !== undefined && mediaTools.startTranscode !== undefined,
-    isStream,
-  });
-  const explanation = explainUnsupported(plan, platform.kind === "desktop" ? "WebView" : "Browser");
+  const plan: PlaybackPlan = options?.nativeMpvActive
+    ? {
+        strategy: "direct",
+        requiresDesktop: false,
+        reason: "container-and-codecs-supported",
+        alternatives: [],
+      }
+    : planPlayback({
+        container,
+        tracks,
+        capabilities: capabilities ?? detectSessionCapabilities(),
+        hasDesktopFallback: mediaToolInput !== undefined && mediaTools.startTranscode !== undefined,
+        isStream,
+      });
+  const explanation = explainUnsupported(
+    plan,
+    options?.nativeMpvActive ? "libmpv" : platform.kind === "desktop" ? "WebView" : "Browser",
+  );
 
   return {
     container,

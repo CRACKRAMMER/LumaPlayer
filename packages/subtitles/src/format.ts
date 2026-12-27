@@ -109,13 +109,16 @@ export function decodeSubtitleBytes(
     return { text: decodeAs(bytes, bom.encoding, bom.length), encoding: bom.encoding, warnings };
   }
 
-  const utf8 = decodeAs(bytes, "utf-8", 0);
-  const replacements = countReplacementCharacters(utf8);
-  if (replacements === 0) return { text: utf8, encoding: "utf-8", warnings };
+  try {
+    const utf8 = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return { text: utf8, encoding: "utf-8", warnings };
+  } catch {
+    // Not valid UTF-8. Count replacement characters on a non-fatal pass for
+    // diagnostics, then fall back to windows-1252 ("latin1").
+  }
 
-  // Not valid UTF-8. windows-1252 rather than ISO-8859-1 proper, because that is
-  // what every browser's `latin1` label resolves to and the extra 0x80-0x9F
-  // range is where curly quotes and dashes live.
+  const utf8Lossy = decodeAs(bytes, "utf-8", 0);
+  const replacements = countReplacementCharacters(utf8Lossy);
   const latin1 = decodeAs(bytes, "latin1", 0);
   warnings.push({
     code: "legacy-encoding",
@@ -152,48 +155,33 @@ function countReplacementCharacters(text: string): number {
 // --- Format detection ------------------------------------------------------
 
 const WEBVTT_HEADER = /^WEBVTT([ \t]|\r?\n|$)/;
-const ASS_SECTION = /^\s*\[(Script Info|V4\+? *Styles|Events|Fonts|Graphics)\]\s*$/im;
-const ASS_SCRIPT_TYPE = /^\s*ScriptType\s*:\s*(v4\.00\+?)/im;
-const ASS_STYLE_FIELD = /^\s*Style\s*:/im;
-const ASS_DIALOGUE = /^\s*(Dialogue|Comment)\s*:/im;
-const SRT_TIMING = /\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}/;
+const ASS_SECTION = /^[ \t]*\[(Script Info|V4\+? *Styles|Events|Fonts|Graphics)\][ \t]*$/im;
+const ASS_SCRIPT_TYPE = /^[ \t]*ScriptType[ \t]*:[ \t]*(v4\.00\+?)/im;
+const ASS_STYLE_FIELD = /^[ \t]*Style[ \t]*:/im;
+const ASS_DIALOGUE = /^[ \t]*(Dialogue|Comment)[ \t]*:/im;
+const SRT_TIMING = /\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}[ \t]*-->[ \t]*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}/;
 const LRC_TIMESTAMP = /\[(\d{1,3}):(\d{1,2})([.:]\d{1,3})?\]/;
 const LRC_TAG = /\[(ti|ar|al|by|au|re|ve|offset|length):/i;
+const MAX_SNIFF_CHARS = 16_384;
 
-/**
- * `.sub` is genuinely ambiguous — MicroDVD and VobSub share it, and VobSub's
- * `.sub` is unusable without its `.idx` partner. It is reported as `subrip`,
- * which is what the rest of Luma means by "a SubRip-family text file"; an
- * actual MicroDVD or VobSub file then parses to zero cues and says so in
- * `warnings` rather than crashing a decoder.
- */
-const EXTENSION_FORMATS: Readonly<Record<string, SubtitleFormat>> = {
-  srt: "srt",
-  vtt: "vtt",
-  webvtt: "vtt",
-  ass: "ass",
-  ssa: "ssa",
-  lrc: "lrc",
-  sub: "subrip",
-  sup: "pgs",
-  pgs: "pgs",
-  idx: "vobsub",
-  // `.txt` is the one extension that says nothing at all: it is the standard
-  // disguise for an SRT that a forum or chat client would not otherwise accept,
-  // and it is also what a plain transcript looks like. Content decides.
-  txt: "unknown",
-};
+const EXTENSION_FORMATS: ReadonlyMap<string, SubtitleFormat> = new Map([
+  ["srt", "srt"],
+  ["vtt", "vtt"],
+  ["webvtt", "vtt"],
+  ["ass", "ass"],
+  ["ssa", "ssa"],
+  ["lrc", "lrc"],
+  ["sub", "subrip"],
+  ["sup", "pgs"],
+  ["pgs", "pgs"],
+  ["idx", "vobsub"],
+  ["txt", "unknown"],
+]);
 
-/**
- * Detect a text format from content, falling back to the filename.
- *
- * Returns `"unknown"` rather than guessing when neither says anything, so the
- * caller can report "this does not look like a subtitle file" instead of
- * silently parsing it as one.
- */
 export function detectSubtitleFormat(content: string, filename?: string): SubtitleFormat {
   const text = stripLeadingBom(content);
-  const sniffed = sniffSubtitleFormat(text);
+  const sample = text.length > MAX_SNIFF_CHARS ? text.slice(0, MAX_SNIFF_CHARS) : text;
+  const sniffed = sniffSubtitleFormat(sample);
   if (sniffed !== "unknown") return sniffed;
   return formatFromFilename(filename);
 }
@@ -202,7 +190,7 @@ export function detectSubtitleFormat(content: string, filename?: string): Subtit
 export function formatFromFilename(filename: string | undefined): SubtitleFormat {
   if (filename === undefined || filename === "") return "unknown";
   const extension = extensionOf(filename);
-  return EXTENSION_FORMATS[extension] ?? "unknown";
+  return EXTENSION_FORMATS.get(extension) ?? "unknown";
 }
 
 function sniffSubtitleFormat(text: string): SubtitleFormat {

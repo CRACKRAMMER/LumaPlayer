@@ -148,22 +148,22 @@ const PERMANENT_DETAILS: ReadonlySet<string> = new Set([
  * person in practice; anything unlisted falls back to a message that still names
  * the slug, because a diagnosable error is worth more than a vague one.
  */
-const FAILURE_MESSAGES: Readonly<Record<string, string>> = {
-  manifestLoadError: "This stream's playlist could not be downloaded.",
-  manifestLoadTimeOut: "This stream's playlist took too long to download.",
-  manifestParsingError: "This stream's playlist could not be read.",
-  manifestIncompatibleCodecsError: "This stream uses codecs this browser cannot play.",
-  levelEmptyError: "This stream has no video in it.",
-  levelLoadError: "A part of this stream could not be downloaded.",
-  levelLoadTimeOut: "A part of this stream took too long to download.",
-  levelParsingError: "A part of this stream could not be read.",
-  fragLoadError: "A segment of this stream could not be downloaded.",
-  fragLoadTimeOut: "A segment of this stream took too long to download.",
-  fragParsingError: "A segment of this stream could not be decoded.",
-  fragDecryptError: "A segment of this stream could not be decrypted.",
-  bufferAddCodecError: "This browser cannot decode this stream's video.",
-  bufferIncompatibleCodecsError: "This browser cannot decode this stream's video.",
-};
+const FAILURE_MESSAGES = new Map<string, string>([
+  ["manifestLoadError", "This stream's playlist could not be downloaded."],
+  ["manifestLoadTimeOut", "This stream's playlist took too long to download."],
+  ["manifestParsingError", "This stream's playlist could not be read."],
+  ["manifestIncompatibleCodecsError", "This stream uses codecs this browser cannot play."],
+  ["levelEmptyError", "This stream has no video in it."],
+  ["levelLoadError", "A part of this stream could not be downloaded."],
+  ["levelLoadTimeOut", "A part of this stream took too long to download."],
+  ["levelParsingError", "A part of this stream could not be read."],
+  ["fragLoadError", "A segment of this stream could not be downloaded."],
+  ["fragLoadTimeOut", "A segment of this stream took too long to download."],
+  ["fragParsingError", "A segment of this stream could not be decoded."],
+  ["fragDecryptError", "A segment of this stream could not be decrypted."],
+  ["bufferAddCodecError", "This browser cannot decode this stream's video."],
+  ["bufferIncompatibleCodecsError", "This browser cannot decode this stream's video."],
+]);
 
 /**
  * What to tell the user about a stream the browser may not decrypt.
@@ -380,8 +380,9 @@ export class HlsPlaybackEngine extends WebPlaybackEngine {
   /** The live hls.js instance, or `undefined` in the native fallback (and before a load). */
   private instance: HlsInstanceLike | undefined;
   private recoveries = 0;
-  /** The current load's start position. See `load`. */
+  /** The current load's start position and generation token. See `load`. */
   private startPosition: number | undefined;
+  private hlsLoadGeneration = 0;
 
   constructor(options: HlsEngineOptions) {
     if (typeof options.hls?.isSupported !== "function") {
@@ -461,6 +462,7 @@ export class HlsPlaybackEngine extends WebPlaybackEngine {
   override async load(source: MediaSource, options: EngineLoadOptions = {}): Promise<void> {
     // A fresh load is a fresh intent: carrying a spent recovery budget across it
     // would make the user's second attempt fail without being tried.
+    const gen = ++this.hlsLoadGeneration;
     this.recoveries = 0;
     this.startPosition = options.startPosition;
     try {
@@ -475,7 +477,7 @@ export class HlsPlaybackEngine extends WebPlaybackEngine {
         this.librarySupported ? { ...options, startPosition: undefined } : options,
       );
     } finally {
-      this.startPosition = undefined;
+      if (this.hlsLoadGeneration === gen) this.startPosition = undefined;
     }
   }
 
@@ -523,6 +525,7 @@ export class HlsPlaybackEngine extends WebPlaybackEngine {
 
     if (id === null) {
       instance.subtitleTrack = SUBTITLES_OFF;
+      instance.subtitleDisplay = false;
       this.emit("track-changed", { kind: "subtitle", id: null });
       return;
     }
@@ -638,6 +641,7 @@ export class HlsPlaybackEngine extends WebPlaybackEngine {
    */
   private watchFatalErrors(instance: HlsInstanceLike): void {
     instance.on(this.errorEvent, (_event, data) => {
+      if (this.instance !== instance) return;
       this.onLibraryError(data);
     });
   }
@@ -939,7 +943,7 @@ function describeLibraryFailure(data: HlsErrorDataLike): string {
   if (data.type === "keySystemError") return LICENCE_MESSAGE;
 
   const slug = data.details ?? "unknown";
-  const known = FAILURE_MESSAGES[slug];
+  const known = FAILURE_MESSAGES.get(slug);
   if (known !== undefined) return known;
   // The slug is kept in the message rather than swallowed: an unlisted failure is
   // exactly the one worth being able to search for.
@@ -958,13 +962,6 @@ function classifyByType(
   described: string,
   source: string | undefined,
 ): MediaError {
-  if (data.type === "networkError") {
-    // Wrapped rather than passed through: the classifier decides transient
-    // versus permanent from the *kind* of failure, which is what it exists for,
-    // and the description supplies the sentence the loader cannot.
-    return classifyNetworkError(new Error(described, { cause: data.error }), source);
-  }
-
   if (data.type === "keySystemError") {
     return new MediaError("permission", described, {
       cause: data.error,
@@ -973,11 +970,18 @@ function classifyByType(
     });
   }
 
+  // Check permanent detail slugs BEFORE `networkError`: hls.js emits
+  // `manifestParsingError` and `levelParsingError` with `type: "networkError"`,
+  // and retrying an unreadable manifest wastes the user's time.
   if (data.details !== undefined && PERMANENT_DETAILS.has(data.details)) {
-    // `unsupported-format` because that is what this is: the runtime said up
-    // front it cannot play these bytes, and the brief's rule is that such a
-    // failure is never retried.
     return unsupportedFormatError(described, { hlsDetail: data.details });
+  }
+
+  if (data.type === "networkError") {
+    // Wrapped rather than passed through: the classifier decides transient
+    // versus permanent from the *kind* of failure, which is what it exists for,
+    // and the description supplies the sentence the loader cannot.
+    return classifyNetworkError(new Error(described, { cause: data.error }), source);
   }
 
   if (data.type === "mediaError" || data.type === "muxError") {

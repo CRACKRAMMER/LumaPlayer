@@ -33,13 +33,15 @@ import type { ReactNode } from "react";
 /** What the trigger says when there is nothing to choose. */
 export const NO_QUALITY_OPTIONS_LABEL = "Auto";
 
+export interface QualityMenuLabels {
+  readonly heading?: string;
+  readonly auto?: string;
+  readonly autoDescription?: string;
+  readonly emptyAria?: string;
+  readonly triggerAria?: (label: string) => string;
+}
+
 export interface QualityMenuProps {
-  /**
-   * The variants the engine reports, in the manifest's own order.
-   *
-   * Structurally `EngineQuality`, so `getQualities()`'s result can be passed
-   * straight through. Untrusted labels: they are bounded in `qualityOptions`.
-   */
   readonly qualities: readonly {
     readonly id: string;
     readonly label?: string;
@@ -50,39 +52,30 @@ export interface QualityMenuProps {
   }[];
   /** The selected variant id, or `null` for "let the engine choose". */
   readonly value: string | null;
-  /**
-   * A variant was chosen; `null` means automatic.
-   *
-   * `null` rather than the `AUTO_QUALITY_ID` string because that is the
-   * convention `selectQuality` itself uses — the caller passes it straight on
-   * and does not have to know that "auto" is spelled out somewhere.
-   */
   readonly onValueChange: (id: string | null) => void;
   readonly trigger?: ReactNode;
+  readonly labels?: QualityMenuLabels;
   readonly className?: string;
 }
 
-export function QualityMenu({ qualities, value, onValueChange, trigger, className }: QualityMenuProps) {
+export function QualityMenu({
+  qualities,
+  value,
+  onValueChange,
+  trigger,
+  labels,
+  className,
+}: QualityMenuProps) {
   const options = qualityOptions(qualities);
   const hasOptions = options.length > 0;
-  // `null` is rendered as the automatic entry, because that is what it means;
-  // a consumer that hands over an id no option carries gets the automatic row
-  // checked rather than a group with nothing checked at all.
-  const checked = value !== null && options.some((option) => option.id === value) ? value : AUTO_QUALITY_ID;
+  const autoLabel = labels?.auto ?? NO_QUALITY_OPTIONS_LABEL;
+  const checked =
+    value !== null && options.some((option) => option.id === value) ? value : AUTO_QUALITY_ID;
   const checkedOption = options.find((option) => option.id === checked);
+  const displayChecked =
+    checkedOption?.isAuto === true ? autoLabel : (checkedOption?.label ?? autoLabel);
 
   if (!hasOptions) {
-    /*
-     * The menu is not rendered at all, rather than rendered with a disabled
-     * trigger.
-     *
-     * A `disabled` attribute is not enough on a Radix trigger: the trigger's own
-     * `pointerdown` handler is merged onto the child by `asChild`, and whether a
-     * disabled button receives that event is the browser's business — jsdom
-     * delivers it, and so does any environment that synthesises events. Leaving
-     * the menu out removes the question instead of answering it, and it is also
-     * the smaller tree.
-     */
     return (
       trigger ?? (
         <Button
@@ -91,9 +84,9 @@ export function QualityMenu({ qualities, value, onValueChange, trigger, classNam
           size="sm"
           disabled
           className={className}
-          aria-label="Quality: no variants available"
+          aria-label={labels?.emptyAria ?? "Quality: no variants available"}
         >
-          {NO_QUALITY_OPTIONS_LABEL}
+          {autoLabel}
         </Button>
       )
     );
@@ -108,14 +101,16 @@ export function QualityMenu({ qualities, value, onValueChange, trigger, classNam
             variant="ghost"
             size="sm"
             className={className}
-            aria-label={`Quality: ${checkedOption?.label ?? NO_QUALITY_OPTIONS_LABEL}`}
+            aria-label={
+              labels?.triggerAria ? labels.triggerAria(displayChecked) : `Quality: ${displayChecked}`
+            }
           >
-            {checkedOption?.label ?? NO_QUALITY_OPTIONS_LABEL}
+            {displayChecked}
           </Button>
         )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-52">
-        <DropdownMenuLabel>Quality</DropdownMenuLabel>
+        <DropdownMenuLabel>{labels?.heading ?? "Quality"}</DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup
           value={checked}
@@ -123,9 +118,13 @@ export function QualityMenu({ qualities, value, onValueChange, trigger, classNam
         >
           {options.map((option) => (
             <DropdownMenuRadioItem key={option.id} value={option.id} className="flex-col items-start">
-              <span>{option.label}</span>
+              <span>{option.isAuto ? autoLabel : option.label}</span>
               {option.description === undefined ? null : (
-                <span className="text-xs text-text-muted">{option.description}</span>
+                <span className="text-xs text-text-muted">
+                  {option.isAuto && labels?.autoDescription !== undefined
+                    ? labels.autoDescription
+                    : option.description}
+                </span>
               )}
             </DropdownMenuRadioItem>
           ))}

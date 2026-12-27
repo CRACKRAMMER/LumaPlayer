@@ -22,10 +22,12 @@
  * rendered — and tested — against a number.
  */
 
+import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
+
 import { Slider, cn } from "@luma/ui";
 
 import { formatTimelineTime } from "../lib/time";
-import { timelineStep } from "../lib/timeline-metrics";
+import { fractionFromPointer, timelinePosition, timelineStep } from "../lib/timeline-metrics";
 
 export interface TimelineScrubberProps {
   /** Where the handle is drawn, in seconds. Already reconciled with any scrub. */
@@ -44,6 +46,11 @@ export interface TimelineScrubberProps {
   readonly className?: string;
 }
 
+interface ActiveDrag {
+  readonly pointerId: number;
+  lastPosition: number;
+}
+
 export function TimelineScrubber({
   position,
   duration,
@@ -54,6 +61,155 @@ export function TimelineScrubber({
   onCancel,
   className,
 }: TimelineScrubberProps) {
+  const sliderRef = useRef<HTMLSpanElement>(null);
+  const dragRef = useRef<ActiveDrag | null>(null);
+  const latestRef = useRef({ duration, disabled, onPreview, onCommit, onCancel });
+  const detachWindowRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    latestRef.current = { duration, disabled, onPreview, onCommit, onCancel };
+  });
+
+  const detachWindowListeners = useCallback(() => {
+    detachWindowRef.current?.();
+    detachWindowRef.current = null;
+  }, []);
+
+  const releaseCapture = useCallback((pointerId: number) => {
+    const node = sliderRef.current;
+    if (node === null) return;
+    try {
+      if (node.hasPointerCapture(pointerId)) {
+        node.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Synthetic pointer events or detached nodes may throw here.
+    }
+  }, []);
+
+  const positionFromClientX = useCallback((clientX: number): number | undefined => {
+    const node = sliderRef.current;
+    if (node === null) return undefined;
+    const rect = node.getBoundingClientRect();
+    const fraction = fractionFromPointer(clientX, rect);
+    if (fraction === undefined) return undefined;
+    return timelinePosition(fraction, latestRef.current.duration);
+  }, []);
+
+  const finishDrag = useCallback(
+    (pointerId: number, clientX: number | undefined, cancelled: boolean) => {
+      const active = dragRef.current;
+      if (active === null || active.pointerId !== pointerId) return;
+      dragRef.current = null;
+      detachWindowListeners();
+      releaseCapture(pointerId);
+
+      if (cancelled || latestRef.current.disabled) {
+        latestRef.current.onCancel();
+        return;
+      }
+
+      const finalPosition =
+        clientX !== undefined
+          ? (positionFromClientX(clientX) ?? active.lastPosition)
+          : active.lastPosition;
+      latestRef.current.onCommit(finalPosition);
+    },
+    [detachWindowListeners, positionFromClientX, releaseCapture],
+  );
+
+  // Cancel any in-flight drag if the scrubber becomes disabled or unmounts.
+  useEffect(() => {
+    if (!disabled) return;
+    const active = dragRef.current;
+    if (active !== null) {
+      finishDrag(active.pointerId, undefined, true);
+    }
+  }, [disabled, finishDrag]);
+
+  useEffect(() => {
+    return () => {
+      const active = dragRef.current;
+      dragRef.current = null;
+      detachWindowListeners();
+      if (active !== null) {
+        releaseCapture(active.pointerId);
+      }
+    };
+  }, [detachWindowListeners, releaseCapture]);
+
+  const handlePointerDownCapture = useCallback(
+    (event: ReactPointerEvent<HTMLSpanElement>) => {
+      if (latestRef.current.disabled) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+
+      const next = positionFromClientX(event.clientX);
+      // In layout-less test environments (jsdom 0x0 rect), let Radix handle it.
+      if (next === undefined) return;
+
+      // Own pointer scrubbing directly so continuous drags never snap to coarse
+      // keyboard steps, fast clicks always commit before React re-renders, and
+      // dragging back to the starting point or losing capture never freezes the
+      // timeline in preview mode.
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (dragRef.current !== null) {
+        detachWindowListeners();
+        releaseCapture(dragRef.current.pointerId);
+      }
+
+      const pointerId = event.pointerId;
+      dragRef.current = { pointerId, lastPosition: next };
+
+      const node = sliderRef.current;
+      if (node !== null) {
+        try {
+          node.setPointerCapture(pointerId);
+        } catch {
+          // Window listeners below remain active even when pointer capture is unavailable.
+        }
+      }
+
+      if (typeof window !== "undefined") {
+        const onWindowMove = (moveEvent: PointerEvent): void => {
+          const active = dragRef.current;
+          if (active === null || moveEvent.pointerId !== active.pointerId) return;
+          const moved = positionFromClientX(moveEvent.clientX);
+          if (moved === undefined) return;
+          active.lastPosition = moved;
+          latestRef.current.onPreview(moved);
+        };
+        const onWindowUp = (upEvent: PointerEvent): void => {
+          finishDrag(upEvent.pointerId, upEvent.clientX, false);
+        };
+        const onWindowCancel = (cancelEvent: PointerEvent): void => {
+          finishDrag(cancelEvent.pointerId, undefined, true);
+        };
+        const onWindowBlur = (): void => {
+          const active = dragRef.current;
+          if (active !== null) {
+            finishDrag(active.pointerId, undefined, true);
+          }
+        };
+
+        window.addEventListener("pointermove", onWindowMove);
+        window.addEventListener("pointerup", onWindowUp);
+        window.addEventListener("pointercancel", onWindowCancel);
+        window.addEventListener("blur", onWindowBlur);
+        detachWindowRef.current = () => {
+          window.removeEventListener("pointermove", onWindowMove);
+          window.removeEventListener("pointerup", onWindowUp);
+          window.removeEventListener("pointercancel", onWindowCancel);
+          window.removeEventListener("blur", onWindowBlur);
+        };
+      }
+
+      latestRef.current.onPreview(next);
+    },
+    [detachWindowListeners, finishDrag, positionFromClientX, releaseCapture],
+  );
+
   // `duration` is guaranteed by the caller, and the clamp is what keeps a
   // released-beyond-the-end value — which the scrub latch can briefly hold —
   // from being handed to Radix as a value outside its own range.
@@ -61,8 +217,9 @@ export function TimelineScrubber({
 
   return (
     <Slider
+      ref={sliderRef}
       className={cn(
-        "relative",
+        "relative h-6 cursor-pointer data-[disabled]:cursor-default",
         // The design system's own paint, removed rather than recoloured: the
         // layers underneath are the timeline, and a track painted over them
         // would hide the buffered spans and the chapter ticks entirely.
@@ -89,7 +246,15 @@ export function TimelineScrubber({
       getValueLabel={(seconds) => formatTimelineTime(seconds, duration)}
       onValueChange={onPreview}
       onValueCommit={onCommit}
-      onPointerCancel={onCancel}
+      onPointerDownCapture={handlePointerDownCapture}
+      onPointerCancel={() => {
+        const active = dragRef.current;
+        if (active !== null) {
+          finishDrag(active.pointerId, undefined, true);
+        } else {
+          onCancel();
+        }
+      }}
     />
   );
 }

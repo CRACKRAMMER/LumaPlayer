@@ -49,7 +49,7 @@ export default defineConfig({
   projects: [
     {
       name: "webkit",
-      testMatch: /web-app\.spec\.ts$/,
+      testMatch: /01-shell-and-layout\.spec\.ts$/,
       use: { ...devices["Desktop Safari"] },
     },
     {

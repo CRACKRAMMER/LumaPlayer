@@ -1,6 +1,6 @@
 {
   "name": "@luma/library-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Headless library domain: repository contracts, media items, continue-watching, history, playlists, favourites, scanning, jobs, cache accounting and settings.",
   "license": "MIT",
   "type": "module",

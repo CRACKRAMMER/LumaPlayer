@@ -124,12 +124,13 @@ export const NATIVE_HLS_TYPES: readonly string[] = [
 
 /**
  * The desktop adapter registers local paths with the shell and returns a
- * private media URL. A granted file handle can also be read via getFile()
- * when no resolver supplies a URL. Rejections always propagate to the UI.
+ * private media URL; the web File System Access adapter can resolve a granted
+ * directory-root path directly to a `File`/`Blob` so this engine owns its
+ * object URL lifecycle. Rejections always propagate to the UI.
  */
 export type LocalSourceResolver = (
   source: FilePathSource | FileHandleSource,
-) => string | undefined | Promise<string | undefined>;
+) => string | Blob | undefined | Promise<string | Blob | undefined>;
 
 export interface WebEngineOptions {
   /** An element the caller owns and mounts. */
@@ -352,6 +353,8 @@ export class WebPlaybackEngine implements PlaybackEngine {
     // A local registration can take time or fail. Silence the old source
     // before assigning the next one so it cannot play underneath an error.
     if (this.source !== undefined && !this.element.paused) this.element.pause();
+    this.trackOverride = undefined;
+    this.rewinding = false;
     this.pendingStart = undefined;
     this.source = source;
     this.announcedDuration = undefined;
@@ -362,6 +365,7 @@ export class WebPlaybackEngine implements PlaybackEngine {
     // offer to retry the thing the user just chose.
     this.drive({ type: "load", source });
 
+    let createdObjectUrl: string | undefined;
     try {
       // Awaited, because a desktop resolver registers the file with the shell
       // over IPC before it can name a URL.
@@ -376,11 +380,21 @@ export class WebPlaybackEngine implements PlaybackEngine {
       if (generation !== this.loadGeneration) return;
       // Allocate only after the generation check: a late getFile() must
       // never revoke the object URL belonging to a newer selection.
-      const url = typeof resolved === "string" ? resolved : this.createObjectUrl(resolved);
-      if (url !== this.objectUrl) this.revokeObjectUrl();
+      let url: string;
+      if (typeof resolved === "string") {
+        this.revokeObjectUrl();
+        url = resolved;
+      } else {
+        url = this.createObjectUrl(resolved);
+        createdObjectUrl = url;
+      }
       this.applySource(url);
     } catch (error) {
+      if (createdObjectUrl !== undefined && this.objectUrl === createdObjectUrl) {
+        this.revokeObjectUrl();
+      }
       if (generation !== this.loadGeneration) return;
+      this.revokeObjectUrl();
       const mediaError = asMediaError(error, "This source could not be opened");
       this.drive({ type: "load-failed", error: mediaError });
       this.emit("error", { error: mediaError, retryable: isRetryable(mediaError) });
@@ -395,8 +409,23 @@ export class WebPlaybackEngine implements PlaybackEngine {
     const generation = this.loadGeneration;
     try {
       await this.element.play();
+      if (this.destroyed || generation !== this.loadGeneration) return;
+      if (!this.element.paused) {
+        if (this.state.status === "seeking" && this.state.resumeTo === "paused") {
+          this.drive({ type: "play" });
+        } else if (this.state.status === "ready" || this.state.status === "paused") {
+          this.drive({ type: "playing" });
+        }
+      }
     } catch (error) {
       if (this.destroyed || generation !== this.loadGeneration) return;
+      // Calling `pause()` or starting a new load while `element.play()` is
+      // pending rejects the play promise with `AbortError`. That is an expected
+      // interruption, not a playback failure.
+      if (isAbortError(error)) {
+        if (this.element.paused) this.drive({ type: "paused" });
+        return;
+      }
       const mediaError = classifyPlayRefusal(error, this.describeSource());
       // The element is not playing and the machine may already have been told
       // otherwise; the element's own pause is the truth and the machine follows
@@ -412,6 +441,17 @@ export class WebPlaybackEngine implements PlaybackEngine {
   async pause(): Promise<void> {
     throwIfDestroyed(this.destroyed, this.engineId);
     this.element.pause();
+    // If the element was already paused (e.g. a seek out of `ended`, or a
+    // browser-initiated stall), `element.pause()` emits no DOM `pause` event.
+    // Reconcile the state machine so the transport button never stays stuck on
+    // "Pause" over a paused media element.
+    if (this.element.paused) {
+      if (this.state.status === "seeking" && this.state.resumeTo === "playing") {
+        this.drive({ type: "pause" });
+      } else if (this.state.status === "playing" || this.state.status === "buffering") {
+        this.drive({ type: "paused" });
+      }
+    }
   }
 
   async stop(): Promise<void> {
@@ -454,7 +494,35 @@ export class WebPlaybackEngine implements PlaybackEngine {
       throw refusal;
     }
 
-    this.moveElementTo(Math.max(0, time));
+    const duration = this.element.duration;
+    const clamped =
+      Number.isFinite(duration) && duration > 0
+        ? Math.min(Math.max(0, time), duration)
+        : Math.max(0, time);
+    const wasEnded = status === "ended";
+
+    // When already sitting at the exact requested timestamp and not mid-seek,
+    // assigning `currentTime` may emit no `seeking`/`seeked` events on some
+    // browsers; emit `seeked` directly so scrubbing latches release promptly.
+    if (
+      !wasEnded &&
+      status !== "seeking" &&
+      Number.isFinite(this.element.currentTime) &&
+      Math.abs(this.element.currentTime - clamped) < 0.001
+    ) {
+      this.emit("seeked", { position: playbackPosition(this.state) });
+      return;
+    }
+
+    this.moveElementTo(clamped);
+
+    // Seeking backwards out of `ended` moves the state machine to `playing`;
+    // also ask the underlying element (which HTML5 automatically paused at
+    // `ended`) to resume so the picture actually plays instead of staying
+    // frozen while the UI shows a Pause icon.
+    if (wasEnded && this.element.paused && (!Number.isFinite(duration) || clamped < duration)) {
+      this.resumeAfterEndSeek();
+    }
   }
 
   /**
@@ -791,6 +859,12 @@ export class WebPlaybackEngine implements PlaybackEngine {
 
   private onDurationChange(): void {
     const duration = reportedDuration(this.element.duration);
+    // Keep the state machine's duration in sync whenever the element resolves a
+    // real finite duration after `loadedmetadata` (common on WebKitGTK/GStreamer,
+    // MKV, WebM, and WMV where initial metadata reports 0/NaN/Infinity).
+    if (isLoaded(this.state)) {
+      this.drive({ type: "duration", duration: this.element.duration });
+    }
     // Before the first announcement this is the metadata arriving, and
     // `media-loaded` is the event for that. Afterwards it is a real change — the
     // named case being a live stream that ends and becomes seekable.
@@ -869,6 +943,13 @@ export class WebPlaybackEngine implements PlaybackEngine {
     const transition = this.drive({ type: "seeked", at });
     if (transition.outcome === "applied") {
       this.emit("seeked", { position: playbackPosition(transition.state) });
+    }
+    // Reconcile transport state with the real media element once the seek
+    // settles so UI play/pause state never diverges from `element.paused`.
+    if (this.state.status === "playing" && this.element.paused) {
+      this.drive({ type: "paused" });
+    } else if (this.state.status === "paused" && !this.element.paused) {
+      this.drive({ type: "playing" });
     }
     this.applyPendingStart();
   }
@@ -977,14 +1058,16 @@ export class WebPlaybackEngine implements PlaybackEngine {
 
     const start = options.startPosition;
     if (start !== undefined && Number.isFinite(start) && start > 0) {
+      // Try setting immediately (for ready elements and mocks) AND remember
+      // `pendingStart` whenever `readyState < HAVE_METADATA (1)` so engines
+      // like WebKitGTK/GStreamer that silently reset `currentTime` to 0 on
+      // `loadedmetadata` still land on the resume position.
+      if (this.element.readyState < 1) {
+        this.pendingStart = start;
+      }
       try {
         this.element.currentTime = start;
       } catch (error) {
-        // Some engines refuse a position before metadata has arrived (Chrome
-        // used to raise `InvalidStateError` here; some WebViews still do). Kept
-        // and applied on `loadedmetadata` instead of dropped, because silently
-        // losing a resume position is the exact failure this option exists to
-        // prevent.
         log.debug("the element refused an early start position; deferring it", {
           error: message(error),
         });
@@ -1008,9 +1091,21 @@ export class WebPlaybackEngine implements PlaybackEngine {
     const generation = this.loadGeneration;
     this.element.play().catch((error: unknown) => {
       if (this.destroyed || generation !== this.loadGeneration) return;
+      if (isAbortError(error)) {
+        if (this.element.paused) this.drive({ type: "paused" });
+        return;
+      }
       const mediaError = classifyPlayRefusal(error, this.describeSource());
       this.drive({ type: "paused" });
       this.emit("error", { error: mediaError, retryable: isRetryable(mediaError) });
+    });
+  }
+
+  private resumeAfterEndSeek(): void {
+    const generation = this.loadGeneration;
+    this.element.play().catch((error: unknown) => {
+      if (this.destroyed || generation !== this.loadGeneration) return;
+      if (this.element.paused) this.drive({ type: "paused" });
     });
   }
 
@@ -1179,9 +1274,9 @@ export class WebPlaybackEngine implements PlaybackEngine {
   protected describeSource(): string | undefined {
     const source = this.source;
     if (source === undefined) return undefined;
-    // A local file's path is user data. Its display name is what the UI already
-    // shows, and the path itself never leaves the source object.
-    return isRemoteSource(source) ? sourceLocation(source) : source.displayName;
+    // A local file's path is user data; remote URLs are stripped of userinfo,
+    // query strings and hashes so signed tokens never leak into error UIs.
+    return isRemoteSource(source) ? redactUrlForError(sourceLocation(source)) : source.displayName;
   }
 
   private reportListenerFailure(error: unknown, event: string): void {
@@ -1223,6 +1318,14 @@ function reportedDuration(value: number): number {
   return Number.isFinite(value) && value > 0 ? value : LIVE_DURATION;
 }
 
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
 /**
  * Classify a rejected `play()`.
  *
@@ -1259,6 +1362,17 @@ function asMediaError(error: unknown, description: string): MediaError {
     return toMediaError(error, "unknown", description);
   }
   return unsupportedOperation(description);
+}
+
+/** Strip userinfo, query strings and fragments from a URL before surfacing it in an error. */
+export function redactUrlForError(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    const withoutQuery = raw.split(/[?#]/)[0] ?? raw;
+    return withoutQuery.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]+@/i, "$1");
+  }
 }
 
 /** A short string for a log field. */

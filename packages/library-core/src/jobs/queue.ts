@@ -159,6 +159,9 @@ export class JobQueue {
 
   /** Enqueue a job. It starts as soon as a slot is free. */
   enqueue<T>(request: JobRequest<T>): JobHandle<T> {
+    if (this.disposed) {
+      throw new Error("JobQueue: cannot enqueue after disposal");
+    }
     const id = shortId("job");
     const policy = retryPolicyFor(request.kind, request.policy);
     const record = createJobRecord(
@@ -304,8 +307,9 @@ export class JobQueue {
 
   /** Drop settled records, keeping the newest `keep`. */
   prune(keep = 50): void {
+    const retain = Number.isFinite(keep) ? Math.max(0, Math.floor(keep)) : 0;
     const settled = this.jobs().filter((job) => isSettled(job.state));
-    for (const job of settled.slice(keep)) this.records.delete(job.id);
+    for (const job of settled.slice(retain)) this.records.delete(job.id);
   }
 
   // --- Scheduling ----------------------------------------------------------

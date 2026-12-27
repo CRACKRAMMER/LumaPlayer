@@ -1,73 +1,76 @@
-import { useMemo } from "react";
-import { MediaPlayer, type MediaController } from "@crackrammer/prism-design-media/controls";
-import { VideoActions } from "@crackrammer/prism-design-media/video";
-import "@crackrammer/prism-design-media/styles.css";
+import { useState, type ReactNode, type Ref } from "react";
+
 import type { Chapter } from "@luma/media-core";
-import { ScreenshotButton, SeekButton } from "@luma/media-ui";
-import { mediaControls } from "@luma/player-core";
+import { PlayerControls, type TimelineTimeMode } from "@luma/media-ui";
+
 import { useI18n } from "../lib/i18n";
 import type { PlayerFrame } from "../lib/player-frame";
 
-export function useMediaControls(frame: PlayerFrame): MediaController {
-  return useMemo(
-    () => ({
-      ...mediaControls(frame.controller),
-      previous: () => frame.previousEntry(),
-      next: () => frame.nextEntry(),
-    }),
-    [frame],
-  );
+export interface PlaybackControlsProps {
+  readonly frame: PlayerFrame;
+  readonly chapters: readonly Chapter[];
+  readonly audioOnly?: boolean;
+  readonly allowLiveMark?: boolean;
+  readonly onCapture?: (image: Blob) => void;
+  readonly actions?: ReactNode;
+  readonly visible?: boolean;
+  readonly pageFullscreen?: boolean;
+  readonly onTogglePageFullscreen?: () => void;
+  readonly fullscreenTarget?: () => HTMLElement | null;
+  readonly fullscreenActive?: boolean;
+  readonly onToggleFullscreen?: () => void;
+  readonly containerRef?: Ref<HTMLDivElement>;
 }
 
+/**
+ * Unified floating cinema transport overlay rendered over the player stage.
+ */
 export function PlaybackControls({
   frame,
   chapters,
+  audioOnly = false,
+  allowLiveMark = true,
   onCapture,
-  theater = false,
-}: {
-  frame: PlayerFrame;
-  chapters: readonly Chapter[];
-  onCapture: (image: Blob) => void;
-  theater?: boolean;
-}) {
-  const { locale } = useI18n();
-  const controller = useMediaControls(frame);
-  const isVideo = frame.element.tagName === "VIDEO";
+  actions,
+  visible = true,
+  pageFullscreen = false,
+  onTogglePageFullscreen,
+  fullscreenTarget,
+  fullscreenActive,
+  onToggleFullscreen,
+  containerRef,
+}: PlaybackControlsProps) {
+  const { t } = useI18n();
+  const [timeMode, setTimeMode] = useState<TimelineTimeMode>("duration");
+  const isHtmlVideo = frame.element.tagName === "VIDEO";
+  const isNativeMpvVideo = frame.engineKind() === "mpv" && !audioOnly;
+  const isVideo = isHtmlVideo || isNativeMpvVideo;
+
   return (
-    <MediaPlayer.Root
-      controller={controller}
-      shortcuts={false}
-      locale={locale}
-      style={{
-        color: "white",
-        background: theater ? "#181820" : "transparent",
-        padding: theater ? "4px 12px 8px" : 0,
-      }}
-    >
-      <MediaPlayer.Controls
-        showRate={false}
-        chapters={chapters.map((ch) => ({ start: ch.startTime, title: ch.title }))}
-        actions={
-          <>
-            {theater && (
-              <>
-                <SeekButton direction="back" className="luma-extra-control hidden sm:inline-flex" />
-                <SeekButton
-                  direction="forward"
-                  className="luma-extra-control hidden sm:inline-flex"
-                />
-              </>
-            )}
-            {isVideo && (
-              <ScreenshotButton
-                onCapture={onCapture}
-                className="luma-extra-control hidden sm:inline-flex"
-              />
-            )}
-            <VideoActions surface={frame.element} />
-          </>
-        }
-      />
-    </MediaPlayer.Root>
+    <PlayerControls
+      containerRef={containerRef}
+      visible={visible}
+      overlay={true}
+      onVideo={true}
+      chapters={chapters}
+      allowLiveMark={allowLiveMark}
+      timeMode={timeMode}
+      onToggleTimeMode={() =>
+        setTimeMode((prev) => (prev === "duration" ? "remaining" : "duration"))
+      }
+      showStop={false}
+      showSeekButtons={true}
+      showPageFullscreen={onTogglePageFullscreen !== undefined}
+      pageFullscreen={pageFullscreen}
+      onTogglePageFullscreen={onTogglePageFullscreen}
+      showFullscreen={true}
+      showPictureInPicture={isHtmlVideo && !audioOnly && document.pictureInPictureEnabled === true}
+      fullscreenTarget={fullscreenTarget}
+      {...(fullscreenActive === undefined ? {} : { fullscreenActive })}
+      {...(onToggleFullscreen === undefined ? {} : { onToggleFullscreen })}
+      onCapture={isVideo ? onCapture : undefined}
+      actions={actions}
+      labels={t.mediaUi.controls}
+    />
   );
 }

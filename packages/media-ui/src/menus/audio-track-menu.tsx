@@ -37,18 +37,35 @@ import type { MediaTracks } from "@luma/media-core";
  */
 export const AUDIO_DEFAULT_VALUE = "__default__";
 
+export interface AudioTrackMenuLabels {
+  readonly heading?: string;
+  readonly triggerFallback?: string;
+  readonly defaultOption?: string;
+  readonly defaultTag?: string;
+  readonly triggerAria?: (selectedLabel: string) => string;
+}
+
 export interface AudioTrackMenuProps {
   readonly tracks: MediaTracks;
   /** The selected track id, or `null` for the file's own choice. */
   readonly value: string | null;
   readonly onValueChange: (id: string | null) => void;
   readonly trigger?: ReactNode;
+  readonly labels?: AudioTrackMenuLabels;
   readonly className?: string;
 }
 
-export function AudioTrackMenu({ tracks, value, onValueChange, trigger, className }: AudioTrackMenuProps) {
+export function AudioTrackMenu({
+  tracks,
+  value,
+  onValueChange,
+  trigger,
+  labels,
+  className,
+}: AudioTrackMenuProps) {
   const options = audioTrackOptions(tracks);
   const selected = options.find((option) => option.id === value);
+  const defaultWord = labels?.defaultTag ?? "Default";
 
   return (
     <DropdownMenu>
@@ -59,27 +76,31 @@ export function AudioTrackMenu({ tracks, value, onValueChange, trigger, classNam
             variant="ghost"
             size="sm"
             className={className}
-            aria-label={`Audio track: ${selected?.label ?? "Default"}`}
+            aria-label={
+              labels?.triggerAria
+                ? labels.triggerAria(selected?.label ?? defaultWord)
+                : `Audio track: ${selected?.label ?? defaultWord}`
+            }
           >
-            {selected?.label ?? "Audio"}
+            {selected?.label ?? labels?.triggerFallback ?? "Audio"}
           </Button>
         )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-56">
-        <DropdownMenuLabel>Audio track</DropdownMenuLabel>
+        <DropdownMenuLabel>{labels?.heading ?? "Audio track"}</DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup
           value={value ?? AUDIO_DEFAULT_VALUE}
           onValueChange={(next: string) => onValueChange(next === AUDIO_DEFAULT_VALUE ? null : next)}
         >
           <DropdownMenuRadioItem value={AUDIO_DEFAULT_VALUE}>
-            Default — whatever the file asks for
+            {labels?.defaultOption ?? "Default — whatever the file asks for"}
           </DropdownMenuRadioItem>
           {options.map((option) => (
             <DropdownMenuRadioItem key={option.id} value={option.id} className="flex-col items-start">
               <span>
                 {option.label}
-                {option.isDefault ? " · default" : ""}
+                {option.isDefault ? ` · ${(labels?.defaultTag ?? "default").toLowerCase()}` : ""}
               </span>
               {option.description === undefined ? null : (
                 <span className="text-xs text-text-muted">{option.description}</span>

@@ -23,7 +23,7 @@ import {
   type TranscodePreset,
 } from "../contracts/media-tools";
 import { toDesktopError, type Bridge } from "./bridge";
-import { mediaUrl } from "./media-url";
+import { resolveMediaStreamUrl } from "./media-url";
 
 const JOB_EVENT_NAME = "luma://job";
 
@@ -179,6 +179,9 @@ export class DesktopMediaTools implements MediaToolsContract {
       resolveDone = resolve;
       rejectDone = reject;
     });
+    // Guard against unhandledRejection if an instant buffered failure rejects
+    // `done` before the caller receives the handle and attaches its own catch.
+    done.catch(() => undefined);
 
     const handleEvent = (event: MediaJobEvent): void => {
       if (jobState.jobId === undefined) {
@@ -190,7 +193,11 @@ export class DesktopMediaTools implements MediaToolsContract {
 
       switch (event.type) {
         case "progress":
-          onProgress?.(event.seconds);
+          try {
+            onProgress?.(event.seconds);
+          } catch {
+            // Listener failures must never stop job settlement or leak `unlisten`.
+          }
           break;
         case "done":
           jobState.settled = true;
@@ -198,7 +205,7 @@ export class DesktopMediaTools implements MediaToolsContract {
           try {
             resolveDone({
               mediaId: event.mediaId,
-              streamUrl: mediaUrl(event.mediaId),
+              streamUrl: resolveMediaStreamUrl(event.mediaId, event.streamUrl),
               subject: event.subject,
             });
           } catch (error) {

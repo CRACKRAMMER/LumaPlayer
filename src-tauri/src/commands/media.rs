@@ -30,8 +30,9 @@ use luma_media::limits::{CONVERSION_TIMEOUT_SECS, PROBE_TIMEOUT_SECS};
 use luma_media::redact::redact_path;
 
 use crate::commands::MediaSource;
+use crate::protocol::open_regular_nofollow;
 use crate::state::AppState;
-use crate::tool_run::{self, ToolPaths, ToolRun};
+use crate::tool_run::{self, ToolClass, ToolPaths, ToolRun};
 
 /// The event everything long-running reports on.
 pub const JOB_EVENT: &str = "luma://job";
@@ -62,7 +63,11 @@ const MAX_ARTEFACT_BYTES: u64 = 8 * 1024 * 1024;
 /// `failed` with no preceding anything. This cannot be misordered relative to
 /// itself.
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase", tag = "type")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "type"
+)]
 pub enum JobEvent {
     /// A conversion advanced. `seconds` is the output timestamp.
     Progress {
@@ -77,6 +82,9 @@ pub enum JobEvent {
         job_id: String,
         /// The id to give the player. The registry now serves it.
         media_id: String,
+        /// Authenticated loopback HTTP Range streaming URL when active.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stream_url: Option<String>,
         /// The redacted output name, for a message.
         subject: String,
     },
@@ -119,16 +127,31 @@ pub async fn probe_media(
     request: ProbeArgs,
 ) -> Result<serde_json::Value, MediaError> {
     let resolved = request.source.resolve(&state)?;
+
+    // Layered SSRF DNS pre-check (fail-closed) for remote URLs; refuse probing
+    // local playlist files so FFmpeg's HLS demuxer cannot include local files
+    // outside granted roots.
+    match &resolved.input {
+        luma_media::argv::ProbeInput::Url(url) => {
+            assert_dns_target_allowed(url, &resolved.subject).await?;
+        }
+        luma_media::argv::ProbeInput::File(path) => {
+            assert_not_local_playlist(path, &resolved.subject)?;
+        }
+    }
+
     let argv = ProbeRequest {
         input: resolved.input,
         network: resolved.network,
     }
     .argv()?;
 
-    let (job_id, cancel) = state.begin_job();
+    let subject = resolved.subject.clone();
+    let (_guard, cancel) = state.begin_job_guarded(false);
     let outcome = tool_run::run(
         ToolRun {
             tool: MediaTool::Ffprobe,
+            class: ToolClass::Probe,
             argv,
             budget: Duration::from_secs(PROBE_TIMEOUT_SECS),
             replacements: resolved.replacements,
@@ -140,15 +163,86 @@ pub async fn probe_media(
         &mut |_| {},
     )
     .await;
-    state.finish_job(&job_id);
 
     let bytes = outcome?;
-    serde_json::from_slice(&bytes).map_err(|_| {
+    let mut parsed: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
         MediaError::new(
             RefusalKind::Tool,
             "The media tool returned something that was not a description of the file.",
         )
+    })?;
+    // Redact `format.filename` so canonical local paths, `session_dir`, or URL
+    // query tokens never leak back into the renderer.
+    if let Some(format) = parsed.get_mut("format").and_then(|v| v.as_object_mut()) {
+        if format.contains_key("filename") {
+            format.insert("filename".to_string(), serde_json::Value::String(subject));
+        }
+    }
+    Ok(parsed)
+}
+
+fn assert_not_local_playlist(path: &std::path::Path, subject: &str) -> Result<(), MediaError> {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    if matches!(ext.as_deref(), Some("m3u" | "m3u8" | "pls")) {
+        return Err(MediaError::new(
+            RefusalKind::Unsupported,
+            "Local playlist files are parsed directly and cannot be passed to media tools.",
+        )
+        .with_subject(subject));
+    }
+    Ok(())
+}
+
+async fn assert_dns_target_allowed(url: &str, subject: &str) -> Result<(), MediaError> {
+    let Some((host, port)) = luma_media::url::host_and_port_of(url) else {
+        return Err(MediaError::new(
+            RefusalKind::Scheme,
+            "That media address does not carry a valid host.",
+        )
+        .with_subject(subject));
+    };
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if luma_media::url::is_blocked_fetch_ip(ip) {
+            return Err(MediaError::new(
+                RefusalKind::Scheme,
+                "This address targets a blocked link-local, metadata, or reserved network range.",
+            )
+            .with_subject(subject));
+        }
+        return Ok(());
+    }
+    let resolved_addrs = tokio::task::spawn_blocking(move || {
+        use std::net::ToSocketAddrs;
+        (host.as_str(), port)
+            .to_socket_addrs()
+            .map(|iter| iter.map(|addr| addr.ip()).collect::<Vec<_>>())
     })
+    .await
+    .map_err(|_| {
+        MediaError::new(RefusalKind::Tool, "Could not resolve the media host.")
+            .with_subject(subject)
+    })?;
+
+    let ips = resolved_addrs.map_err(|_| {
+        MediaError::new(RefusalKind::Tool, "Could not resolve the media host.")
+            .with_subject(subject)
+    })?;
+    if ips.is_empty() {
+        return Err(
+            MediaError::new(RefusalKind::Tool, "Could not resolve the media host.")
+                .with_subject(subject),
+        );
+    }
+    if ips.into_iter().any(luma_media::url::is_blocked_fetch_ip) {
+        return Err(MediaError::new(
+            RefusalKind::Scheme,
+            "This address resolves to a blocked link-local, metadata, or reserved network range.",
+        )
+        .with_subject(subject));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -184,34 +278,47 @@ pub async fn generate_thumbnail(
     request: ThumbnailArgs,
 ) -> Result<Response, MediaError> {
     let resolved = request.source.resolve(&state)?;
-    let (job_id, cancel) = state.begin_job();
-    let output = state.job_dir(&job_id)?.join("frame.jpg");
+    let input = path_of(resolved.input)?;
+    assert_not_local_playlist(&input, &resolved.subject)?;
+    let paths = app.state::<ToolPaths>();
+    let _ = paths.path_for(MediaTool::Ffmpeg)?;
 
-    let argv = ThumbnailRequest {
-        input: path_of(resolved.input)?,
+    let (guard, cancel) = state.begin_job_guarded(true);
+    let dir = state.job_dir(guard.id())?;
+    let output = dir.join("frame.jpg");
+
+    let argv = (ThumbnailRequest {
+        input,
         output: output.clone(),
         at_seconds: request.at_seconds,
         width: request.width,
         network: resolved.network,
-    }
+    })
     .argv()?;
+
+    let mut replacements = resolved.replacements;
+    add_output_redactions(&mut replacements, &state.session_dir, &output);
 
     let outcome = tool_run::run(
         ToolRun {
             tool: MediaTool::Ffmpeg,
+            class: ToolClass::Artefact,
             argv,
             budget: Duration::from_secs(ARTEFACT_TIMEOUT_SECS),
-            replacements: resolved.replacements,
+            replacements,
             subject: Some(resolved.subject),
             capture_stdout: false,
         },
-        &app.state::<ToolPaths>(),
+        &paths,
         cancel,
         &mut |_| {},
     )
     .await;
-    let outcome = outcome.and_then(|_| read_artefact(&output));
-    state.finish_job(&job_id);
+    let outcome = match outcome {
+        Ok(_) => read_artefact_async(output).await,
+        Err(err) => Err(err),
+    };
+    drop(guard);
 
     outcome.map(Response::new)
 }
@@ -236,34 +343,47 @@ pub async fn generate_waveform(
     request: WaveformArgs,
 ) -> Result<Response, MediaError> {
     let resolved = request.source.resolve(&state)?;
-    let (job_id, cancel) = state.begin_job();
-    let output = state.job_dir(&job_id)?.join("waveform.png");
+    let input = path_of(resolved.input)?;
+    assert_not_local_playlist(&input, &resolved.subject)?;
+    let paths = app.state::<ToolPaths>();
+    let _ = paths.path_for(MediaTool::Ffmpeg)?;
 
-    let argv = WaveformRequest {
-        input: path_of(resolved.input)?,
+    let (guard, cancel) = state.begin_job_guarded(true);
+    let dir = state.job_dir(guard.id())?;
+    let output = dir.join("waveform.png");
+
+    let argv = (WaveformRequest {
+        input,
         output: output.clone(),
         width: request.width,
         height: request.height,
         network: resolved.network,
-    }
+    })
     .argv()?;
+
+    let mut replacements = resolved.replacements;
+    add_output_redactions(&mut replacements, &state.session_dir, &output);
 
     let outcome = tool_run::run(
         ToolRun {
             tool: MediaTool::Ffmpeg,
+            class: ToolClass::Artefact,
             argv,
             budget: Duration::from_secs(ARTEFACT_TIMEOUT_SECS),
-            replacements: resolved.replacements,
+            replacements,
             subject: Some(resolved.subject),
             capture_stdout: false,
         },
-        &app.state::<ToolPaths>(),
+        &paths,
         cancel,
         &mut |_| {},
     )
     .await;
-    let outcome = outcome.and_then(|_| read_artefact(&output));
-    state.finish_job(&job_id);
+    let outcome = match outcome {
+        Ok(_) => read_artefact_async(output).await,
+        Err(err) => Err(err),
+    };
+    drop(guard);
 
     outcome.map(Response::new)
 }
@@ -520,41 +640,76 @@ pub struct MediaToolReport {
 /// matter — cannot be done with one.
 #[tauri::command]
 pub async fn media_tool_versions(app: AppHandle) -> std::collections::HashMap<String, String> {
-    let paths = app.state::<ToolPaths>().inner().clone();
-    let state = app.state::<AppState>();
-    let mut found = std::collections::HashMap::new();
+    static CACHED_VERSIONS: tokio::sync::OnceCell<std::collections::HashMap<String, String>> =
+        tokio::sync::OnceCell::const_new();
 
-    for tool in [MediaTool::Ffprobe, MediaTool::Ffmpeg] {
-        if paths.path_for(tool).is_err() {
-            continue;
-        }
-        let (job_id, cancel) = state.begin_job();
-        let outcome = tool_run::run(
-            ToolRun {
-                tool,
-                argv: luma_media::argv::version_argv(),
-                budget: Duration::from_secs(VERSION_TIMEOUT_SECS),
-                // No replacements: a version banner names no file, and passing
-                // an empty list is the honest description of that.
-                replacements: Vec::new(),
-                subject: None,
-                capture_stdout: true,
-            },
-            &paths,
-            cancel,
-            &mut |_| {},
-        )
-        .await;
-        state.finish_job(&job_id);
+    CACHED_VERSIONS
+        .get_or_init(|| async {
+            let paths = app.state::<ToolPaths>().inner().clone();
+            let state = app.state::<AppState>();
 
-        if let Ok(bytes) = outcome {
-            if let Some(version) = parse_version(&String::from_utf8_lossy(&bytes)) {
-                found.insert(tool.binary().to_string(), version);
+            let probe_fut = async {
+                if paths.path_for(MediaTool::Ffprobe).is_err() {
+                    return None;
+                }
+                let (_guard, cancel) = state.begin_job_guarded(false);
+                let outcome = tool_run::run(
+                    ToolRun {
+                        tool: MediaTool::Ffprobe,
+                        class: ToolClass::Probe,
+                        argv: luma_media::argv::version_argv(),
+                        budget: Duration::from_secs(VERSION_TIMEOUT_SECS),
+                        replacements: Vec::new(),
+                        subject: None,
+                        capture_stdout: true,
+                    },
+                    &paths,
+                    cancel,
+                    &mut |_| {},
+                )
+                .await;
+                outcome
+                    .ok()
+                    .and_then(|bytes| parse_version(&String::from_utf8_lossy(&bytes)))
+            };
+
+            let ffmpeg_fut = async {
+                if paths.path_for(MediaTool::Ffmpeg).is_err() {
+                    return None;
+                }
+                let (_guard, cancel) = state.begin_job_guarded(false);
+                let outcome = tool_run::run(
+                    ToolRun {
+                        tool: MediaTool::Ffmpeg,
+                        class: ToolClass::Probe,
+                        argv: luma_media::argv::version_argv(),
+                        budget: Duration::from_secs(VERSION_TIMEOUT_SECS),
+                        replacements: Vec::new(),
+                        subject: None,
+                        capture_stdout: true,
+                    },
+                    &paths,
+                    cancel,
+                    &mut |_| {},
+                )
+                .await;
+                outcome
+                    .ok()
+                    .and_then(|bytes| parse_version(&String::from_utf8_lossy(&bytes)))
+            };
+
+            let (ffprobe_ver, ffmpeg_ver) = tokio::join!(probe_fut, ffmpeg_fut);
+            let mut found = std::collections::HashMap::new();
+            if let Some(v) = ffprobe_ver {
+                found.insert(MediaTool::Ffprobe.name().to_string(), v);
             }
-        }
-    }
-
-    found
+            if let Some(v) = ffmpeg_ver {
+                found.insert(MediaTool::Ffmpeg.name().to_string(), v);
+            }
+            found
+        })
+        .await
+        .clone()
 }
 
 /// How long a tool has to print its own version.
@@ -607,39 +762,31 @@ async fn start_conversion(
     ) -> Result<Vec<std::ffi::OsString>, MediaError>,
 ) -> Result<StartedJob, MediaError> {
     let input = path_of(resolved.input)?;
-    let (job_id, cancel) = state.begin_job();
+    assert_not_local_playlist(&input, &resolved.subject)?;
+    let paths = app.state::<ToolPaths>().inner().clone();
+    let _ = paths.path_for(MediaTool::Ffmpeg)?;
 
-    // The output name is chosen here, from the job id, so the renderer cannot
-    // influence it and it cannot collide with another job's.
-    let output = state
-        .job_dir(&job_id)?
-        .join(format!("{job_id}.{extension}"));
+    let (mut guard, cancel) = state.begin_job_guarded(true);
+    let job_id = guard.id().to_string();
+    let dir = state.job_dir(&job_id)?;
+    let output = dir.join(format!("{job_id}.{extension}"));
     let argv = build_argv(input, output.clone())?;
+    // Hand cleanup ownership to the spawned background task now that preflight succeeded.
+    guard.keep_dir();
+    std::mem::forget(guard);
+
+    let mut replacements = resolved.replacements;
+    add_output_redactions(&mut replacements, &state.session_dir, &output);
 
     let job_for_events = job_id.clone();
-    // The handle is cloned and the state is resolved *inside* the task, not
-    // here. `State<'_, _>` borrows the handle it came from, and a borrow of a
-    // command's argument cannot cross into a `'static` task — so resolving it
-    // here and moving it there is a lifetime error, and holding a reference for
-    // the task's whole life would be the wrong shape even if it compiled.
     let app_for_task = app.clone();
-    // A job must be able to register its own output, so it needs a root that
-    // covers the session directory. That grant is made once at startup.
-    let paths = app.state::<ToolPaths>().inner().clone();
     let emitter = app.clone();
 
     tauri::async_runtime::spawn(async move {
         let state_for_task = app_for_task.state::<AppState>();
         let mut last_reported = 0.0_f64;
         let mut on_line = |line: &str| {
-            // ffmpeg emits `out_time=` as `HH:MM:SS.ffffff` — the one progress
-            // field whose meaning has not changed between ffmpeg releases.
-            // `out_time_ms` is the tempting one and it is microseconds, not
-            // milliseconds, in every version that has both.
             if let Some(seconds) = parse_progress_seconds(line) {
-                // One event per whole second of output. A transcode emits a
-                // progress line several times a second, and forwarding each one
-                // would put thousands of events on a channel the UI redraws on.
                 if seconds - last_reported >= 1.0 {
                     last_reported = seconds;
                     let _ = emitter.emit(
@@ -656,9 +803,10 @@ async fn start_conversion(
         let result = tool_run::run(
             ToolRun {
                 tool: MediaTool::Ffmpeg,
+                class: ToolClass::Conversion,
                 argv,
                 budget: Duration::from_secs(CONVERSION_TIMEOUT_SECS),
-                replacements: resolved.replacements,
+                replacements,
                 subject: Some(resolved.subject.clone()),
                 capture_stdout: false,
             },
@@ -670,23 +818,36 @@ async fn start_conversion(
 
         let event = match result {
             Ok(_) => match state_for_task.register_derived(&output) {
-                Ok(media_id) => JobEvent::Done {
+                Ok(media_id) => {
+                    let stream_url = state_for_task.stream_url_for(&media_id);
+                    JobEvent::Done {
+                        job_id: job_for_events.clone(),
+                        media_id,
+                        stream_url,
+                        subject: redact_path(&output.to_string_lossy()),
+                    }
+                }
+                Err(error) => {
+                    state_for_task.remove_job_dir(&job_for_events);
+                    JobEvent::Failed {
+                        job_id: job_for_events.clone(),
+                        error,
+                    }
+                }
+            },
+            Err(error) if error.kind == RefusalKind::Cancelled => {
+                state_for_task.remove_job_dir(&job_for_events);
+                JobEvent::Cancelled {
                     job_id: job_for_events.clone(),
-                    media_id,
-                    subject: redact_path(&output.to_string_lossy()),
-                },
-                Err(error) => JobEvent::Failed {
+                }
+            }
+            Err(error) => {
+                state_for_task.remove_job_dir(&job_for_events);
+                JobEvent::Failed {
                     job_id: job_for_events.clone(),
                     error,
-                },
-            },
-            Err(error) if error.kind == RefusalKind::Cancelled => JobEvent::Cancelled {
-                job_id: job_for_events.clone(),
-            },
-            Err(error) => JobEvent::Failed {
-                job_id: job_for_events.clone(),
-                error,
-            },
+                }
+            }
         };
 
         state_for_task.finish_job(&job_for_events);
@@ -694,6 +855,17 @@ async fn start_conversion(
     });
 
     Ok(StartedJob { job_id })
+}
+
+fn add_output_redactions(
+    replacements: &mut Vec<(String, String)>,
+    session_dir: &std::path::Path,
+    output: &std::path::Path,
+) {
+    let output_str = output.to_string_lossy().into_owned();
+    replacements.push((output_str.clone(), redact_path(&output_str)));
+    let session_str = session_dir.to_string_lossy().into_owned();
+    replacements.push((session_str, String::from("<session-cache>")));
 }
 
 /// The file extension a container's output should carry.
@@ -737,26 +909,63 @@ fn path_of(input: luma_media::argv::ProbeInput) -> Result<std::path::PathBuf, Me
     }
 }
 
-/// Read a generated image, refusing anything implausible.
+/// Read a generated image on the blocking pool using `O_NOFOLLOW` and a strict
+/// streaming byte cap to prevent TOCTOU symlink swaps or OOM.
+async fn read_artefact_async(path: std::path::PathBuf) -> Result<Vec<u8>, MediaError> {
+    tauri::async_runtime::spawn_blocking(move || read_artefact(&path))
+        .await
+        .map_err(|_| {
+            MediaError::new(
+                RefusalKind::Tool,
+                "The generated image could not be read back.",
+            )
+        })?
+}
+
+/// Read a generated image, refusing symlinks or anything above `MAX_ARTEFACT_BYTES`.
 fn read_artefact(path: &std::path::Path) -> Result<Vec<u8>, MediaError> {
-    let metadata = std::fs::metadata(path).map_err(|_| {
+    use std::io::Read;
+
+    let file = open_regular_nofollow(path).map_err(|_| {
         MediaError::new(
             RefusalKind::Tool,
             "The media tool reported success but produced no image.",
         )
     })?;
+    let metadata = file.metadata().map_err(|_| {
+        MediaError::new(
+            RefusalKind::Tool,
+            "The generated image could not be read back.",
+        )
+    })?;
+    if !metadata.is_file() {
+        return Err(MediaError::new(
+            RefusalKind::Tool,
+            "The media tool reported success but produced no image.",
+        ));
+    }
     if metadata.len() > MAX_ARTEFACT_BYTES {
         return Err(MediaError::new(
             RefusalKind::Oversize,
             "The generated image was larger than Luma will send to the player.",
         ));
     }
-    std::fs::read(path).map_err(|_| {
-        MediaError::new(
-            RefusalKind::Tool,
-            "The generated image could not be read back.",
-        )
-    })
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(MAX_ARTEFACT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| {
+            MediaError::new(
+                RefusalKind::Tool,
+                "The generated image could not be read back.",
+            )
+        })?;
+    if bytes.len() as u64 > MAX_ARTEFACT_BYTES {
+        return Err(MediaError::new(
+            RefusalKind::Oversize,
+            "The generated image was larger than Luma will send to the player.",
+        ));
+    }
+    Ok(bytes)
 }
 
 /// Seconds from an ffmpeg `-progress` line, if it is one.
@@ -779,17 +988,45 @@ fn parse_progress_seconds(line: &str) -> Option<f64> {
     let hours: f64 = parts.next()?.parse().ok()?;
     let minutes: f64 = parts.next()?.parse().ok()?;
     let seconds: f64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !hours.is_finite() || !seconds.is_finite() {
+    if parts.next().is_some() || !hours.is_finite() || !minutes.is_finite() || !seconds.is_finite()
+    {
         return None;
     }
 
     let total = hours * 3600.0 + minutes * 60.0 + seconds;
+    if !total.is_finite() {
+        return None;
+    }
     Some(if negative { 0.0 } else { total })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn job_events_serialise_with_camel_case_field_names() {
+        let progress = serde_json::to_value(JobEvent::Progress {
+            job_id: "job-1".into(),
+            seconds: 12.5,
+        })
+        .unwrap();
+        assert_eq!(progress["type"], "progress");
+        assert_eq!(progress["jobId"], "job-1");
+        assert!(progress.get("job_id").is_none());
+
+        let done = serde_json::to_value(JobEvent::Done {
+            job_id: "job-2".into(),
+            media_id: "m1234".into(),
+            stream_url: None,
+            subject: "media#abcd.mp4".into(),
+        })
+        .unwrap();
+        assert_eq!(done["type"], "done");
+        assert_eq!(done["jobId"], "job-2");
+        assert_eq!(done["mediaId"], "m1234");
+        assert!(done.get("media_id").is_none());
+    }
 
     #[test]
     fn a_progress_line_becomes_seconds() {

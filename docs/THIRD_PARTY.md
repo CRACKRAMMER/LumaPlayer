@@ -1,0 +1,7 @@
+# Third-party software
+
+Luma's application source is available under the [MIT license](https://github.com/CRACKRAMMER/LumaPlayer/blob/main/LICENSE). The bundled libraries retain their own licenses. The matching source of Luma and its build scripts are in the [release tags](https://github.com/CRACKRAMMER/LumaPlayer/tags). The Rust and JavaScript dependency versions are pinned in `src-tauri/Cargo.lock` and `pnpm-lock.yaml`.
+
+The Linux AppImage loads libmpv at runtime and ships multimedia and WebKitGTK libraries from the distribution used for packaging. These components include [mpv](https://github.com/mpv-player/mpv), [FFmpeg](https://ffmpeg.org/download.html), [GStreamer](https://gstreamer.freedesktop.org/src/), [GTK](https://download.gnome.org/sources/gtk+/) and [WebKitGTK](https://webkitgtk.org/releases/). Build recipes and upstream source locations are available from [Arch Linux packaging](https://gitlab.archlinux.org/archlinux/packaging/packages) and [Ubuntu source packages](https://packages.ubuntu.com/). The release notes identify the build platform. The AppImage places license texts in `usr/share/doc/luma/` when available on the packaging host.
+
+The optional [PrismDesign 1.1.0 archive](../vendor/README.md) uses the [PrismDesign MIT license](../vendor/PrismDesign-LICENSE). It is kept for component development. The current playback UI is built from the local `@luma/media-ui` workspace.

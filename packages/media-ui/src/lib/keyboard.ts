@@ -40,6 +40,7 @@ export type PlayerCommand =
   | { readonly kind: "seek-by"; readonly seconds: number }
   | { readonly kind: "volume-by"; readonly delta: number }
   | { readonly kind: "toggle-mute" }
+  | { readonly kind: "toggle-page-fullscreen" }
   | { readonly kind: "toggle-fullscreen" }
   | { readonly kind: "step-frames"; readonly frames: number };
 
@@ -89,6 +90,9 @@ export function resolvePlayerCommand(input: PlayerKeyInput): PlayerCommand | und
     case "m":
     case "M":
       return { kind: "toggle-mute" };
+    case "w":
+    case "W":
+      return { kind: "toggle-page-fullscreen" };
     case "f":
     case "F":
       return { kind: "toggle-fullscreen" };
@@ -151,12 +155,44 @@ export function isTextEntry(element: Element | null): boolean {
 /**
  * Whether the focused element handles keys on its own.
  *
- * `role` is checked alongside the tag because a toolbar built from custom
- * elements is just as keyboard-active as a `<button>`, and because Radix's
- * slider thumb is a `<span>` whose role is the only thing saying so.
+ * When `key` is supplied, button and link controls only claim activation keys
+ * (`Space` and `Enter`) so clicking a transport or toolbar button does not
+ * disable letter and arrow shortcuts (`K`, `M`, `F`, `ArrowLeft`, etc.).
+ * Sliders claim arrow/paging/Home/End keys while still allowing `K`, `M`, `F`.
+ * When `key` is omitted, reports whether the element owns *any* keys.
  */
-export function ownsKeyHandling(element: Element | null): boolean {
+export function ownsKeyHandling(element: Element | null, key?: string): boolean {
   if (element === null) return false;
+  const role = element.getAttribute("role");
+
+  if (key !== undefined) {
+    if (
+      element instanceof HTMLButtonElement ||
+      element instanceof HTMLAnchorElement ||
+      role === "button" ||
+      role === "link"
+    ) {
+      return key === " " || key === "Enter";
+    }
+    if (
+      (element instanceof HTMLInputElement && element.type.toLowerCase() === "range") ||
+      role === "slider" ||
+      role === "spinbutton" ||
+      role === "separator"
+    ) {
+      return SLIDER_KEYS.has(key);
+    }
+    if (
+      (element instanceof HTMLInputElement &&
+        (element.type.toLowerCase() === "checkbox" || element.type.toLowerCase() === "radio")) ||
+      role === "checkbox" ||
+      role === "switch" ||
+      role === "radio"
+    ) {
+      return key === " " || key === "Enter" || SLIDER_KEYS.has(key);
+    }
+  }
+
   if (
     element instanceof HTMLButtonElement ||
     element instanceof HTMLAnchorElement ||
@@ -166,9 +202,19 @@ export function ownsKeyHandling(element: Element | null): boolean {
   ) {
     return true;
   }
-  const role = element.getAttribute("role");
   return role !== null && OWN_KEY_ROLES.has(role);
 }
+
+const SLIDER_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
 
 const TEXT_ENTRY_INPUT_TYPES = new Set([
   "text",
@@ -188,6 +234,7 @@ const TEXT_ENTRY_INPUT_TYPES = new Set([
 const OWN_KEY_ROLES = new Set([
   "slider",
   "spinbutton",
+  "separator",
   "combobox",
   "listbox",
   "menu",

@@ -172,7 +172,9 @@ export function parseAss(content: string, options: AssParseOptions = {}): Subtit
   let sawEventsSection = false;
   const reportedSections = new Set<string>();
 
-  for (let index = 0; index < lines.length; index++) {
+  const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+  const maxWarnings = options.limits?.maxWarnings ?? 200;
+  linesLoop: for (let index = 0; index < lines.length; index++) {
     const line = lines[index] ?? "";
     const trimmed = line.trim();
     if (trimmed === "") continue;
@@ -193,7 +195,7 @@ export function parseAss(content: string, options: AssParseOptions = {}): Subtit
         if (!entry) continue;
         const key = (entry[1] ?? "").trim();
         const value = (entry[2] ?? "").trim();
-        if (key === "") continue;
+        if (key === "" || DANGEROUS_KEYS.has(key)) continue;
         metadata[key] = value;
 
         const lowered = key.toLowerCase();
@@ -225,12 +227,14 @@ export function parseAss(content: string, options: AssParseOptions = {}): Subtit
         if (keyword !== "style") continue;
 
         if (!styleFormat) {
-          warnings.push({
-            code: "malformed-header",
-            message:
-              "Style line appeared before a Format line; the documented field order was assumed",
-            line: index + 1,
-          });
+          if (warnings.length < maxWarnings) {
+            warnings.push({
+              code: "malformed-header",
+              message:
+                "Style line appeared before a Format line; the documented field order was assumed",
+              line: index + 1,
+            });
+          }
           styleFormat = DEFAULT_STYLE_FORMAT;
         }
 
@@ -254,7 +258,7 @@ export function parseAss(content: string, options: AssParseOptions = {}): Subtit
         if (keyword === "dialogue" || keyword === "comment") {
           if (events.length >= maxCues) {
             truncated = true;
-            continue;
+            break linesLoop;
           }
           events.push({ verb: keyword, value, line: index + 1 });
           continue;
@@ -270,16 +274,20 @@ export function parseAss(content: string, options: AssParseOptions = {}): Subtit
         }
 
         // Not an event keyword: some generators hard-wrap long dialogue lines.
-        // Appending keeps the dialogue rather than losing it to a parse error.
+        // Cap accumulated length to prevent O(N^2) string copying / memory exhaustion.
         const previous = events[events.length - 1];
         if (previous && trimmed !== "") {
-          previous.value = `${previous.value} ${trimmed}`;
-          warnings.push({
-            code: "malformed-cue",
-            message:
-              "Joined a line that did not start with a known event keyword to the cue above it",
-            line: index + 1,
-          });
+          if (previous.value.length + trimmed.length + 1 <= 8192) {
+            previous.value = `${previous.value} ${trimmed}`;
+          }
+          if (warnings.length < (options.limits?.maxWarnings ?? 200)) {
+            warnings.push({
+              code: "malformed-cue",
+              message:
+                "Joined a line that did not start with a known event keyword to the cue above it",
+              line: index + 1,
+            });
+          }
         }
         continue;
       }
@@ -419,7 +427,14 @@ function readStyle(
   const raw: Record<string, string> = {};
   for (let i = 0; i < format.length; i++) {
     const key = format[i];
-    if (key !== undefined) raw[key] = fields[i] ?? "";
+    if (
+      key !== undefined &&
+      key !== "__proto__" &&
+      key !== "constructor" &&
+      key !== "prototype"
+    ) {
+      raw[key] = fields[i] ?? "";
+    }
   }
 
   const fontSize = readNumber(fieldOf(fields, format, "fontsize"));
@@ -436,9 +451,13 @@ function readStyle(
   const outlineColour =
     fieldOf(fields, format, "outlinecolour") || fieldOf(fields, format, "tertiarycolour");
 
+  const rawFont = fieldOf(fields, format, "fontname");
+  const safeFont =
+    rawFont !== "" && /^[a-zA-Z0-9 _.,'()-]{1,120}$/.test(rawFont) ? rawFont : undefined;
+
   return {
     name,
-    fontFamily: fieldOf(fields, format, "fontname") || undefined,
+    fontFamily: safeFont,
     ...(fontSize === undefined ? {} : { fontSize }),
     fontWeight: bold === undefined ? undefined : bold ? 700 : 400,
     italic: readBoolean(fieldOf(fields, format, "italic")),

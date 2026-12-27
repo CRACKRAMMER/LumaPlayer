@@ -63,11 +63,26 @@ pub enum MediaTool {
 }
 
 impl MediaTool {
-    /// The program name, looked up on `PATH` by the caller.
-    pub fn binary(self) -> &'static str {
+    /// Logical tool name used in diagnostics and error messages across OSes.
+    pub fn name(self) -> &'static str {
         match self {
             Self::Ffprobe => "ffprobe",
             Self::Ffmpeg => "ffmpeg",
+        }
+    }
+
+    /// Executable filename looked up inside fixed system directories.
+    pub fn binary(self) -> &'static str {
+        #[cfg(target_os = "windows")]
+        {
+            match self {
+                Self::Ffprobe => "ffprobe.exe",
+                Self::Ffmpeg => "ffmpeg.exe",
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.name()
         }
     }
 }
@@ -110,7 +125,7 @@ impl NetworkAccess {
     fn whitelist(self) -> &'static str {
         match self {
             Self::LocalOnly => "file,crypto",
-            Self::Remote => "file,http,https,tcp,tls,crypto",
+            Self::Remote => "http,https,tcp,tls,crypto",
         }
     }
 }
@@ -250,8 +265,8 @@ impl ProbeRequest {
                 path.clone().into_os_string()
             }
             ProbeInput::Url(url) => {
-                crate::url::assert_fetchable_source(url)?;
-                OsString::from(url)
+                let normalized = crate::url::validate_fetchable_source(url)?;
+                OsString::from(normalized)
             }
         };
 
@@ -341,6 +356,13 @@ impl RemuxRequest {
         // Attachments (fonts in a Matroska subtitle track) are not playable
         // streams and copying them into MP4 produces a file that will not open.
         argv.extend(strings(&["-map", "-0:t?"]));
+
+        // Emit structured progress so long remuxes report status just like transcodes.
+        argv.extend(strings(&["-progress", "pipe:1", "-nostats"]));
+
+        if self.format == ContainerFormat::Mp4 {
+            argv.extend(strings(&["-movflags", "+faststart"]));
+        }
 
         argv.extend(strings(&["-f", self.format.muxer()]));
         argv.push(self.output.clone().into_os_string());
@@ -447,31 +469,48 @@ impl TranscodeRequest {
         argv.push(OsString::from("-i"));
         argv.push(self.input.clone().into_os_string());
 
-        // Video: the first track, always. A second video track would need a
-        // second output file, which is not what any Luma feature asks for.
-        argv.extend(strings(&["-map", "0:v:0"]));
+        // Video: the first track, optional so audio-only sources still succeed.
+        argv.extend(strings(&["-map", "0:v:0?"]));
 
-        // Audio and subtitle selection is by *stream index*, and the index is a
-        // number this crate formats from a u32 — never a caller-supplied
-        // fragment. `-map 0:<n>` where n is an integer cannot express anything
-        // but a stream selector.
-        for index in &self.audio_tracks {
-            argv.push(OsString::from("-map"));
-            argv.push(OsString::from(format!("0:{index}")));
-        }
-        for index in &self.subtitle_tracks {
-            argv.push(OsString::from("-map"));
-            argv.push(OsString::from(format!("0:{index}")));
+        // Audio and subtitle selection is by *stream index*, capped and
+        // deduplicated so a caller cannot pass an unbounded number of `-map`
+        // flags. Empty `audio_tracks` keeps every audio stream (`0:a?`).
+        const MAX_MAPPED_TRACKS: usize = 64;
+        if self.audio_tracks.is_empty() {
+            argv.extend(strings(&["-map", "0:a?"]));
+        } else {
+            let mut seen_audio = Vec::with_capacity(self.audio_tracks.len().min(MAX_MAPPED_TRACKS));
+            for &index in self.audio_tracks.iter().take(MAX_MAPPED_TRACKS) {
+                if !seen_audio.contains(&index) {
+                    seen_audio.push(index);
+                    argv.push(OsString::from("-map"));
+                    argv.push(OsString::from(format!("0:{index}")));
+                }
+            }
         }
 
-        // WebVTT is the only subtitle format the web player can render, and
-        // converting is cheap. A bitmap subtitle (PGS, VOBSUB) is dropped
-        // instead: ffmpeg's `-c:s webvtt` on a bitmap track fails the whole
-        // job, and there is no text to convert from.
-        argv.extend(strings(&["-c:s", "webvtt"]));
+        let mut seen_subtitles =
+            Vec::with_capacity(self.subtitle_tracks.len().min(MAX_MAPPED_TRACKS));
+        for &index in self.subtitle_tracks.iter().take(MAX_MAPPED_TRACKS) {
+            if !seen_subtitles.contains(&index) {
+                seen_subtitles.push(index);
+                argv.push(OsString::from("-map"));
+                argv.push(OsString::from(format!("0:{index}")));
+            }
+        }
+
+        if !seen_subtitles.is_empty() {
+            let subtitle_codec = match self.preset.container() {
+                ContainerFormat::Mp4 => "mov_text",
+                _ => "webvtt",
+            };
+            argv.extend(strings(&["-c:s", subtitle_codec]));
+        }
 
         argv.extend(strings(self.preset.flags()));
-        argv.extend(strings(&["-movflags", "+faststart"]));
+        if self.preset.container() == ContainerFormat::Mp4 {
+            argv.extend(strings(&["-movflags", "+faststart"]));
+        }
 
         argv.extend(strings(&["-f", self.preset.container().muxer()]));
         argv.push(self.output.clone().into_os_string());
@@ -545,7 +584,7 @@ impl ThumbnailRequest {
         // would introduce a second filter.
         argv.extend(strings(&["-frames:v", "1", "-vf"]));
         argv.push(OsString::from(format!("scale={width}:-2")));
-        argv.extend(strings(&["-f", "image2"]));
+        argv.extend(strings(&["-f", "image2", "-update", "1"]));
         argv.push(self.output.clone().into_os_string());
         Ok(argv)
     }
@@ -589,10 +628,10 @@ impl WaveformRequest {
         argv.push(self.input.clone().into_os_string());
 
         // `showwavespic` takes its size as a colon-separated pair, built from
-        // two clamped integers.
-        argv.extend(strings(&["-filter_complex"]));
+        // two clamped integers. `-vn` prevents decoding embedded cover art video.
+        argv.extend(strings(&["-vn", "-filter_complex"]));
         argv.push(OsString::from(format!("showwavespic=s={width}x{height}")));
-        argv.extend(strings(&["-frames:v", "1", "-f", "image2"]));
+        argv.extend(strings(&["-frames:v", "1", "-f", "image2", "-update", "1"]));
         argv.push(self.output.clone().into_os_string());
         Ok(argv)
     }
@@ -604,20 +643,24 @@ impl WaveformRequest {
 
 /// Whether a path is absolute, and therefore cannot be read as an option.
 fn is_absolute(path: &Path) -> bool {
-    // `Path::is_absolute` is false for `C:\x` on Unix and for `\\server\share`
-    // everywhere, so the string form is checked too — this is the same rule as
-    // `path::is_absolute_filesystem_path`, applied to a `Path`.
+    let rendered = path.to_string_lossy();
+    if rendered.trim() != rendered {
+        return false;
+    }
     if path.is_absolute() {
         return true;
     }
-    crate::path::is_absolute_filesystem_path(&path.to_string_lossy())
+    crate::path::is_absolute_filesystem_path(&rendered)
 }
 
-/// Whether a path's final component begins with `-`.
+/// Whether the full path itself begins with `-` (which ffmpeg would read as an
+/// option flag). Basenames like `/home/user/Videos/-intro.mp4` are safe because
+/// the full argument begins with `/` or a drive letter.
 fn looks_like_an_option(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.as_encoded_bytes().first().copied())
-        .is_some_and(|first| first == b'-')
+    path.as_os_str()
+        .as_encoded_bytes()
+        .first()
+        .is_some_and(|first| *first == b'-')
 }
 
 fn assert_safe_input(path: &Path) -> Result<(), MediaError> {
@@ -983,6 +1026,9 @@ mod tests {
         );
         assert!(argv.windows(2).any(|w| w == ["-map", "0"]));
         assert!(argv.windows(2).any(|w| w == ["-c", "copy"]));
+        assert!(argv.windows(2).any(|w| w == ["-progress", "pipe:1"]));
+        assert!(argv.contains(&"-nostats".to_string()));
+        assert!(argv.windows(2).any(|w| w == ["-movflags", "+faststart"]));
         assert!(argv.windows(2).any(|w| w == ["-f", "mp4"]));
         assert!(argv.contains(&"-n".to_string()), "Never must mean -n");
     }
@@ -1067,7 +1113,7 @@ mod tests {
         assert!(argv.contains(&"0:1".to_string()));
         assert!(argv.contains(&"0:3".to_string()));
         assert!(argv.contains(&"0:7".to_string()));
-        assert!(argv.contains(&"0:v:0".to_string()));
+        assert!(argv.contains(&"0:v:0?".to_string()));
         // Every `-map` value must be one of the shapes this crate produces.
         for (index, value) in argv.iter().enumerate() {
             if value == "-map" {
@@ -1105,9 +1151,47 @@ mod tests {
         assert_eq!(NetworkAccess::LocalOnly.whitelist(), "file,crypto");
         assert_eq!(
             NetworkAccess::Remote.whitelist(),
-            "file,http,https,tcp,tls,crypto"
+            "http,https,tcp,tls,crypto"
         );
+        assert!(!NetworkAccess::Remote.whitelist().contains("file"));
         assert!(!NetworkAccess::Remote.whitelist().contains("concat"));
+    }
+
+    #[test]
+    fn default_transcode_keeps_audio_and_matches_container_flags() {
+        let mp4 = render(
+            &TranscodeRequest {
+                input: PathBuf::from("/a/-intro.mkv"),
+                output: PathBuf::from("/a/out.mp4"),
+                preset: TranscodePreset::H264Balanced,
+                audio_tracks: vec![],
+                subtitle_tracks: vec![2],
+                network: NetworkAccess::LocalOnly,
+                overwrite: Overwrite::Never,
+            }
+            .argv()
+            .unwrap(),
+        );
+        assert!(mp4.windows(2).any(|w| w == ["-map", "0:a?"]));
+        assert!(mp4.windows(2).any(|w| w == ["-c:s", "mov_text"]));
+        assert!(mp4.windows(2).any(|w| w == ["-movflags", "+faststart"]));
+
+        let webm = render(
+            &TranscodeRequest {
+                input: PathBuf::from("/a/-intro.mkv"),
+                output: PathBuf::from("/a/out.webm"),
+                preset: TranscodePreset::Vp9Balanced,
+                audio_tracks: vec![],
+                subtitle_tracks: vec![],
+                network: NetworkAccess::LocalOnly,
+                overwrite: Overwrite::Never,
+            }
+            .argv()
+            .unwrap(),
+        );
+        assert!(webm.windows(2).any(|w| w == ["-map", "0:a?"]));
+        assert!(!webm.contains(&"-movflags".to_string()));
+        assert!(!webm.contains(&"-c:s".to_string()));
     }
 
     /// Remuxing H.265 into WebM writes a file nothing can play. The check is

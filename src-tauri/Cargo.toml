@@ -21,19 +21,21 @@
 
 [workspace]
 resolver = "2"
-members = ["crates/luma-media", "crates/luma-stream"]
+members = ["crates/luma-media", "crates/luma-mpv", "crates/luma-stream"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.96"
 license = "MIT"
 repository = "https://github.com/CRACKRAMMER/LumaPlayer"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+getrandom = "0.3"
 luma-media = { path = "crates/luma-media" }
+luma-mpv = { path = "crates/luma-mpv" }
 luma-stream = { path = "crates/luma-stream" }
 
 [package]
@@ -53,20 +55,19 @@ name = "luma_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2.13.1", features = [] }
 
 # File and folder pickers. The dialog is native, so the path it returns is one
 # the user chose with their own hands — which is what makes it the *only* thing
 # Luma grants the media registry access to.
 # Let the desktop portal select the native file chooser (including KDE).
-tauri-plugin-dialog = { version = "2.7.3", default-features = false, features = ["xdg-portal"] }
-# OS integration: media keys, the app's own file associations, "Open With".
-tauri-plugin-opener = "2"
+tauri-plugin-dialog = { version = "2.9.0", default-features = false, features = ["xdg-portal"] }
 
 luma-media.workspace = true
+luma-mpv.workspace = true
 luma-stream.workspace = true
 
 serde.workspace = true
@@ -82,10 +83,22 @@ serde_json.workspace = true
 # these four things happens first", and without it the cancellation and the
 # deadline in `tool_run` would have to be written as nested `timeout`s and a
 # poll loop — which is the thing that module exists to avoid.
-tokio = { version = "1", features = ["process", "sync", "time", "rt", "io-util", "macros"] }
+tokio = { version = "1", features = ["process", "sync", "time", "rt", "io-util", "macros", "net", "fs"] }
+getrandom.workspace = true
+hex = "0.4"
+hmac = "0.12"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+winsafe = { version = "0.0.29", features = ["shell"] }
+dunce = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
+gtk = "0.19"
+webkit2gtk = "3.1"
 
 [features]
 # Tauri's `custom-protocol` feature serves the frontend from the binary instead

@@ -447,14 +447,21 @@ export function stylePatchFromDefinition(
     ...(definition.outlineColor === undefined ? {} : { color: definition.outlineColor }),
     ...(definition.outlineWidth === undefined || !scalable || !definition.fontSize
       ? {}
-      : { width: round(definition.outlineWidth / definition.fontSize) }),
+      : {
+          width: round(
+            Math.min(0.5, Math.max(0, definition.outlineWidth / Math.max(1, definition.fontSize))),
+          ),
+        }),
   };
+
+  const clampedFontSize =
+    definition.fontSize !== undefined && scalable
+      ? round(Math.min(18, Math.max(1.5, (definition.fontSize / playHeight) * 100)))
+      : undefined;
 
   return {
     ...(definition.fontFamily !== undefined ? { fontFamily: definition.fontFamily } : {}),
-    ...(definition.fontSize !== undefined && scalable
-      ? { fontSize: round((definition.fontSize / playHeight) * 100) }
-      : {}),
+    ...(clampedFontSize !== undefined ? { fontSize: clampedFontSize } : {}),
     ...(definition.fontWeight !== undefined ? { fontWeight: definition.fontWeight } : {}),
     ...(definition.italic !== undefined ? { italic: definition.italic } : {}),
     ...(definition.underline !== undefined ? { underline: definition.underline } : {}),

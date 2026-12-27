@@ -686,12 +686,7 @@ describe("playlists (§ 三十六)", () => {
     expect((await service.removePlaylistItem(playlist.id, b.id))?.entries).toHaveLength(2);
   });
 
-  it("keeps an entry the library cannot resolve, and never launders it into an export", async () => {
-    // A playlist is the user's list, not a set of library rows: a location Luma
-    // cannot open right now — a stream URL only their player knows, a path on a
-    // drive that is not mounted — is still something they typed, and dropping it
-    // would silently edit their list. What the entry does *not* get is a media
-    // identity, because there is nothing to identify.
+  it("refuses unsafe schemes on playlist add and never launders them into an export", async () => {
     const { service } = harness();
     const playlist = await service.createPlaylist({ name: "Mix" });
 
@@ -700,17 +695,10 @@ describe("playlists (§ 三十六)", () => {
       { location: "/media/a.mp3", title: "A" },
     ]);
 
-    expect(result?.rejected).toEqual([]);
-    expect(result?.playlist.entries.map((entry) => entry.location)).toEqual([
-      "javascript:alert(1)",
-      "/media/a.mp3",
-    ]);
-    expect(result?.playlist.entries[0]?.mediaId).toBeUndefined();
-    expect(result?.playlist.entries[1]?.mediaId).toBeDefined();
+    expect(result?.rejected).toHaveLength(1);
+    expect(result?.playlist.entries.map((entry) => entry.location)).toEqual(["/media/a.mp3"]);
+    expect(result?.playlist.entries[0]?.mediaId).toBeDefined();
 
-    // The export is where it is refused — media-core's serialiser re-validates
-    // every location, so a hostile entry that reached the document by another
-    // route cannot be written into a file the user then opens in another player.
     const exported = await service.exportPlaylist(playlist.id);
     expect(exported).not.toContain("javascript:");
     expect(exported).toContain("/media/a.mp3");

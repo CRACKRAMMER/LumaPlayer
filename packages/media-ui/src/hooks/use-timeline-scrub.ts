@@ -19,7 +19,7 @@
  * costs one callback rather than a reimplementation of the control.
  */
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { canSeek, playbackPosition, type PlaybackState, type PlayerController } from "@luma/player-core";
 
@@ -36,6 +36,14 @@ import {
   type TimelineScrub,
 } from "../lib/scrub";
 import { usePlayerState } from "./use-player-values";
+
+/**
+ * Fallback bound for a committed seek that never enters `seeking` and never
+ * emits `seeked` (for instance a browser that silently clamps or ignores an
+ * identical timestamp while paused). Prevents the settling latch and preview
+ * bubble from ever remaining stuck indefinitely.
+ */
+const SETTLE_FALLBACK_MS = 2000;
 
 export interface TimelineScrubController {
   /** The playback state the timeline renders from. */
@@ -75,6 +83,36 @@ export function useTimelineScrub(controller: PlayerController): TimelineScrubCon
 
   const settled = settleScrub(scrub, state);
   if (settled !== scrub) setScrub(settled);
+
+  // Release any settling latch immediately when the engine confirms `seeked`
+  // (even when keyframe alignment lands >0.5s away or <0.5s from origin while
+  // paused), and clear any active scrub on source replacement or playback error.
+  useEffect(() => {
+    const offSeeked = controller.on("seeked", () => {
+      setScrub((current) => (current.kind === "settling" ? NO_SCRUB : current));
+    });
+    const offSource = controller.on("source-changed", () => {
+      setScrub(NO_SCRUB);
+    });
+    const offError = controller.on("error", () => {
+      setScrub(NO_SCRUB);
+    });
+    return () => {
+      offSeeked();
+      offSource();
+      offError();
+    };
+  }, [controller]);
+
+  // Safety timeout when a committed seek never moves into `seeking` and never
+  // produces `seeked` (e.g. paused seek to current position or rejected seek).
+  useEffect(() => {
+    if (settled.kind !== "settling" || state.status === "seeking") return;
+    const timer = setTimeout(() => {
+      setScrub((current) => (current.kind === "settling" ? NO_SCRUB : current));
+    }, SETTLE_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [settled, state.status]);
 
   const preview = useCallback((position: number) => {
     // Updated rather than replaced, because a preview must not overwrite a latch

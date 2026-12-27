@@ -50,7 +50,7 @@ export async function readManifest(): Promise<FixtureManifest> {
 }
 
 /** A fixture on its way into the page. */
-interface WireFile {
+export interface WireFile {
   readonly name: string;
   readonly mime: string;
   readonly base64: string;

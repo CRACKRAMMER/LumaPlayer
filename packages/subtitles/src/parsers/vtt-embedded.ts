@@ -96,22 +96,37 @@ export function documentFromTextTrackCues(
 ): SubtitleDocument {
   const warnings: SubtitleParseWarning[] = [];
   const usable: TextTrackCueLike[] = [];
+  const maxCues = options.limits?.maxCues ?? 20_000;
+  const maxWarnings = options.limits?.maxWarnings ?? 200;
+  let truncated = false;
 
   for (const cue of cues) {
     if (!Number.isFinite(cue.startTime) || !Number.isFinite(cue.endTime)) {
-      warnings.push({
-        code: "invalid-timestamp",
-        message: "Dropped an embedded cue with a non-numeric time",
-      });
+      if (warnings.length < maxWarnings) {
+        warnings.push({
+          code: "invalid-timestamp",
+          message: "Dropped an embedded cue with a non-numeric time",
+        });
+      }
       continue;
     }
     if ((cue.text ?? "").trim() === "") continue;
+    if (usable.length >= maxCues) {
+      truncated = true;
+      break;
+    }
     usable.push(cue);
   }
 
   usable.sort((a, b) => a.startTime - b.startTime);
 
   const built = usable.map((cue, index) => cueFromTextTrackCue(cue, index, options));
+  if (truncated) {
+    warnings.push({
+      code: "truncated-cues",
+      message: `Track contains more than ${maxCues} cues; the rest were ignored`,
+    });
+  }
   if (built.length === 0 && cues.length === 0) {
     warnings.push({ code: "no-cues", message: "The text track reported no cues" });
   }

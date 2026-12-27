@@ -199,16 +199,12 @@ describe("decodeSubtitleBytes", () => {
     expect(decoded.warnings[0]?.detail).toContain("lyrics.srt");
   });
 
-  it("treats a replacement character in the input as evidence of a failed decode", () => {
-    // U+FFFD is indistinguishable from a decode failure after the fact, and the
-    // failure is the case that matters: a file that genuinely contains the
-    // replacement character is already broken text. Retrying as latin1 is
-    // reported rather than silent, so a wrong guess is visible.
+  it("preserves valid UTF-8 even when the file contains a literal replacement character", () => {
     const decoded = decodeSubtitleBytes(utf8("a\uFFFDb"));
 
-    expect(decoded.encoding).toBe("latin1");
-    expect(decoded.text).toBe("aï¿½b");
-    expect(decoded.warnings.map((warning) => warning.code)).toEqual(["legacy-encoding"]);
+    expect(decoded.encoding).toBe("utf-8");
+    expect(decoded.text).toBe("a\uFFFDb");
+    expect(decoded.warnings).toEqual([]);
   });
 
   it("takes an explicit encoding instead of sniffing", () => {

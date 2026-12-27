@@ -20,6 +20,7 @@ export type ContainerFormat =
   | "ogg"
   | "avi"
   | "flv"
+  | "asf"
   | "wav"
   | "flac"
   | "mp3"
@@ -46,6 +47,7 @@ export type CodecId =
   | "mpeg4"
   | "mpeg2video"
   | "theora"
+  | "wmv"
   | "aac"
   | "mp3"
   | "opus"
@@ -57,44 +59,48 @@ export type CodecId =
   | "eac3"
   | "dts"
   | "truehd"
+  | "wma"
   | "unknown";
 
 export type MediaKind = "video" | "audio" | "image" | "subtitle" | "playlist" | "unknown";
 
 // --- Extension tables ------------------------------------------------------
 
-const CONTAINER_BY_EXTENSION: Record<string, ContainerFormat> = {
-  mp4: "mp4",
-  m4v: "mp4",
-  m4a: "mp4",
-  m4b: "mp4",
-  mov: "mov",
-  webm: "webm",
-  mkv: "matroska",
-  mka: "matroska",
-  mks: "matroska",
-  ts: "mpeg-ts",
-  mts: "mpeg-ts",
-  m2ts: "mpeg-ts",
-  mpg: "mpeg-ps",
-  mpeg: "mpeg-ps",
-  vob: "mpeg-ps",
-  ogv: "ogg",
-  ogm: "ogg",
-  oga: "ogg-audio",
-  ogg: "ogg-audio",
-  opus: "ogg-audio",
-  avi: "avi",
-  flv: "flv",
-  wav: "wav",
-  wave: "wav",
-  flac: "flac",
-  mp3: "mp3",
-  aac: "aac",
-  m3u8: "hls",
-  m3u: "hls",
-  mpd: "dash",
-};
+const CONTAINER_BY_EXTENSION = new Map<string, ContainerFormat>([
+  ["mp4", "mp4"],
+  ["m4v", "mp4"],
+  ["m4a", "mp4"],
+  ["m4b", "mp4"],
+  ["mov", "mov"],
+  ["webm", "webm"],
+  ["mkv", "matroska"],
+  ["mka", "matroska"],
+  ["mks", "matroska"],
+  ["ts", "mpeg-ts"],
+  ["mts", "mpeg-ts"],
+  ["m2ts", "mpeg-ts"],
+  ["mpg", "mpeg-ps"],
+  ["mpeg", "mpeg-ps"],
+  ["vob", "mpeg-ps"],
+  ["ogv", "ogg"],
+  ["ogm", "ogg"],
+  ["oga", "ogg-audio"],
+  ["ogg", "ogg-audio"],
+  ["opus", "ogg-audio"],
+  ["avi", "avi"],
+  ["flv", "flv"],
+  ["wmv", "asf"],
+  ["asf", "asf"],
+  ["wma", "asf"],
+  ["wav", "wav"],
+  ["wave", "wav"],
+  ["flac", "flac"],
+  ["mp3", "mp3"],
+  ["aac", "aac"],
+  ["m3u8", "hls"],
+  ["m3u", "hls"],
+  ["mpd", "dash"],
+]);
 
 const VIDEO_EXTENSIONS = new Set([
   "mp4",
@@ -113,6 +119,7 @@ const VIDEO_EXTENSIONS = new Set([
   "avi",
   "flv",
   "wmv",
+  "asf",
   "3gp",
   "m2v",
 ]);
@@ -199,7 +206,7 @@ export function extensionsForKind(kind: MediaKind): readonly string[] {
 export const AMBIGUOUS_EXTENSIONS = new Set(["m3u8", "m3u"]);
 
 export function containerFromExtension(extension: string): ContainerFormat {
-  return CONTAINER_BY_EXTENSION[extension.toLowerCase()] ?? "unknown";
+  return CONTAINER_BY_EXTENSION.get(extension.toLowerCase()) ?? "unknown";
 }
 
 export function containerFromPath(pathOrName: string): ContainerFormat {
@@ -297,10 +304,11 @@ export function classifyBytes(
   prefix: Uint8Array | undefined,
   extension: string,
 ): ContentClassification {
-  const extensionKind = mediaKindFromExtension(extension);
-  const extensionContainer = containerFromExtension(extension);
+  const loweredExt = extension.toLowerCase();
+  const extensionKind = mediaKindFromExtension(loweredExt);
+  const extensionContainer = containerFromExtension(loweredExt);
 
-  if (!prefix || prefix.byteLength < 12) {
+  if (!prefix || prefix.byteLength < 6) {
     return {
       kind: extensionKind,
       container: extensionContainer,
@@ -325,10 +333,25 @@ export function classifyBytes(
     return { kind: "subtitle", container: "unknown", sniffed: true, isHlsManifest: false };
   }
 
+  if (prefix.byteLength < 12) {
+    return {
+      kind: extensionKind,
+      container: extensionContainer,
+      sniffed: false,
+      isHlsManifest: false,
+    };
+  }
+
   const isoBrand = readIsoBrand(prefix);
   if (isoBrand !== undefined) {
+    const isAudioBrand =
+      isoBrand === "M4A " ||
+      isoBrand === "M4B " ||
+      isoBrand === "M4P " ||
+      loweredExt === "m4a" ||
+      loweredExt === "m4b";
     return {
-      kind: "video",
+      kind: isAudioBrand ? "audio" : "video",
       container: isoBrand === "qt  " ? "mov" : "mp4",
       sniffed: true,
       isHlsManifest: false,
@@ -339,7 +362,8 @@ export function classifyBytes(
     // Matroska and WebM share the EBML signature; only the DocType separates
     // them, and the distinction decides whether direct play is attempted.
     const container: ContainerFormat = looksLikeWebm(prefix) ? "webm" : "matroska";
-    return { kind: "video", container, sniffed: true, isHlsManifest: false };
+    const kind: MediaKind = loweredExt === "mka" ? "audio" : "video";
+    return { kind, container, sniffed: true, isHlsManifest: false };
   }
   if (matchesSignature(prefix, OGG_SIGNATURE)) {
     // "OggS" says nothing about what is inside: Ogg carries Theora video and
@@ -363,6 +387,10 @@ export function classifyBytes(
       sniffed: false,
       isHlsManifest: false,
     };
+  }
+  if (matchesSignature(prefix, ASF_SIGNATURE)) {
+    const kind: MediaKind = loweredExt === "wma" ? "audio" : "video";
+    return { kind, container: "asf", sniffed: true, isHlsManifest: false };
   }
   if (matchesSignature(prefix, FLAC_SIGNATURE)) {
     return { kind: "audio", container: "flac", sniffed: true, isHlsManifest: false };
@@ -389,6 +417,9 @@ export function classifyBytes(
 const MATROSKA_SIGNATURE = [0x1a, 0x45, 0xdf, 0xa3];
 const OGG_SIGNATURE = [0x4f, 0x67, 0x67, 0x53];
 const RIFF_SIGNATURE = [0x52, 0x49, 0x46, 0x46];
+const ASF_SIGNATURE = [
+  0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c,
+];
 const FLAC_SIGNATURE = [0x66, 0x4c, 0x61, 0x43];
 const ID3_SIGNATURE = [0x49, 0x44, 0x33];
 
@@ -426,7 +457,7 @@ function readIsoBrand(bytes: Uint8Array): string | undefined {
  * back to "matroska" rather than failing.
  */
 function looksLikeWebm(prefix: Uint8Array): boolean {
-  const limit = Math.min(prefix.byteLength - 12, 64);
+  const limit = Math.min(prefix.byteLength - 4, 64);
   for (let i = 0; i < limit; i++) {
     if (prefix[i] !== 0x42 || prefix[i + 1] !== 0x82) continue;
     // DocType is `0x4282`, followed by its size as an EBML variable-length
@@ -434,10 +465,10 @@ function looksLikeWebm(prefix: Uint8Array): boolean {
     // WebM header (`0x84` = "4 bytes"), but it is a vint by definition and a
     // fixed `i + 4` misreads the string by one byte on the common encoding.
     const size = readVint(prefix, i + 2);
-    if (!size) return false;
+    if (!size) continue;
     const dataStart = i + 2 + size.length;
     const docType = readAscii(prefix, dataStart, Math.min(size.value, 8));
-    return docType !== undefined && docType.startsWith("webm");
+    if (docType !== undefined && docType.startsWith("webm")) return true;
   }
   return false;
 }
@@ -485,20 +516,36 @@ function looksLikeMpegTs(bytes: Uint8Array): boolean {
   return true;
 }
 
+function utf8BomOffset(prefix: Uint8Array): number {
+  return prefix.byteLength >= 3 &&
+    prefix[0] === 0xef &&
+    prefix[1] === 0xbb &&
+    prefix[2] === 0xbf
+    ? 3
+    : 0;
+}
+
+function readAsciiHead(prefix: Uint8Array, maxBytes: number): string | undefined {
+  const start = utf8BomOffset(prefix);
+  const available = prefix.byteLength - start;
+  if (available <= 0) return undefined;
+  return readAscii(prefix, start, Math.min(available, maxBytes));
+}
+
 function looksLikeHlsManifest(prefix: Uint8Array): boolean {
-  const head = readAscii(prefix, 0, Math.min(prefix.byteLength, 512));
+  const head = readAsciiHead(prefix, 512);
   return head !== undefined && head.trimStart().startsWith("#EXTM3U") && head.includes("#EXT-X-");
 }
 
 function looksLikeM3uPlaylist(prefix: Uint8Array): boolean {
-  const head = readAscii(prefix, 0, Math.min(prefix.byteLength, 512));
+  const head = readAsciiHead(prefix, 512);
   if (head === undefined) return false;
   const trimmed = head.trimStart();
   return trimmed.startsWith("#EXTM3U") || trimmed.startsWith("#EXTINF");
 }
 
 function looksLikeDashManifest(prefix: Uint8Array): boolean {
-  const head = readAscii(prefix, 0, Math.min(prefix.byteLength, 1024));
+  const head = readAsciiHead(prefix, 1024);
   if (head === undefined) return false;
   const trimmed = head.trimStart();
   // Skip an XML declaration and any comments/whitespace before the root element.
@@ -507,11 +554,9 @@ function looksLikeDashManifest(prefix: Uint8Array): boolean {
 }
 
 function looksLikeWebVtt(prefix: Uint8Array): boolean {
-  const head = readAscii(prefix, 0, 32);
+  const head = readAsciiHead(prefix, 32);
   if (head === undefined) return false;
-  // A BOM may precede the magic.
-  const cleaned = head.replace(/^\uFEFF/, "").trimStart();
-  return cleaned.startsWith("WEBVTT");
+  return head.trimStart().startsWith("WEBVTT");
 }
 
 /** Exposed for the parser tests, and for callers that only hold a prefix. */
@@ -519,54 +564,64 @@ export { looksLikeWebm };
 
 // --- Codec classification --------------------------------------------------
 
-const CODEC_ALIASES: Record<string, CodecId> = {
-  h264: "h264",
-  avc: "h264",
-  avc1: "h264",
-  x264: "h264",
-  hevc: "hevc",
-  h265: "hevc",
-  hvc1: "hevc",
-  hev1: "hevc",
-  x265: "hevc",
-  av1: "av1",
-  av01: "av1",
-  vp8: "vp8",
-  vp9: "vp9",
-  vp09: "vp9",
-  mpeg4: "mpeg4",
-  msmpeg4v3: "mpeg4",
-  divx: "mpeg4",
-  xvid: "mpeg4",
-  mpeg2video: "mpeg2video",
-  mpeg1video: "mpeg2video",
-  theora: "theora",
-  aac: "aac",
-  mp4a: "aac",
-  aac_latm: "aac",
-  mp3: "mp3",
-  mp3float: "mp3",
-  opus: "opus",
-  vorbis: "vorbis",
-  flac: "flac",
-  alac: "alac",
-  pcm_s16le: "pcm",
-  pcm_s24le: "pcm",
-  pcm_s32le: "pcm",
-  pcm_f32le: "pcm",
-  pcm_u8: "pcm",
-  pcm_bluray: "pcm",
-  ac3: "ac3",
-  eac3: "eac3",
-  dts: "dts",
-  truehd: "truehd",
-  mlp: "truehd",
-};
+const CODEC_ALIASES = new Map<string, CodecId>([
+  ["h264", "h264"],
+  ["avc", "h264"],
+  ["avc1", "h264"],
+  ["x264", "h264"],
+  ["hevc", "hevc"],
+  ["h265", "hevc"],
+  ["hvc1", "hevc"],
+  ["hev1", "hevc"],
+  ["x265", "hevc"],
+  ["av1", "av1"],
+  ["av01", "av1"],
+  ["vp8", "vp8"],
+  ["vp9", "vp9"],
+  ["vp09", "vp9"],
+  ["mpeg4", "mpeg4"],
+  ["msmpeg4v3", "mpeg4"],
+  ["divx", "mpeg4"],
+  ["xvid", "mpeg4"],
+  ["mpeg2video", "mpeg2video"],
+  ["mpeg1video", "mpeg2video"],
+  ["theora", "theora"],
+  ["wmv", "wmv"],
+  ["wmv1", "wmv"],
+  ["wmv2", "wmv"],
+  ["wmv3", "wmv"],
+  ["vc1", "wmv"],
+  ["aac", "aac"],
+  ["mp4a", "aac"],
+  ["aac_latm", "aac"],
+  ["mp3", "mp3"],
+  ["mp3float", "mp3"],
+  ["opus", "opus"],
+  ["vorbis", "vorbis"],
+  ["flac", "flac"],
+  ["alac", "alac"],
+  ["pcm_s16le", "pcm"],
+  ["pcm_s24le", "pcm"],
+  ["pcm_s32le", "pcm"],
+  ["pcm_f32le", "pcm"],
+  ["pcm_u8", "pcm"],
+  ["pcm_bluray", "pcm"],
+  ["ac3", "ac3"],
+  ["eac3", "eac3"],
+  ["dts", "dts"],
+  ["truehd", "truehd"],
+  ["mlp", "truehd"],
+  ["wma", "wma"],
+  ["wmav1", "wma"],
+  ["wmav2", "wma"],
+  ["wmapro", "wma"],
+  ["wmalossless", "wma"],
+]);
 
 export function normaliseCodecId(raw: string | undefined): CodecId {
   if (!raw) return "unknown";
   const key = raw.toLowerCase().trim();
-  return CODEC_ALIASES[key] ?? "unknown";
+  return CODEC_ALIASES.get(key) ?? "unknown";
 }
 
 /** Video codecs, in the order the brief lists them. */
@@ -579,6 +634,7 @@ export const VIDEO_CODECS: readonly CodecId[] = [
   "mpeg4",
   "mpeg2video",
   "theora",
+  "wmv",
 ];
 
 /** Audio codecs, in the order the brief lists them. */
@@ -594,6 +650,7 @@ export const AUDIO_CODECS: readonly CodecId[] = [
   "eac3",
   "dts",
   "truehd",
+  "wma",
 ];
 
 export function isVideoCodec(codec: CodecId): boolean {
@@ -702,6 +759,19 @@ export function remuxTarget(
     return undefined;
   }
 
-  if (videoCodec === "h264" || videoCodec === "hevc") return "mp4";
+  if (videoCodec === "h264" || videoCodec === "hevc") {
+    if (
+      audioCodec === undefined ||
+      audioCodec === "aac" ||
+      audioCodec === "mp3" ||
+      audioCodec === "ac3" ||
+      audioCodec === "eac3" ||
+      audioCodec === "alac" ||
+      audioCodec === "flac"
+    ) {
+      return "mp4";
+    }
+    return undefined;
+  }
   return undefined;
 }

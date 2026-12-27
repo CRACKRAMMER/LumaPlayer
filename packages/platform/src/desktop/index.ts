@@ -43,6 +43,9 @@ import { IndexedDbLibraryRepository } from "../web/indexeddb/repository";
 import { createWebStorage } from "../web/storage";
 import { extensionsForKind } from "@luma/media-core";
 import type {
+  FolderAccessState,
+  GrantedFolderStatus,
+  LocalFolderAccessContract,
   PlatformAdapter,
   PlatformCapabilities,
   PlatformDiagnostics,
@@ -58,6 +61,7 @@ import { DesktopDialogAdapter } from "./dialogs";
 import { DesktopDragDropAdapter } from "./drag-drop";
 import { DesktopDirectoryEnumerator } from "./enumerator";
 import { DesktopMediaTools } from "./media-tools";
+import { DesktopMpvAdapter } from "./mpv";
 import { DesktopProber } from "./prober";
 import { DesktopSystemAdapter, readPlatformInfo } from "./system";
 
@@ -83,11 +87,11 @@ export async function createDesktopPlatformAdapter(
 ): Promise<PlatformAdapter> {
   const bridge = createBridge(options);
 
-  // Both questions asked concurrently: two IPC round trips that do not depend on
-  // each other, and the app is waiting on this promise before its first render.
-  const [info, mediaTools, storage] = await Promise.all([
+  // Asked concurrently: independent IPC round trips before first render.
+  const [info, mediaTools, mpv, storage] = await Promise.all([
     readPlatformInfo(bridge),
     DesktopMediaTools.create(bridge),
+    DesktopMpvAdapter.create(bridge),
     openStorage(options.hasIndexedDb ?? hasIndexedDb()),
   ]);
 
@@ -102,7 +106,11 @@ export async function createDesktopPlatformAdapter(
     bridge,
     // Read from media-core's table rather than written here: a second copy is
     // how a format gets added to the parser and forgotten in the picker.
-    mediaExtensions: [...extensionsForKind("video"), ...extensionsForKind("audio")],
+    mediaExtensions: [
+      ...extensionsForKind("video"),
+      ...extensionsForKind("audio"),
+      ...extensionsForKind("image"),
+    ],
     os: info.os,
   });
 
@@ -111,9 +119,117 @@ export async function createDesktopPlatformAdapter(
   const scanning: ScanningPorts = {
     enumerator: new DesktopDirectoryEnumerator({
       bridge,
-      extensions: [...extensionsForKind("video"), ...extensionsForKind("audio")],
+      extensions: [
+        ...extensionsForKind("video"),
+        ...extensionsForKind("audio"),
+        ...extensionsForKind("image"),
+      ],
     }),
     prober: new DesktopProber({ bridge }),
+  };
+
+  interface RustGrantedPathStatus {
+    readonly path: string;
+    readonly name: string;
+    readonly available: boolean;
+  }
+  interface RustGrantedStateReport {
+    readonly persistGrants: boolean;
+    readonly folders: readonly RustGrantedPathStatus[];
+    readonly files: readonly RustGrantedPathStatus[];
+  }
+
+  let persistGrantsCached = false;
+  let grantRevision = 0;
+  const readGrantedState = async (): Promise<RustGrantedStateReport | undefined> => {
+    const revision = grantRevision;
+    try {
+      const report = await bridge.call<RustGrantedStateReport>(
+        "granted_state",
+        undefined,
+        "unknown",
+      );
+      if (revision === grantRevision) persistGrantsCached = report.persistGrants;
+      return report;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const normaliseComparePath = (p: string): string => {
+    const path = info.os === "windows" ? p.toLowerCase().replaceAll("\\", "/") : p;
+    return path.replace(/\/+$/, "");
+  };
+
+  const localFolders: LocalFolderAccessContract = {
+    get persistsHandles(): boolean {
+      return persistGrantsCached;
+    },
+    async ready(): Promise<void> {
+      await readGrantedState();
+    },
+    async accessState(location: string): Promise<FolderAccessState> {
+      const report = await readGrantedState();
+      if (report === undefined) return "prompt";
+      const target = normaliseComparePath(location);
+      const available = report.folders.some((folder) => {
+        const root = normaliseComparePath(folder.path);
+        return folder.available && (target === root || target.startsWith(`${root}/`));
+      }) || report.files.some((file) => file.available && normaliseComparePath(file.path) === target);
+      return available ? "granted" : "missing";
+    },
+    async requestAccess(location: string): Promise<boolean> {
+      const picked = await bridge.call<{ readonly path: string } | null>(
+        "pick_and_grant_folder",
+        { request: { required: location } },
+        "permission",
+      );
+      if (picked === null) return false;
+      const target = normaliseComparePath(location);
+      const root = normaliseComparePath(picked.path);
+      return target === root || target.startsWith(`${root}/`);
+    },
+    async resolveFile(): Promise<File | undefined> {
+      return undefined;
+    },
+    async forget(location: string): Promise<void> {
+      await bridge.call<boolean>(
+        "revoke_granted_folder",
+        { request: { path: location } },
+        "permission",
+      );
+    },
+    async clearAll(): Promise<void> {
+      await bridge.call<void>(
+        "clear_persisted_grants",
+        { request: { revokeActive: true } },
+        "permission",
+      );
+    },
+    async listGranted(): Promise<readonly GrantedFolderStatus[]> {
+      const report = await readGrantedState();
+      if (report === undefined) return [];
+      return report.folders.map((folder) => ({
+        path: folder.path,
+        name: folder.name,
+        available: folder.available,
+      }));
+    },
+    async persistEnabled(): Promise<boolean> {
+      const report = await readGrantedState();
+      if (report === undefined) throw new Error("Could not read grant persistence.");
+      return persistGrantsCached;
+    },
+    async setPersistEnabled(enabled: boolean): Promise<boolean> {
+      const report = await bridge.call<RustGrantedStateReport>(
+        "set_persist_grants",
+        { request: { enabled } },
+        "permission",
+      );
+      grantRevision += 1;
+      persistGrantsCached = report.persistGrants;
+      return report.persistGrants;
+    },
   };
 
   let disposed = false;
@@ -127,7 +243,13 @@ export async function createDesktopPlatformAdapter(
     system,
     mediaTools,
     scanning,
+    mpv,
+    localFolders,
     async diagnostics(): Promise<PlatformDiagnostics> {
+      const [toolVersions, mpvStatus] = await Promise.all([
+        versionsOrNothing(mediaTools),
+        mpv.status(),
+      ]);
       return {
         platform: "desktop",
         info: system.info,
@@ -136,10 +258,14 @@ export async function createDesktopPlatformAdapter(
           kind: storage.contract.kind,
           ...(await estimateOrNothing(storage.contract)),
         },
-        // Two process spawns, which is why this is not read at construction: a
-        // version string is worth it to a bug report and not to a first frame.
-        // A failure here must not fail diagnostics, so it degrades to `{}`.
-        toolVersions: await versionsOrNothing(mediaTools),
+        toolVersions,
+        nativeEngine: {
+          kind: "libmpv",
+          available: mpvStatus.available,
+          ...(mpvStatus.version === undefined ? {} : { version: mpvStatus.version }),
+          ...(mpvStatus.apiVersion === undefined ? {} : { apiVersion: mpvStatus.apiVersion }),
+          renderReady: mpvStatus.renderReady,
+        },
       };
     },
     dispose(): void {

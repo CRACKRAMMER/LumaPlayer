@@ -52,7 +52,10 @@ export function Tooltip({ children, ...props }: TooltipProps) {
 
 export const TooltipTrigger = TooltipPrimitive.Trigger;
 
-export interface TooltipContentProps extends ComponentProps<typeof TooltipPrimitive.Content> {}
+export interface TooltipContentProps extends ComponentProps<typeof TooltipPrimitive.Content> {
+  /** Optional portal mount container so tooltips stay visible inside system fullscreen elements. */
+  container?: HTMLElement | null;
+}
 
 /**
  * The tooltip itself.
@@ -75,11 +78,12 @@ export interface TooltipContentProps extends ComponentProps<typeof TooltipPrimit
 export function TooltipContent({
   className,
   sideOffset = 6,
+  container,
   children,
   ...props
 }: TooltipContentProps) {
   return (
-    <TooltipPrimitive.Portal>
+    <TooltipPrimitive.Portal container={container ?? undefined}>
       <TooltipPrimitive.Content
         data-slot="tooltip-content"
         sideOffset={sideOffset}

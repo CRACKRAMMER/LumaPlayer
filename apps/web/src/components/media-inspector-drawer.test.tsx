@@ -53,7 +53,7 @@ async function setup() {
   const change = (current: MediaSource) => rerender(view(current));
   const remux = () => fireEvent.click(screen.getByText(/Remux to MP4/));
   const start = () => act(async () => started.resolve(handle));
-  return { change, unmount, done, cancel, onConverted, remux, start };
+  return { session, change, unmount, done, cancel, onConverted, remux, start };
 }
 
 describe("media conversion jobs", () => {
@@ -81,11 +81,17 @@ describe("media conversion jobs", () => {
     expect(screen.queryByText(/Conversion failed/)).toBeNull();
   });
 
-  it("stops an active conversion on unmount", async () => {
-    const { remux, start, unmount, cancel, done, onConverted } = await setup();
+  it("keeps an active conversion running when the drawer unmounts and cancels it on session dispose", async () => {
+    const { session, remux, start, unmount, cancel, done, onConverted } = await setup();
     remux();
     await start();
     unmount();
+    // Closing the inspector drawer must not silently cancel background FFmpeg work.
+    expect(cancel).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await session.dispose();
+    });
     expect(cancel).toHaveBeenCalledOnce();
     await act(async () => done.resolve(output));
     expect(onConverted).not.toHaveBeenCalled();
@@ -114,6 +120,7 @@ describe("media conversion jobs", () => {
     expect(screen.getByText("Cancel job")).toBeDisabled();
     await act(async () => opened.resolve());
     expect(screen.getByText(/Media conversion finished/)).toBeInTheDocument();
+    expect(screen.getByText("Converted & Playing")).toBeInTheDocument();
   });
 
   it("reports a playback switch failure and allows retry", async () => {

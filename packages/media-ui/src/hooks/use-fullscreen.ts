@@ -64,7 +64,10 @@ function readIsFullscreen(): boolean {
  * already-fullscreen document draws the correct icon on its first frame rather
  * than flickering from "enter" to "exit".
  */
-export function useFullscreen(controller: PlayerController): FullscreenController {
+export function useFullscreen(
+  controller: PlayerController,
+  getTarget?: () => HTMLElement | null,
+): FullscreenController {
   const [isFullscreen, setIsFullscreen] = useState(readIsFullscreen);
 
   useEffect(() => {
@@ -78,8 +81,23 @@ export function useFullscreen(controller: PlayerController): FullscreenControlle
   }, []);
 
   const toggle = useCallback(() => {
-    invoke(() => controller.toggleFullscreen(readIsFullscreen()), "toggle-fullscreen");
-  }, [controller]);
+    const active = readIsFullscreen();
+    if (getTarget !== undefined) {
+      if (active) {
+        if (typeof document !== "undefined" && typeof document.exitFullscreen === "function") {
+          invoke(() => document.exitFullscreen(), "toggle-fullscreen");
+          return;
+        }
+      } else {
+        const target = getTarget();
+        if (target !== null && typeof target.requestFullscreen === "function") {
+          invoke(() => target.requestFullscreen(), "toggle-fullscreen");
+          return;
+        }
+      }
+    }
+    invoke(() => controller.toggleFullscreen(active), "toggle-fullscreen");
+  }, [controller, getTarget]);
 
   return { isFullscreen, toggle };
 }

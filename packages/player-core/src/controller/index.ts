@@ -62,7 +62,7 @@ import {
   type PlayerEvents,
   type PlaybackListener,
 } from "../events";
-import { canSeek, type PlaybackState } from "../state";
+import { canSeek, isActive, isLoaded, type PlaybackState } from "../state";
 import {
   DEFAULT_HISTORY_CAPACITY,
   EMPTY_HISTORY,
@@ -224,6 +224,12 @@ export class PlayerController {
   private loadedSource: MediaSource | undefined;
   /** Bumped per load, so a slow resume lookup cannot clobber a newer load. */
   private loadToken = 0;
+  /** Tracks whether the engine already emitted an error for the active `loadToken`. */
+  private engineErrorForToken = -1;
+  /** Bumped per engine swap, so an older async `replaceEngine` cannot overwrite a newer one. */
+  private engineGeneration = 0;
+  /** Nesting counter for `prepareEngine` so its own `replaceEngine` call does not cancel the active `load()`. */
+  private preparingEngineDepth = 0;
   private preparationError: PlaybackState | undefined;
   private readonly prepareEngine: PlayerControllerOptions["prepareEngine"];
   private destroyed = false;
@@ -274,6 +280,28 @@ export class PlayerController {
 
   getHistory(): HistorySnapshot {
     return this.history;
+  }
+
+  getVolume(): number {
+    return this.volume;
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  getRate(): number {
+    return this.rate;
+  }
+
+  /**
+   * Persist the current playhead immediately (even if under the 5-second cadence)
+   * and wait for in-flight storage writes to settle. Safe to call on pause,
+   * tab hide (`visibilitychange`), or shutdown.
+   */
+  async flushCurrentProgress(): Promise<void> {
+    this.recordCurrentProgress();
+    await this.flushProgress();
   }
 
   getAbRepeat(): AbRepeat {
@@ -391,7 +419,7 @@ export class PlayerController {
     const before = this.queue.currentId;
     this.queue = enqueueEntries(this.queue, entries);
     this.emitQueueChanged();
-    if (this.queue.currentId !== before) void this.playCurrent();
+    if (this.queue.currentId !== before) void this.playCurrent().catch(() => {});
   }
 
   /** Insert directly after the current entry — "play next". */
@@ -399,7 +427,7 @@ export class PlayerController {
     const before = this.queue.currentId;
     this.queue = enqueueNextEntries(this.queue, entries);
     this.emitQueueChanged();
-    if (this.queue.currentId !== before) void this.playCurrent();
+    if (this.queue.currentId !== before) void this.playCurrent().catch(() => {});
   }
 
   /**
@@ -412,7 +440,7 @@ export class PlayerController {
     const before = this.queue.currentId;
     this.queue = removeFromQueue(this.queue, id);
     this.emitQueueChanged();
-    if (this.queue.currentId !== before) void this.playCurrent();
+    if (this.queue.currentId !== before) void this.playCurrent().catch(() => {});
   }
 
   /**
@@ -429,7 +457,7 @@ export class PlayerController {
     const before = this.queue.currentId;
     this.queue = clearQueue(this.queue);
     this.emitQueueChanged();
-    if (this.queue.currentId !== before) void this.playCurrent();
+    if (this.queue.currentId !== before) void this.playCurrent().catch(() => {});
   }
 
   moveInQueue(id: string, toIndex: number): void {
@@ -476,6 +504,7 @@ export class PlayerController {
   async pause(): Promise<void> {
     this.assertAlive();
     await this.engine.pause();
+    this.recordCurrentProgress();
   }
 
   /**
@@ -489,16 +518,20 @@ export class PlayerController {
    */
   async togglePlay(): Promise<void> {
     this.assertAlive();
-    const status = this.getState().status;
-    await (status === "playing" || status === "buffering"
-      ? this.engine.pause()
-      : this.engine.play());
+    if (isActive(this.getState())) {
+      await this.engine.pause();
+      this.recordCurrentProgress();
+    } else {
+      await this.engine.play();
+    }
   }
 
   async stop(): Promise<void> {
     this.assertAlive();
+    this.recordCurrentProgress();
     this.loadToken++;
     this.pendingResume = undefined;
+    this.loadedSource = undefined;
     await this.engine.stop();
   }
 
@@ -600,18 +633,28 @@ export class PlayerController {
   // --- Volume, rate --------------------------------------------------------
 
   async setVolume(volume: number): Promise<void> {
+    this.assertAlive();
     const next = clamp01(volume);
-    this.volume = next;
+    const prevVolume = this.volume;
+    const prevMuted = this.muted;
+    const prevBeforeMute = this.volumeBeforeMute;
 
-    // A user who moves the slider up from zero wants sound; leaving them muted
-    // is the classic "the volume slider does nothing" bug.
-    if (next > 0 && this.muted) {
-      this.muted = false;
-      await this.engine.setMuted(false);
-    }
+    const shouldUnmute = next > 0 && this.muted;
+    this.volume = next;
+    if (shouldUnmute) this.muted = false;
     if (next > 0) this.volumeBeforeMute = next;
 
-    await this.engine.setVolume(next);
+    try {
+      // A user who moves the slider up from zero wants sound; leaving them muted
+      // is the classic "the volume slider does nothing" bug.
+      if (shouldUnmute) await this.engine.setMuted(false);
+      await this.engine.setVolume(next);
+    } catch (error) {
+      this.volume = prevVolume;
+      this.muted = prevMuted;
+      this.volumeBeforeMute = prevBeforeMute;
+      throw error;
+    }
     // The *record*, not the request: an engine that clamped reports the value
     // it actually used, and repeating the requested one here would overwrite a
     // correct reading with a wrong one.
@@ -619,18 +662,30 @@ export class PlayerController {
   }
 
   async setMuted(muted: boolean): Promise<void> {
+    this.assertAlive();
     if (muted === this.muted) return;
+    const prevVolume = this.volume;
+    const prevMuted = this.muted;
+    const prevBeforeMute = this.volumeBeforeMute;
+
     // Only remember a non-zero volume, or unmuting would restore silence.
     if (muted && this.volume > 0) this.volumeBeforeMute = this.volume;
     this.muted = muted;
 
-    // Unmuting at zero has to restore something, or unmute is inaudible.
-    if (!muted && this.volume === 0) {
-      this.volume = this.volumeBeforeMute;
-      await this.engine.setVolume(this.volume);
+    const shouldRestoreVolume = !muted && this.volume === 0;
+    if (shouldRestoreVolume) this.volume = this.volumeBeforeMute;
+
+    try {
+      // Unmuting at zero has to restore something, or unmute is inaudible.
+      if (shouldRestoreVolume) await this.engine.setVolume(this.volume);
+      await this.engine.setMuted(muted);
+    } catch (error) {
+      this.volume = prevVolume;
+      this.muted = prevMuted;
+      this.volumeBeforeMute = prevBeforeMute;
+      throw error;
     }
-    await this.engine.setMuted(muted);
-    this.emitter.emit("volume-changed", { volume: this.volume, muted });
+    this.emitter.emit("volume-changed", { volume: this.volume, muted: this.muted });
   }
 
   async toggleMute(): Promise<void> {
@@ -638,11 +693,18 @@ export class PlayerController {
   }
 
   async setRate(rate: number): Promise<void> {
+    this.assertAlive();
     const range = this.getCapabilities().rateRange ?? DEFAULT_RATE_RANGE;
     const next =
       Number.isFinite(rate) && rate > 0 ? Math.min(Math.max(rate, range.min), range.max) : 1;
+    const prevRate = this.rate;
     this.rate = next;
-    await this.engine.setRate(next);
+    try {
+      await this.engine.setRate(next);
+    } catch (error) {
+      this.rate = prevRate;
+      throw error;
+    }
     this.emitter.emit("rate-changed", { rate: this.rate });
   }
 
@@ -757,6 +819,9 @@ export class PlayerController {
    * the five-second progress writes, and it must work with no store configured.
    */
   async goBack(): Promise<boolean> {
+    this.assertAlive();
+    if (!canGoBack(this.history)) return false;
+    this.rememberDeparturePoint();
     const next = goBack(this.history);
     if (next.index === this.history.index) return false;
     this.history = next;
@@ -765,6 +830,9 @@ export class PlayerController {
   }
 
   async goForward(): Promise<boolean> {
+    this.assertAlive();
+    if (!canGoForward(this.history)) return false;
+    this.rememberDeparturePoint();
     const next = goForward(this.history);
     if (next.index === this.history.index) return false;
     this.history = next;
@@ -820,18 +888,21 @@ export class PlayerController {
    */
   async replaceEngine(build: () => Promise<PlaybackEngine>): Promise<void> {
     this.assertAlive();
+    const generation = ++this.engineGeneration;
+    if (this.preparingEngineDepth === 0) {
+      this.loadToken++;
+    }
 
     const previous = this.getState();
     this.engineOff();
     await this.engine.destroy();
 
     const engine = await build();
-    // This class can be destroyed while `build` resolves: on the web it is a
-    // dynamic `import()` of a streaming library, which is not instant, and the
-    // user may have navigated away in the meantime. Adopting it then would leave
-    // a live engine attached to an element nothing will release. `destroy()`
-    // already ran, so the engine is the only thing left to clean up.
-    if (this.destroyed) {
+    // This class can be destroyed — or superseded by a newer `replaceEngine`
+    // call — while `build` resolves (on the web it is a dynamic `import()` of
+    // a streaming library). Adopting a stale engine would overwrite the newer
+    // one and leak its listeners.
+    if (this.destroyed || generation !== this.engineGeneration) {
       await engine.destroy();
       return;
     }
@@ -840,13 +911,11 @@ export class PlayerController {
     this.engine = engine;
     this.engineOff = engine.subscribe((event) => this.onEngineEvent(event));
 
-    // Announced rather than assumed, because the state machine lives on the
-    // engine and the new one starts `idle` where the old one may have been
-    // playing. Without this the UI would keep rendering the state the retired
-    // engine left behind until something else happened to move it.
-    //
-    // `reason` is not a `reducePlayback` slug here — that reducer never saw this
-    // — so it names the cause instead.
+    // Re-apply stored volume/mute/rate to the freshly attached engine.
+    void engine.setVolume(this.volume).catch(() => {});
+    void engine.setMuted(this.muted).catch(() => {});
+    void engine.setRate(this.rate).catch(() => {});
+
     this.emitter.emit("state-changed", {
       state: engine.getState(),
       previous,
@@ -857,11 +926,13 @@ export class PlayerController {
   /**
    * Release everything. Idempotent, and safe to call from inside a listener.
    *
-   * In-flight progress writes are awaited rather than abandoned: the last write
-   * before closing is precisely the one the user resumes from.
+   * Writes the latest playhead and awaits in-flight progress writes rather than
+   * abandoning them: the last position before closing is precisely the one the
+   * user resumes from.
    */
   async destroy(): Promise<void> {
     if (this.destroyed) return;
+    this.recordCurrentProgress();
     this.destroyed = true;
     this.loadToken++;
 
@@ -896,6 +967,7 @@ export class PlayerController {
   ): Promise<void> {
     const token = this.loadToken;
     if (this.prepareEngine) {
+      this.preparingEngineDepth += 1;
       try {
         await this.prepareEngine(source);
       } catch (error) {
@@ -921,6 +993,8 @@ export class PlayerController {
         });
         this.reportLoadFailure(failure);
         return;
+      } finally {
+        this.preparingEngineDepth -= 1;
       }
       if (this.destroyed || token !== this.loadToken) return;
     }
@@ -952,12 +1026,15 @@ export class PlayerController {
         muted: this.muted,
       });
     } catch (error) {
-      // Reported, never thrown. Half the paths that load something have no
-      // caller to throw at — a queue advancing on its own after `ended` — and a
-      // rejection there is an unhandled promise rejection, which is a console
-      // error the user can do nothing about. The state machine is already in
-      // `error` (the engine put it there), so the UI has what it needs.
-      if (!this.destroyed && token === this.loadToken) this.reportLoadFailure(error);
+      // Avoid emitting a duplicate `"error"` event when the engine already
+      // emitted one before rejecting for this same load token.
+      if (
+        !this.destroyed &&
+        token === this.loadToken &&
+        this.engineErrorForToken !== token
+      ) {
+        this.reportLoadFailure(error);
+      }
     }
   }
 
@@ -1044,10 +1121,11 @@ export class PlayerController {
         break;
 
       case "ended":
-        void this.onEnded();
+        void this.onEnded().catch(() => {});
         break;
 
       case "error":
+        this.engineErrorForToken = this.loadToken;
         this.recordFailure(event.payload.error);
         this.emitter.emit("error", event.payload);
         break;
@@ -1073,6 +1151,7 @@ export class PlayerController {
         this.emitter.emit("play", event.payload);
         break;
       case "pause":
+        this.recordCurrentProgress();
         this.emitter.emit("pause", event.payload);
         break;
       case "seeking":
@@ -1081,6 +1160,7 @@ export class PlayerController {
       case "seeked":
         // Also the confirmation that an A-B loop seek landed.
         this.abSeekPending = false;
+        this.recordCurrentProgress();
         this.emitter.emit("seeked", event.payload);
         break;
       case "buffering":
@@ -1162,11 +1242,16 @@ export class PlayerController {
     if (this.abSeekPending) return;
     const target = abLoopTarget(this.abRepeat, position);
     if (target === undefined) return;
+    if (!canSeek(this.getState())) {
+      this.clearAbRepeat();
+      return;
+    }
     this.abSeekPending = true;
     // Deliberately not awaited: this runs inside a high-frequency handler, and
     // the `seeked` report is what confirms it landed.
     void this.engine.seek(target).catch(() => {
       this.abSeekPending = false;
+      this.clearAbRepeat();
       log.warn("A-B loop seek failed");
     });
   }
@@ -1274,6 +1359,30 @@ export class PlayerController {
     if (sourceId === undefined) return;
     if (!shouldRecordProgress(position, this.lastWritten.get(sourceId))) return;
 
+    this.lastWritten.set(sourceId, position);
+    this.write(playbackProgress(sourceId, position, duration, this.now()));
+  }
+
+  /** Persist the active playhead immediately (used on pause, seeked, stop, destroy). */
+  private recordCurrentProgress(): void {
+    if (this.store === undefined) return;
+    const sourceId = this.loadedSource?.id;
+    if (sourceId === undefined) return;
+    const state = this.getState();
+    if (!isLoaded(state) || state.status === "ended") return;
+    const position = positionOf(state);
+    const duration = durationOf(state);
+    if (
+      position === undefined ||
+      duration === undefined ||
+      !Number.isFinite(position) ||
+      !Number.isFinite(duration) ||
+      duration <= 0
+    ) {
+      return;
+    }
+    const prev = this.lastWritten.get(sourceId);
+    if (prev !== undefined && Math.abs(position - prev) < 0.25) return;
     this.lastWritten.set(sourceId, position);
     this.write(playbackProgress(sourceId, position, duration, this.now()));
   }

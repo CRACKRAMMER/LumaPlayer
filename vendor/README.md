@@ -1,6 +1,6 @@
 # PrismDesign 1.1.0
 
-The player uses the optional media package from the [official GitHub release](https://github.com/CRACKRAMMER/PrismDesign/releases/tag/v1.1.0). The archive contains the transport controls, video actions and compact audio player. The workspace resolves it via a local file dependency. Installation needs neither an npm publication of this package nor a checkout of PrismDesign.
+This is the unmodified media package from the [official GitHub release](https://github.com/CRACKRAMMER/PrismDesign/releases/tag/v1.1.0). The current player uses the local `@luma/media-ui` components. Keep this archive for integrations that need the PrismDesign professional controls. `pnpm verify:prism` checks the archive digest and requires an exact local file reference if the package is enabled.
 
 | GitHub asset or archive member | SHA-256 |
 | --- | --- |

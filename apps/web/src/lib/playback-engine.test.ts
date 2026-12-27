@@ -106,6 +106,21 @@ describe("engineKindFor", () => {
       "progressive",
     ],
 
+    // --- raster images route to the dedicated native image engine ---
+    ["a local PNG image", filePathSource("/pictures/frame.png", { origin: "picker" }), "image"],
+    ["a dropped JPEG image", blobSource(new Blob(["x"]), { origin: "drop", displayName: "photo.JPG", mimeType: "image/jpeg" }), "image"],
+    ["a remote WebP image URL", url("https://cdn.example/artwork/poster.webp"), "image"],
+    [
+      "a playlist entry pointing to an image",
+      playlistEntrySource(filePathSource("/pictures/slide.avif", { origin: "playlist" }), 0),
+      "image",
+    ],
+    [
+      "an SVG file is excluded from raster image engine for security",
+      filePathSource("/pictures/vector.svg", { origin: "picker" }),
+      "progressive",
+    ],
+
     // --- and through a playlist wrapper, which is transparent ---
     [
       "a manifest reached through a playlist entry",
@@ -163,5 +178,14 @@ describe("the engine builders", () => {
     const engine = await buildEngine("progressive", { element });
 
     expect(engine.getCapabilities().id).toBe("web");
+  });
+
+  it("builds the native image engine over an <img> element", async () => {
+    const image = document.createElement("img");
+    const engine = await buildEngine("image", { element: image });
+
+    expect(engine.getCapabilities().id).toBe("image");
+    expect(engine.getState()).toEqual({ status: "idle" });
+    await engine.destroy();
   });
 });

@@ -14,7 +14,7 @@ const releasePackages = new Map([
 for (const [name, digest] of releasePackages) {
   const path =
     "vendor/" + name.slice(1).replace("/", "-") + "-1.1.0-" + digest.slice(0, 10) + ".tgz";
-  if (manifest.dependencies[name] !== "file:../../" + path) {
+  if (manifest.dependencies[name] !== undefined && manifest.dependencies[name] !== "file:../../" + path) {
     throw new Error(name + " must use the pinned GitHub release archive");
   }
   if (createHash("sha256").update(read(path)).digest("hex") !== digest) {

@@ -127,6 +127,39 @@ describe("loading", () => {
       expect(isLive(state)).toBe(true);
     }
   });
+  it("updates duration from live/unknown to finite and clamps position and target", () => {
+    const unknownDur = run(
+      IDLE_PLAYBACK,
+      { type: "load", source },
+      { type: "loaded", duration: 0 },
+    ).state;
+    expect(isLive(unknownDur)).toBe(true);
+    expect(canSeek(unknownDur)).toBe(false);
+
+    const resolved = reducePlayback(unknownDur, { type: "duration", duration: 180 });
+    expect(resolved.outcome).toBe("applied");
+    expect(resolved.state).toMatchObject({ status: "ready", duration: 180, position: 0 });
+    expect(isLive(resolved.state)).toBe(false);
+    expect(canSeek(resolved.state)).toBe(true);
+
+    const seeking = reducePlayback(
+      { status: "seeking", duration: 200, position: 150, target: 190, resumeTo: "playing" },
+      { type: "duration", duration: 120 },
+    );
+    expect(seeking.state).toMatchObject({
+      status: "seeking",
+      duration: 120,
+      position: 120,
+      target: 120,
+    });
+  });
+
+  it("respects resumeTo for isActive during seeking and buffering", () => {
+    expect(isActive({ status: "seeking", duration: 100, position: 10, target: 50, resumeTo: "playing" })).toBe(true);
+    expect(isActive({ status: "seeking", duration: 100, position: 10, target: 50, resumeTo: "paused" })).toBe(false);
+    expect(isActive({ status: "buffering", duration: 100, position: 10, resumeTo: "playing" })).toBe(true);
+    expect(isActive({ status: "buffering", duration: 100, position: 10, resumeTo: "paused" })).toBe(false);
+  });
 });
 
 describe("play and pause", () => {

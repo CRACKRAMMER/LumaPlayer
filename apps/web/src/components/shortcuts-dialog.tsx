@@ -1,7 +1,5 @@
 import {
-  Button,
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogTitle,
@@ -22,22 +20,18 @@ export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88dvh] max-w-2xl space-y-5 overflow-y-auto">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-              <KeyboardIcon className="shrink-0 text-accent" />
-              <span>{t.shortcuts.title}</span>
-            </DialogTitle>
-            <DialogDescription className="text-sm text-text-muted">
-              {t.shortcuts.subtitle}
-            </DialogDescription>
-          </div>
-          <DialogClose asChild>
-            <Button type="button" variant="ghost" size="sm">
-              {t.actions.close}
-            </Button>
-          </DialogClose>
+      <DialogContent
+        closeLabel={t.actions.close}
+        className="max-h-[88dvh] max-w-2xl space-y-5 overflow-y-auto"
+      >
+        <div className="min-w-0 space-y-1">
+          <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+            <KeyboardIcon className="shrink-0 text-accent" />
+            <span>{t.shortcuts.title}</span>
+          </DialogTitle>
+          <DialogDescription className="text-sm text-text-muted">
+            {t.shortcuts.subtitle}
+          </DialogDescription>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">

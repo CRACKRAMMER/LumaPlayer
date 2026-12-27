@@ -139,6 +139,7 @@ export type PlaybackState =
 export type PlaybackEvent =
   | { readonly type: "load"; readonly source: MediaSource }
   | { readonly type: "loaded"; readonly duration: number }
+  | { readonly type: "duration"; readonly duration: number }
   | { readonly type: "load-failed"; readonly error: MediaError }
   | { readonly type: "play" }
   | { readonly type: "playing" }
@@ -217,7 +218,11 @@ export function isPlaying(state: PlaybackState): boolean {
  * logic that must know whether time is advancing right now.
  */
 export function isActive(state: PlaybackState): boolean {
-  return state.status === "playing" || state.status === "buffering";
+  if (state.status === "playing") return true;
+  if (state.status === "buffering" || state.status === "seeking") {
+    return state.resumeTo === "playing";
+  }
+  return false;
 }
 
 /** True when a seek can be attempted. */
@@ -326,6 +331,22 @@ export function reducePlayback(state: PlaybackState, event: PlaybackEvent): Play
       );
     }
 
+    case "duration": {
+      if (!isLoaded(state)) {
+        return rejected(state, "duration-without-source");
+      }
+      const duration = safeDuration(event.duration);
+      if (duration === state.duration) {
+        return ignored(state, "duration-unchanged");
+      }
+      const position = clamp(state.position, 0, duration);
+      if (state.status === "seeking") {
+        const target = clamp(state.target, 0, duration);
+        return applied({ ...state, duration, position, target }, "duration-changed");
+      }
+      return applied({ ...state, duration, position }, "duration-changed");
+    }
+
     case "load-failed":
       // Only meaningful while loading. After a successful load, a later failure
       // arrives as `error`, which carries different expectations.
@@ -367,6 +388,7 @@ export function reducePlayback(state: PlaybackState, event: PlaybackEvent): Play
       // `isLoaded` is what rejects `idle`, `loading` and `error` together:
       // none of those carry a duration, so none can be seeked to a position.
       if (!isLoaded(state)) return rejected(state, "seek-without-source");
+      if (!Number.isFinite(state.duration)) return rejected(state, "seek-on-live");
       if (state.status === "ended") {
         // Seeking in an ended item resumes it: the user dragged the scrubber
         // backwards, which unambiguously means "play from here".
@@ -380,7 +402,6 @@ export function reducePlayback(state: PlaybackState, event: PlaybackEvent): Play
         // scrubber generates dozens. The later target wins.
         return applied({ ...state, target: clampSeekTarget(state, event.to) }, "seek-retargeted");
       }
-      if (!Number.isFinite(state.duration)) return rejected(state, "seek-on-live");
 
       return applied(
         {
@@ -388,7 +409,11 @@ export function reducePlayback(state: PlaybackState, event: PlaybackEvent): Play
           status: "seeking",
           target: clampSeekTarget(state, event.to),
           resumeTo:
-            state.status === "playing" || state.status === "buffering" ? "playing" : "paused",
+            state.status === "playing"
+              ? "playing"
+              : state.status === "buffering"
+                ? state.resumeTo
+                : "paused",
         },
         "seeking",
       );
@@ -458,9 +483,11 @@ export function reducePlayback(state: PlaybackState, event: PlaybackEvent): Play
     case "ended": {
       if (!isLoaded(state)) return rejected(state, "ended-without-source");
       if (state.status === "ended") return ignored(state, "already-ended");
-      // The element's `ended` is authoritative for position: it fires after the
-      // last frame, which can be a fraction before the reported duration.
-      return applied({ ...state, status: "ended", position: state.duration }, "ended");
+      // The element's `ended` is authoritative for position when duration is
+      // finite; for a live stream ending without a finite duration, keep the
+      // last finite position so `position` never becomes `Infinity`.
+      const position = Number.isFinite(state.duration) ? state.duration : state.position;
+      return applied({ ...state, status: "ended", position }, "ended");
     }
 
     case "stop": {
@@ -515,9 +542,8 @@ function applyPlay(state: PlaybackState): PlaybackTransition {
     case "playing":
       return ignored(state, "already-playing");
     case "buffering":
-      // The user pressed play while stalled. `resumeTo` is already "playing",
-      // so this is a confirmation, not a change.
-      return ignored(state, "already-resuming");
+      if (state.resumeTo === "playing") return ignored(state, "already-resuming");
+      return applied({ ...state, resumeTo: "playing" }, "resume-after-buffering");
     case "ended":
       // Play after the end means "start over" — the universal behaviour of
       // every transport control, and the reason this is not `ignored`.
@@ -531,6 +557,7 @@ function applyPlay(state: PlaybackState): PlaybackTransition {
     case "seeking":
       // Resuming while a seek is in flight: record the intent and let the seek
       // finish. Starting playback now would fight the seek.
+      if (state.resumeTo === "playing") return ignored(state, "already-resuming");
       return applied({ ...state, resumeTo: "playing" }, "resume-after-seek");
     case "error":
       return rejected(state, "play-after-error");
@@ -557,7 +584,9 @@ function applyPause(state: PlaybackState): PlaybackTransition {
     case "playing":
     case "ready":
     case "buffering":
+      return applied(pauseTo(state), "pause-requested");
     case "seeking":
+      if (state.resumeTo === "paused") return ignored(state, "already-pausing");
       return applied(pauseTo(state), "pause-requested");
   }
 }

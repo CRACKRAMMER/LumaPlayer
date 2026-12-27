@@ -1,6 +1,6 @@
 {
   "name": "@luma/player-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Headless playback: state machine, engine interface, web engine, controller, queue, events. No React, no DOM UI, no platform SDKs.",
   "license": "MIT",
   "type": "module",

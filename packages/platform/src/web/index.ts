@@ -30,6 +30,7 @@ import type { SystemEnvironment } from "./system";
 import type { WebDialogOptions } from "./dialogs";
 import type { WebStorageOptions } from "./storage";
 import type {
+  LocalFolderAccessContract,
   PlatformAdapter,
   PlatformCapabilities,
   PlatformDiagnostics,
@@ -37,6 +38,7 @@ import type {
 } from "../adapter";
 import type { MediaToolName, MediaToolsContract } from "../contracts/media-tools";
 import type { StorageContract } from "../contracts/storage";
+import { WebHandleStore, type WebHandleStoreOptions } from "./handle-store";
 import { DirectoryRoots } from "./roots";
 import { estimateOrNothing } from "../internal/diagnostics";
 import { IndexedDbLibraryRepository } from "./indexeddb/repository";
@@ -66,6 +68,8 @@ export interface WebPlatformOptions {
   readonly system?: SystemEnvironment;
   /** How a scan reads a media file. Absent until `player-core` fills the seam. */
   readonly mediaReader?: BrowserMediaReader;
+  /** Optional handle store overrides (or `false` to disable handle persistence). */
+  readonly handleStore?: WebHandleStoreOptions | false;
 }
 
 export function createWebPlatformAdapter(
@@ -74,7 +78,31 @@ export function createWebPlatformAdapter(
   const environment = options.environment ?? (globalThis as CapabilityEnvironment);
   const capabilities = options.capabilities ?? detectCapabilities(environment);
 
-  const roots = new DirectoryRoots();
+  const handleStore =
+    options.handleStore === false
+      ? undefined
+      : new WebHandleStore(
+          options.handleStore ??
+            (options.database?.factory === undefined ? {} : { factory: options.database.factory }),
+        );
+  const roots = new DirectoryRoots(handleStore === undefined ? {} : { store: handleStore });
+
+  const localFolders: LocalFolderAccessContract = {
+    get persistsHandles(): boolean {
+      return roots.persistsHandles;
+    },
+    ready: () => roots.ready(),
+    accessState: (location) => roots.permissionState(location),
+    requestAccess: (location) => roots.requestPermission(location),
+    resolveFile: (location) => roots.resolveFile(location),
+    forget: (location) => roots.forget(location),
+    clearAll: () => roots.clearAll(),
+    rememberFileHandle: (handle) => roots.registerFileHandle(handle),
+    resolveFileHandle: (id) => roots.resolveFileHandle(id),
+    fileHandleAccessState: (id) => roots.fileHandlePermissionState(id),
+    requestFileHandleAccess: (id) => roots.requestFileHandlePermission(id),
+  };
+
   const repository = new IndexedDbLibraryRepository(options.database);
   const storage: StorageContract = createWebStorage({
     repository,
@@ -89,7 +117,7 @@ export function createWebPlatformAdapter(
     roots,
   });
 
-  const dragDrop = new WebDragDropAdapter();
+  const dragDrop = new WebDragDropAdapter({ roots });
   const detachDrop = dragDrop.attach(options.dropTarget, "window");
 
   const system = new WebSystemAdapter({ environment: options.system });
@@ -113,6 +141,7 @@ export function createWebPlatformAdapter(
     system,
     mediaTools,
     scanning,
+    localFolders,
     async diagnostics(): Promise<PlatformDiagnostics> {
       return {
         platform: "web",
@@ -137,6 +166,7 @@ export function createWebPlatformAdapter(
       detachDrop();
       dragDrop.dispose();
       roots.clear();
+      handleStore?.close();
       repository.close();
     },
   };

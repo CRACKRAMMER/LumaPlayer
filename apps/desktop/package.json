@@ -1,6 +1,6 @@
 {
   "name": "@luma/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Luma for the desktop: the same web application, hosted by Tauri 2 with native filesystem, media-tooling and OS-integration adapters.",
   "type": "module",
@@ -25,14 +25,10 @@
     "@luma/ui": "workspace:*",
     "@luma/web": "workspace:*",
     "@tauri-apps/api": "catalog:",
-    "@tauri-apps/plugin-dialog": "catalog:",
-    "@tauri-apps/plugin-fs": "catalog:",
-    "@tauri-apps/plugin-os": "catalog:",
     "dashjs": "catalog:",
     "hls.js": "catalog:",
     "react": "catalog:",
-    "react-dom": "catalog:",
-    "zustand": "catalog:"
+    "react-dom": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "catalog:",

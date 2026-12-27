@@ -25,39 +25,24 @@
 //!    the user granted, canonicalised so a symlink fails the check as well as a
 //!    `..`. `commands/mod.rs` states the rule in full, including why a scan
 //!    cannot use ids and has to take the path-shaped route.
-//! 3. **Files enter only through a native dialog**, run here in Rust (see
-//!    [`commands::library`] and [`commands::documents`]), so a path can only be
-//!    one the user picked with their own hands. A renderer that lies about a
-//!    path it was never given has nothing to lie with.
-//!
-//! ## Why the plugins are initialised the way they are
-//!
-//! Both plugins are called from Rust, through their own Rust APIs, from inside a
-//! Luma command. That has a consequence worth stating: **no capability entry is
-//! needed for either of them**. Tauri's ACL gates the *IPC commands* a plugin
-//! registers, and the JS side never calls them — the renderer calls
-//! `open_external`, and Rust calls the opener. The capability file therefore
-//! lists Luma's own commands and nothing else, which means a plugin that
-//! arrives with a dangerous default cannot be reached from the page by adding a
-//! permission to a JSON file.
-//!
-//! The opener is additionally built with `open_js_links_on_click(false)`. Left
-//! on, it injects a script that hands `<a target="_blank">` hrefs to the OS,
-//! which would be a path from page content to an OS launch that never passes
-//! through [`commands::system`] and its guard. It is the sort of default that is
-//! reasonable for a notes app and wrong for one that renders metadata it did not
-//! author.
+//! 3. **Grants originate outside the renderer.** Rust handles the native
+//!    picker, drag and drop, launch arguments and persisted grants. External
+//!    links go through the guarded Rust command, with no JS opener plugin.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 pub mod commands;
+pub mod grants;
+pub mod media_server;
 pub mod protocol;
 pub mod state;
 pub mod tool_run;
 
 #[cfg(target_os = "linux")]
 mod linux_icon;
+#[cfg(target_os = "linux")]
+mod linux_mpv;
 #[cfg(target_os = "linux")]
 mod linux_window;
 
@@ -101,29 +86,23 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        // See the module header: the JS link interception is off because every
-        // external launch must go through `commands::system::open_external`.
-        .plugin(
-            tauri_plugin_opener::Builder::new()
-                .open_js_links_on_click(false)
-                .build(),
-        )
-        // The one place local bytes reach the WebView. Registered before the
-        // app is built, because Tauri requires the scheme to exist when the
-        // first WebView does.
+        // Fallback for platforms where the loopback server could not start.
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, protocol::handle)
         .setup(move |app| {
             let cache_dir = app.path().app_cache_dir()?;
-            let state = AppState::new(cache_dir);
+            let data_dir = app.path().app_local_data_dir().ok();
+            let state = AppState::with_data_dir(cache_dir, data_dir);
+            match media_server::MediaServerHandle::start(std::sync::Arc::clone(&state.registry)) {
+                Ok(server) => state.attach_media_server(server),
+                Err(err) => eprintln!("Luma loopback media server failed to start: {err}"),
+            }
 
-            // The executable's own directory comes first in the search path, so
-            // a build that ships ffmpeg beside the binary uses that one. See
-            // `luma_media::tool` for why PATH is not consulted.
+            // Never fall back to `.` (CWD) when `current_exe` fails — searching
+            // an untrusted working directory would reintroduce binary hijacking.
             let executable_dir = std::env::current_exe()
                 .ok()
-                .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
-                .unwrap_or_else(|| std::path::PathBuf::from("."));
-            let tools = ToolPaths::locate(&executable_dir);
+                .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+            let tools = ToolPaths::locate_opt(executable_dir.as_deref());
 
             // § 48: a file manager launching Luma with a path. Read here rather
             // than in the renderer, because an argument is a path from outside
@@ -136,9 +115,15 @@ pub fn run() {
                 startup.put(commands::library::open_paths(&state, launched_with));
             }
 
+            let mpv_host =
+                commands::mpv::MpvHost::initialize(app.handle().clone(), executable_dir.as_deref());
+            #[cfg(target_os = "linux")]
+            mpv_host.attach_linux_surface(app);
+
             app.manage(state);
             app.manage(tools);
             app.manage(startup);
+            app.manage(mpv_host);
             #[cfg(target_os = "linux")]
             if deferred {
                 linux_window::show_with_kwin_frame(app)?;
@@ -152,6 +137,11 @@ pub fn run() {
             commands::library::register_media,
             commands::library::close_media,
             commands::library::granted_folders,
+            commands::library::granted_state,
+            commands::library::revoke_granted_folder,
+            commands::library::revoke_granted_file,
+            commands::library::clear_persisted_grants,
+            commands::library::set_persist_grants,
             commands::library::list_media_files,
             commands::library::take_startup_media,
             // Media tools, run as short jobs with progress events.
@@ -178,6 +168,17 @@ pub fn run() {
             commands::system::reveal_in_file_manager,
             commands::system::platform_info,
             commands::system::home_directory,
+            commands::system::is_window_fullscreen,
+            commands::system::set_window_fullscreen,
+            // Native libmpv decoding & OpenGL overlay engine.
+            commands::mpv::mpv_status,
+            commands::mpv::mpv_snapshot,
+            commands::mpv::mpv_load,
+            commands::mpv::mpv_command,
+            commands::mpv::mpv_set_viewport,
+            commands::mpv::mpv_set_video_transform,
+            commands::mpv::mpv_set_options,
+            commands::mpv::mpv_capture_frame,
         ]);
 
     let app = match builder.build(context) {
@@ -202,11 +203,14 @@ pub fn run() {
             event: WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }),
             ..
         } => {
-            let state = handle.state::<AppState>();
-            let opened = commands::library::open_paths(&state, paths);
-            if !opened.is_empty() {
-                let _ = handle.emit(commands::library::OPENED_EVENT, opened);
-            }
+            let app_handle = handle.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let state = app_handle.state::<AppState>();
+                let opened = commands::library::open_paths(&state, paths);
+                if !opened.is_empty() {
+                    let _ = app_handle.emit(commands::library::OPENED_EVENT, opened);
+                }
+            });
         }
 
         #[cfg(target_os = "macos")]
@@ -222,6 +226,7 @@ pub fn run() {
         }
 
         RunEvent::Exit => {
+            handle.state::<commands::mpv::MpvHost>().shutdown();
             let state = handle.state::<AppState>();
             // Order matters. A running transcode holds open files inside the
             // session directory, and on Windows removing a directory with an

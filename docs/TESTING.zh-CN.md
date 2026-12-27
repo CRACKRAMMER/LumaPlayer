@@ -256,5 +256,5 @@ remote_access_widens_the_whitelist_without_adding_concat
 | `<img>` 加载封面图失败时的 `onError`                                      | jsdom 里没有一张图片可以失败。                                                                                                      |
 | 桌面窗口的 `alwaysOnTop`，以及真实 `luma://opened` 事件的投递              | jsdom 里没有 Tauri 运行时。这里全绿说明适配器**请求**得对，不代表外壳会应答。                                                       |
 | 桌面端操作系统层面的那次拖拽                                               | Tauri 从不把 `DataTransfer` 交给 WebView。全绿说明分类和读取是对的，不代表把文件拖到窗口上能用。                                    |
-| 拒绝信息的线上格式与 Rust 序列化器之间的一致性                             | 断言是对着手写的字面量做的；见 [安全 § 10](SECURITY.zh-CN.md#10-没有防御的部分)。                                                     |
+| 拒绝信息的线上格式与 Rust 序列化器之间的一致性                             | 断言是对着手写的字面量做的；见 [安全说明](SECURITY.zh-CN.md)。                                                     |
 | Canvas 污染与跨域截帧                                                     | 只有运行时才检测得出来——预先检查只会多出一种出错的方式，却抓不到真正的情形。                                                       |

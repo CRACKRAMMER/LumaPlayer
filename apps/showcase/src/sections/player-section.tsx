@@ -85,7 +85,7 @@ export function PlayerSection() {
           label="Showcase player"
           showVolume
           onRetry={() => {
-            void player.reload();
+            void player.reload().catch(() => {});
           }}
           overlay={<ChapterCard />}
         />
@@ -113,7 +113,7 @@ export function PlayerSection() {
           <Button
             size="sm"
             onClick={() => {
-              void player.reload();
+              void player.reload().catch(() => {});
             }}
           >
             Reload
@@ -147,27 +147,27 @@ export function PlayerSection() {
               tracks={snapshot.tracks}
               value={snapshot.audioTrackId}
               onValueChange={(id) => {
-                void player.controller.selectAudioTrack(id);
+                void player.controller.selectAudioTrack(id).catch(() => {});
               }}
             />
             <QualityMenu
               qualities={snapshot.qualities}
               value={null}
               onValueChange={(id) => {
-                void player.controller.selectQuality(id);
+                void player.controller.selectQuality(id).catch(() => {});
               }}
             />
             <PlaybackRateMenu
               rate={snapshot.rate}
               onRateChange={(rate) => {
-                void player.controller.setRate(rate);
+                void player.controller.setRate(rate).catch(() => {});
               }}
             />
             <ChapterMenu
               chapters={DEMO.chapters}
               position={positionOf(snapshot)}
               onSeek={(seconds) => {
-                void player.controller.seek(seconds);
+                void player.controller.seek(seconds).catch(() => {});
               }}
             />
           </div>

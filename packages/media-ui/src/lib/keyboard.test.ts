@@ -65,9 +65,11 @@ describe("resolvePlayerCommand", () => {
     });
   });
 
-  it("mutes on M and goes fullscreen on F", () => {
+  it("mutes on M, toggles page fullscreen on W, and goes fullscreen on F", () => {
     expect(resolvePlayerCommand(input("m"))).toEqual({ kind: "toggle-mute" });
     expect(resolvePlayerCommand(input("M"))).toEqual({ kind: "toggle-mute" });
+    expect(resolvePlayerCommand(input("w"))).toEqual({ kind: "toggle-page-fullscreen" });
+    expect(resolvePlayerCommand(input("W"))).toEqual({ kind: "toggle-page-fullscreen" });
     expect(resolvePlayerCommand(input("f"))).toEqual({ kind: "toggle-fullscreen" });
     expect(resolvePlayerCommand(input("F"))).toEqual({ kind: "toggle-fullscreen" });
   });
@@ -128,6 +130,7 @@ describe("allowsKeyRepeat", () => {
     // whichever state the parity of that rate produced.
     expect(allowsKeyRepeat({ kind: "toggle-play" })).toBe(false);
     expect(allowsKeyRepeat({ kind: "toggle-mute" })).toBe(false);
+    expect(allowsKeyRepeat({ kind: "toggle-page-fullscreen" })).toBe(false);
     expect(allowsKeyRepeat({ kind: "toggle-fullscreen" })).toBe(false);
     expect(allowsKeyRepeat({ kind: "step-frames", frames: 1 })).toBe(false);
   });

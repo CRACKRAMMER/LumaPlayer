@@ -84,10 +84,11 @@ interface LoggerState {
   onSuppressed?: (count: number) => void;
 }
 
-function createScopedLogger(scope: string, state: LoggerState): Logger {
+function createScopedLogger(scope: string, getState: () => LoggerState): Logger {
   const write =
     (level: Exclude<LogLevel, "silent">) =>
     (message: string, fields?: Record<string, unknown>): void => {
+      const state = getState();
       if (LEVEL_RANK[level] < LEVEL_RANK[state.level]) {
         state.suppressed++;
         // Flush the counter in batches so diagnostics can report volume without
@@ -111,7 +112,7 @@ function createScopedLogger(scope: string, state: LoggerState): Logger {
     info: write("info"),
     warn: write("warn"),
     error: write("error"),
-    child: (childScope: string) => createScopedLogger(`${scope}:${childScope}`, state),
+    child: (childScope: string) => createScopedLogger(`${scope}:${childScope}`, getState),
   };
 }
 
@@ -128,10 +129,8 @@ export function configureLogging(config: LoggerConfig = {}): () => void {
     suppressed: 0,
     onSuppressed: config.onSuppressed,
   };
-  rootLogger = createScopedLogger(rootLogger.scope, rootState);
   return () => {
     rootState = previous;
-    rootLogger = createScopedLogger(rootLogger.scope, rootState);
   };
 }
 
@@ -149,7 +148,7 @@ let rootState: LoggerState = {
   suppressed: 0,
 };
 
-let rootLogger: Logger = createScopedLogger("luma", rootState);
+const rootLogger: Logger = createScopedLogger("luma", () => rootState);
 
 /** The application logger. Prefer `logger.child(scope)` over a new root. */
 export const logger: Logger = {

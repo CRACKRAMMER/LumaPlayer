@@ -96,11 +96,18 @@ pub fn join_library_location(root: &str, segments: &[&str]) -> Result<String, Me
 /// `canonicalFilePath` first, which already handles the `file:///C:/x` and
 /// `file://server/share/x` spellings.
 pub fn is_absolute_filesystem_path(location: &str) -> bool {
+    if location.chars().any(char::is_control) {
+        return false;
+    }
     let value = location.trim();
     if value.is_empty() || crate::url::scheme_of(value).is_some() {
         return false;
     }
-    if value.starts_with('/') || value.starts_with('\\') {
+    if value.starts_with('/') {
+        return true;
+    }
+    // Windows UNC paths begin with `\\`; a single leading `\` is drive-relative.
+    if value.starts_with("\\\\") {
         return true;
     }
     let bytes: Vec<char> = value.chars().take(3).collect();
@@ -114,6 +121,13 @@ pub fn is_absolute_filesystem_path(location: &str) -> bool {
 /// desktop build handed one would be asked to reveal a directory that does not
 /// exist.
 pub fn assert_revealable_path(location: &str) -> Result<&str, MediaError> {
+    if location.chars().any(char::is_control) {
+        return Err(MediaError::new(
+            RefusalKind::Malformed,
+            "The path contains control characters.",
+        )
+        .with_subject(redact_path(location)));
+    }
     let value = location.trim();
     if value.is_empty() {
         return Err(MediaError::new(
@@ -133,6 +147,13 @@ pub fn assert_revealable_path(location: &str) -> Result<&str, MediaError> {
         return Err(MediaError::new(
             RefusalKind::Malformed,
             "Only an absolute path can be revealed in the file manager.",
+        )
+        .with_subject(redact_path(value)));
+    }
+    if value.split(['/', '\\']).any(|segment| segment == "..") {
+        return Err(MediaError::new(
+            RefusalKind::Traversal,
+            "A path with parent-directory components cannot be revealed.",
         )
         .with_subject(redact_path(value)));
     }

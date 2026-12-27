@@ -176,30 +176,38 @@ const FIELD_ALIASES: Record<keyof MediaMetadata & string, readonly string[]> = {
   raw: ["raw"],
 };
 
-/**
- * Read the first alias present in `tags` (case-insensitively).
- *
- * Sources disagree about case — ffprobe lowercases, ID3 is uppercase, MP4 atoms
- * are mixed — so the lookup lowercases both sides rather than asking callers to
- * normalise.
- */
-function pick(tags: Readonly<Record<string, unknown>>, aliases: readonly string[]): unknown {
+const LOWERED_FIELD_ALIASES: Readonly<Record<keyof MediaMetadata, readonly string[]>> =
+  Object.fromEntries(
+    Object.entries(FIELD_ALIASES).map(([k, aliases]) => [
+      k,
+      aliases.map((alias) => alias.toLowerCase()),
+    ]),
+  ) as unknown as Readonly<Record<keyof MediaMetadata, readonly string[]>>;
+
+function lowerTagMap(tags: Readonly<Record<string, unknown>>): Map<string, unknown> {
   const lowered = new Map<string, unknown>();
   for (const [key, value] of Object.entries(tags)) {
     lowered.set(key.toLowerCase(), value);
   }
+  return lowered;
+}
+
+function pickFromLowered(
+  lowered: ReadonlyMap<string, unknown>,
+  aliases: readonly string[],
+): unknown {
   for (const alias of aliases) {
-    const value = lowered.get(alias.toLowerCase());
+    const value = lowered.get(alias);
     if (value !== undefined && value !== null && value !== "") return value;
   }
   return undefined;
 }
 
-function pickString(
-  tags: Readonly<Record<string, unknown>>,
+function pickStringFromLowered(
+  lowered: ReadonlyMap<string, unknown>,
   aliases: readonly string[],
 ): string | undefined {
-  const value = pick(tags, aliases);
+  const value = pickFromLowered(lowered, aliases);
   if (typeof value === "string") {
     const cleaned = normaliseText(value);
     return cleaned === "" ? undefined : cleaned;
@@ -226,35 +234,50 @@ export function normaliseMetadata(
   tags: Readonly<Record<string, unknown>>,
   options: NormaliseMetadataOptions = {},
 ): MediaMetadata {
-  const track = parseNumberPair(pick(tags, FIELD_ALIASES.trackNumber));
-  const disc = parseNumberPair(pick(tags, FIELD_ALIASES.discNumber));
+  const lowered = lowerTagMap(tags);
+  const track = parseNumberPair(pickFromLowered(lowered, LOWERED_FIELD_ALIASES.trackNumber));
+  const disc = parseNumberPair(pickFromLowered(lowered, LOWERED_FIELD_ALIASES.discNumber));
 
   // Some taggers write the total into a dedicated field instead of `"3/12"`.
   const trackTotal =
-    track.total ?? toPositiveInt(pickString(tags, FIELD_ALIASES.trackTotal) ?? undefined);
+    track.total ??
+    toPositiveInt(pickStringFromLowered(lowered, LOWERED_FIELD_ALIASES.trackTotal) ?? undefined);
   const discTotal =
-    disc.total ?? toPositiveInt(pickString(tags, FIELD_ALIASES.discTotal) ?? undefined);
+    disc.total ??
+    toPositiveInt(pickStringFromLowered(lowered, LOWERED_FIELD_ALIASES.discTotal) ?? undefined);
 
-  const title = pickString(tags, FIELD_ALIASES.title) ?? options.fallbackTitle ?? UNKNOWN_TITLE;
+  const title =
+    pickStringFromLowered(lowered, LOWERED_FIELD_ALIASES.title) ??
+    options.fallbackTitle ??
+    UNKNOWN_TITLE;
 
-  const replayGainRaw = pick(tags, FIELD_ALIASES.replayGainDb);
+  const replayGainRaw = pickFromLowered(lowered, LOWERED_FIELD_ALIASES.replayGainDb);
 
   return {
     title,
-    ...optional("album", pickString(tags, FIELD_ALIASES.album)),
-    ...optional("artist", pickString(tags, FIELD_ALIASES.artist)),
-    ...optional("albumArtist", pickString(tags, FIELD_ALIASES.albumArtist)),
+    ...optional("album", pickStringFromLowered(lowered, LOWERED_FIELD_ALIASES.album)),
+    ...optional("artist", pickStringFromLowered(lowered, LOWERED_FIELD_ALIASES.artist)),
+    ...optional("albumArtist", pickStringFromLowered(lowered, LOWERED_FIELD_ALIASES.albumArtist)),
     ...optional("trackNumber", track.number),
     ...optional("trackTotal", trackTotal),
     ...optional("discNumber", disc.number),
     ...optional("discTotal", discTotal),
-    ...optional("year", parseYear(pick(tags, FIELD_ALIASES.year))),
-    ...optional("genre", pickString(tags, FIELD_ALIASES.genre)),
-    ...optional("comment", pickString(tags, FIELD_ALIASES.comment)),
+    ...optional("year", parseYear(pickFromLowered(lowered, LOWERED_FIELD_ALIASES.year))),
+    ...optional("genre", pickStringFromLowered(lowered, LOWERED_FIELD_ALIASES.genre)),
+    ...optional("comment", pickStringFromLowered(lowered, LOWERED_FIELD_ALIASES.comment)),
     ...optional("replayGainDb", parseReplayGain(replayGainRaw)),
-    ...optional("replayGainPeak", parseNumericTag(pick(tags, FIELD_ALIASES.replayGainPeak))),
-    ...optional("musicBrainzTrackId", pickString(tags, FIELD_ALIASES.musicBrainzTrackId)),
-    ...optional("musicBrainzAlbumId", pickString(tags, FIELD_ALIASES.musicBrainzAlbumId)),
+    ...optional(
+      "replayGainPeak",
+      parseNumericTag(pickFromLowered(lowered, LOWERED_FIELD_ALIASES.replayGainPeak)),
+    ),
+    ...optional(
+      "musicBrainzTrackId",
+      pickStringFromLowered(lowered, LOWERED_FIELD_ALIASES.musicBrainzTrackId),
+    ),
+    ...optional(
+      "musicBrainzAlbumId",
+      pickStringFromLowered(lowered, LOWERED_FIELD_ALIASES.musicBrainzAlbumId),
+    ),
     ...(options.preserveRaw ? { raw: stringifyTags(tags) } : {}),
   };
 }

@@ -1,113 +1,156 @@
 /**
- * Directory roots, and the location vocabulary the web library uses.
- *
- * ## The problem this file solves
- *
- * The library is built on *locations*: `LibraryFolder.path` is one, every item's
- * identity is derived from one, and `librarySourceFromLocation` decides from its
- * shape whether a row can be stored at all. The File System Access API gives us
- * a `FileSystemDirectoryHandle` — an object, not a location.
- *
- * So a web library needs two things: a stable location to hang the handle on,
- * and a way back from a location to the handle.
- *
- * ## Why the root looks like a path
- *
- * A location that is a URL cannot be stored by `librarySourceFromLocation` — it
- * accepts only `file:`, `http:` and `https:` — so a pseudo-root such as
- * `fsa:/Videos` would make *every file under it* unstorable, and the scan would
- * report the whole folder as skipped. The root is therefore path-shaped:
- *
- *     /@luma-fsa/Videos/Season 1/Episode 2.mkv
- *
- * This is not an OS path, and the comments in this file are the only thing
- * saying so, so here it is plainly: **a location under this prefix names a
- * handle in this session's registry, and nothing else.** It is never handed to
- * the operating system and never expanded into something that could be:
- *
- *  - the desktop's `revealInFolder` is not reachable from a web adapter at all
- *    (the capability is `false` and the method throws `UnsupportedOperationError`),
- *  - `security/paths.ts` refuses anything that is not absolute and scheme-less,
- *    which these are, so its guard is *shape*, not provenance — see the note
- *    there about why provenance is the adapter's job.
- *
- * The `@luma-fsa` segment is deliberately not a plausible real directory name at
- * a filesystem root. That is not a security boundary — it is a collision
- * avoidance measure for the one case a real path *could* end up here, which is a
- * library profile synced between the web build and the desktop one.
- *
- * ## Handles do not survive a reload
- *
- * Nothing here persists a handle: IndexedDB can clone one, but the permission
- * attached to it does not travel, and a library full of rows that cannot be
- * opened is worse than a library that asks the user to re-pick the folder. The
- * registry is per-session, `clear()` exists for `dispose()`, and the folder
- * record a scan writes stays usable on the next visit *once the user re-adds the
- * folder* — at which point the root may be re-minted under a different suffix.
- * Persisting handles (and re-requesting permission on load) is a feature with
- * its own UI, and it is not implemented here.
+ * Directory roots and persisted single-file handles for the browser File System
+ * Access API.
  */
 
 import type { FileSystemFileHandleLike } from "@luma/media-core";
+import { contentId } from "@luma/shared";
+import type { FolderAccessState } from "../adapter";
 import { isSinglePathSegment } from "../security/paths";
+import type { WebHandleStore } from "./handle-store";
 
-/**
- * The prefix every web root starts with. See the header.
- *
- * Exported so that a caller can *recognise* one — the one legitimate use is a
- * UI that explains "this folder lives in your browser" — and never so that one
- * can be constructed by hand.
- */
 export const WEB_ROOT_PREFIX = "/@luma-fsa";
 
-/** The subset of `FileSystemDirectoryHandle` this package relies on. */
-export interface DirectoryHandleLike {
-  readonly kind: "directory";
-  readonly name: string;
-  /**
-   * The entries in this directory.
-   *
-   * `AsyncIterableIterator` rather than `FileSystemDirectoryHandle.values()`'s
-   * exact type so a test — and any implementation that yields the same shape —
-   * can supply one without the DOM.
-   */
-  values(): AsyncIterableIterator<FileSystemFileHandleLike | DirectoryHandleLike>;
+/** Optional permission & lookup methods present on real FSA handles. */
+interface HandlePermissionMethods {
+  queryPermission?(descriptor?: { mode?: "read" | "readwrite" }): Promise<PermissionState>;
+  requestPermission?(descriptor?: { mode?: "read" | "readwrite" }): Promise<PermissionState>;
+  isSameEntry?(other: unknown): Promise<boolean>;
 }
 
-/** A name to fall back to when a handle reports one that cannot be a path segment. */
+/** The subset of `FileSystemDirectoryHandle` this package relies on. */
+export interface DirectoryHandleLike extends HandlePermissionMethods {
+  readonly kind: "directory";
+  readonly name: string;
+  values(): AsyncIterableIterator<FileSystemFileHandleLike | DirectoryHandleLike>;
+  getDirectoryHandle?(name: string): Promise<DirectoryHandleLike>;
+  getFileHandle?(name: string): Promise<FileSystemFileHandleLike>;
+}
+
+type ExtendedFileHandle = FileSystemFileHandleLike & HandlePermissionMethods;
+
 const FALLBACK_NAME = "folder";
+const MAX_PERSISTED_FILE_HANDLES = 200;
+
+export interface DirectoryRootsOptions {
+  /** Optional IndexedDB handle store so granted folders & files survive page reloads. */
+  readonly store?: WebHandleStore;
+}
 
 export class DirectoryRoots {
   private readonly handles = new Map<string, DirectoryHandleLike>();
+  private readonly fileHandles = new Map<string, ExtendedFileHandle>();
+  private readonly store: WebHandleStore | undefined;
   private minted = 0;
+  private fileMinted = 0;
+  private hydratePromise: Promise<void> | undefined;
+
+  constructor(options: DirectoryRootsOptions = {}) {
+    this.store = options.store;
+  }
+
+  /** Whether a backing handle store is configured and supports handle cloning. */
+  get persistsHandles(): boolean {
+    return this.store?.supported === true;
+  }
 
   /** The roots currently registered, in the order they were added. */
   get locations(): readonly string[] {
     return [...this.handles.keys()];
   }
 
+  /** Hydrate any persisted directory and file handles once at startup. Idempotent. */
+  ready(): Promise<void> {
+    if (this.store === undefined) return Promise.resolve();
+    if (this.hydratePromise !== undefined) return this.hydratePromise;
+    const loadFiles =
+      typeof this.store.loadAllFiles === "function"
+        ? this.store.loadAllFiles()
+        : Promise.resolve([]);
+    this.hydratePromise ??= Promise.all([this.store.loadAll(), loadFiles])
+      .then(([roots, files]) => {
+        for (const row of roots) {
+          if (!this.handles.has(row.location)) {
+            this.handles.set(row.location, row.handle);
+          }
+        }
+        for (const row of files) {
+          if (!this.fileHandles.has(row.id)) {
+            this.fileHandles.set(row.id, row.handle as ExtendedFileHandle);
+          }
+        }
+      })
+      .catch(() => undefined);
+    return this.hydratePromise;
+  }
+
   /**
-   * Register a handle and mint its root location.
-   *
-   * The name is validated as a single path segment before it becomes a
-   * location: a handle implementation that reported `../` as a directory name
-   * would otherwise produce a root that escapes its own tree, and every location
-   * joined under it would inherit the problem. A name that fails is replaced
-   * with a fixed one rather than refused, because the *user* did nothing wrong —
-   * they picked a folder, and the walk still has to run.
+   * Synchronously register a handle (kept for existing synchronous callers/tests).
+   * Prefer `registerAsync()` in UI flows so hydration completes and `isSameEntry`
+   * deduplicates re-added folders cleanly.
    */
   register(handle: DirectoryHandleLike): string {
-    const name = isSinglePathSegment(handle.name) ? handle.name : FALLBACK_NAME;
+    const location = this.allocateRootLocation(handle.name);
+    this.handles.set(location, handle);
+    if (this.store !== undefined) {
+      void this.store.save(location, handle).catch(() => undefined);
+    }
+    return location;
+  }
+
+  /**
+   * Race-free async registration: awaits store hydration, reuses an existing
+   * root when `isSameEntry()` matches, and awaits persistence before returning.
+   */
+  async registerAsync(handle: DirectoryHandleLike): Promise<string> {
+    await this.ready();
+    for (const [existingLocation, existingHandle] of this.handles) {
+      try {
+        if (
+          typeof existingHandle.isSameEntry === "function" &&
+          (await existingHandle.isSameEntry(handle))
+        ) {
+          this.handles.set(existingLocation, handle);
+          if (this.store !== undefined) {
+            await this.store.save(existingLocation, handle);
+          }
+          return existingLocation;
+        }
+      } catch {
+        // Ignore broken handle comparisons and continue.
+      }
+    }
+    const location = this.allocateRootLocation(handle.name);
+    this.handles.set(location, handle);
+    if (this.store !== undefined) {
+      await this.store.save(location, handle);
+    }
+    return location;
+  }
+
+  private allocateRootLocation(rawName: string): string {
+    const name = isSinglePathSegment(rawName) ? rawName : FALLBACK_NAME;
     let location = `${WEB_ROOT_PREFIX}/${name}`;
-    // Two folders can share a name (`~/Videos` and `~/Backup/Videos`). Merging
-    // them would merge two folder identities — and `isInsideFolder` would then
-    // scope a scan to the wrong tree — so the second one gets a suffix.
     while (this.handles.has(location)) {
       this.minted += 1;
       location = `${WEB_ROOT_PREFIX}/${name} (${this.minted})`;
     }
-    this.handles.set(location, handle);
     return location;
+  }
+
+  /** Remove one root from memory and from the backing handle store. */
+  async forget(location: string): Promise<void> {
+    await this.ready();
+    await this.store?.remove(location);
+    this.handles.delete(location);
+  }
+
+  /** Clear every directory and file handle from both memory and persistence. */
+  async clearAll(): Promise<void> {
+    await this.ready();
+    await this.store?.clear();
+    this.handles.clear();
+    this.fileHandles.clear();
   }
 
   /** The handle a `walk(root)` call was given, or `undefined` if it is not registered. */
@@ -115,40 +158,149 @@ export class DirectoryRoots {
     return this.handles.get(root);
   }
 
+  /** Report the permission state for a folder root or a file inside it. */
+  async permissionState(location: string): Promise<FolderAccessState> {
+    await this.ready();
+    const root = this.longestRootFor(location);
+    if (root === undefined) return "missing";
+    const handle = this.handles.get(root);
+    if (handle === undefined) return "missing";
+    return queryHandlePermission(handle);
+  }
+
+  /** Ask the browser to re-grant read access for a persisted folder handle. */
+  async requestPermission(location: string): Promise<boolean> {
+    await this.ready();
+    const root = this.longestRootFor(location);
+    if (root === undefined) return false;
+    const handle = this.handles.get(root);
+    if (handle === undefined) return false;
+    return requestHandlePermission(handle);
+  }
+
   /**
    * Walk a location back to the handle that holds it.
    *
-   * This is what playback needs: an item row carries a location, and to read the
-   * bytes something has to turn it into a handle again. `undefined` means the
-   * root is not registered in this session — the user has not re-granted the
-   * folder, or the file was moved — and callers report it rather than retrying.
-   *
-   * The lookup descends one segment at a time, so it can only ever return an
-   * entry *under* a registered root: a location that escapes the root's tree
-   * cannot be constructed here even if one were somehow stored, because every
-   * segment is checked by `joinLibraryLocation`'s rule as it is read.
+   * Returns `undefined` (never throws `NotAllowedError`) when permission has
+   * lapsed to `"prompt"` or `"denied"`, allowing callers to inspect
+   * `permissionState()` and present one-click re-grant recovery.
    */
-  async resolve(location: string): Promise<FileSystemFileHandleLike | DirectoryHandleLike | undefined> {
+  async resolve(
+    location: string,
+  ): Promise<FileSystemFileHandleLike | DirectoryHandleLike | undefined> {
+    await this.ready();
     const root = this.longestRootFor(location);
     if (root === undefined) return undefined;
 
     const handle = this.handles.get(root);
     if (handle === undefined) return undefined;
 
-    const rest = location.slice(root.length).split("/").filter((segment) => segment !== "");
+    const rest = location
+      .slice(root.length)
+      .split("/")
+      .filter((segment) => segment !== "");
+    if (rest.length === 0) return handle;
+
     let current: FileSystemFileHandleLike | DirectoryHandleLike = handle;
-    for (const segment of rest) {
+    for (let i = 0; i < rest.length; i += 1) {
+      const segment = rest[i]!;
+      const isLast = i === rest.length - 1;
       if (current.kind !== "directory") return undefined;
-      const next = await findEntry(current, segment);
-      if (next === undefined) return undefined;
-      current = next;
+      try {
+        const next = await findEntry(current, segment, isLast);
+        if (next === undefined) return undefined;
+        current = next;
+      } catch {
+        // `NotAllowedError` / `NotFoundError` — return undefined cleanly.
+        return undefined;
+      }
     }
     return current;
   }
 
-  /** Forget every handle. Called by the adapter's `dispose`. */
+  /** Resolve a location under a granted folder straight to a readable `File`. */
+  async resolveFile(location: string): Promise<File | undefined> {
+    const entry = await this.resolve(location);
+    if (entry === undefined || entry.kind !== "file") return undefined;
+    try {
+      return await entry.getFile();
+    } catch {
+      return undefined;
+    }
+  }
+
+  // --- Persisted single-file handles (picker + drag-and-drop) --------------
+
+  /** Persist a single `FileSystemFileHandle` and return its collision-free handle id. */
+  async registerFileHandle(handle: FileSystemFileHandleLike): Promise<string | undefined> {
+    await this.ready();
+    const extHandle = handle as ExtendedFileHandle;
+    for (const [existingId, existing] of this.fileHandles) {
+      try {
+        if (typeof existing.isSameEntry === "function" && (await existing.isSameEntry(extHandle))) {
+          this.fileHandles.set(existingId, extHandle);
+          if (this.store !== undefined && typeof this.store.saveFile === "function") {
+            await this.store.saveFile(existingId, extHandle);
+          }
+          return existingId;
+        }
+      } catch {
+        // Continue checking remaining handles.
+      }
+    }
+
+    let id = `handle:${contentId(handle.name)}`;
+    while (this.fileHandles.has(id)) {
+      this.fileMinted += 1;
+      id = `handle:${contentId(`${handle.name}#${this.fileMinted}:${Date.now()}`)}`;
+    }
+
+    this.fileHandles.set(id, extHandle);
+    if (this.fileHandles.size > MAX_PERSISTED_FILE_HANDLES) {
+      const oldestKey = this.fileHandles.keys().next().value;
+      if (oldestKey !== undefined && oldestKey !== id) {
+        this.fileHandles.delete(oldestKey);
+        if (this.store !== undefined && typeof this.store.removeFile === "function") {
+          void this.store.removeFile(oldestKey).catch(() => undefined);
+        }
+      }
+    }
+    if (this.store !== undefined && typeof this.store.saveFile === "function") {
+      await this.store.saveFile(id, extHandle);
+    }
+    return id;
+  }
+
+  async fileHandlePermissionState(id: string): Promise<FolderAccessState> {
+    await this.ready();
+    const handle = this.fileHandles.get(id);
+    if (handle === undefined) return "missing";
+    return queryHandlePermission(handle);
+  }
+
+  async requestFileHandlePermission(id: string): Promise<boolean> {
+    await this.ready();
+    const handle = this.fileHandles.get(id);
+    if (handle === undefined) return false;
+    return requestHandlePermission(handle);
+  }
+
+  async resolveFileHandle(id: string): Promise<File | undefined> {
+    await this.ready();
+    const handle = this.fileHandles.get(id);
+    if (handle === undefined) return undefined;
+    try {
+      return await handle.getFile();
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Forget every in-memory handle (preserving persisted handles across reloads). */
   clear(): void {
     this.handles.clear();
+    this.fileHandles.clear();
+    this.hydratePromise = undefined;
   }
 
   /** The longest registered root that contains a location, segment-aware. */
@@ -162,11 +314,60 @@ export class DirectoryRoots {
   }
 }
 
-/** One entry by name, or `undefined` when the directory has no such entry. */
+async function queryHandlePermission(handle: HandlePermissionMethods): Promise<FolderAccessState> {
+  if (typeof handle.queryPermission !== "function") return "granted";
+  try {
+    const state = await handle.queryPermission({ mode: "read" });
+    return state === "granted" || state === "prompt" || state === "denied" ? state : "prompt";
+  } catch {
+    return "prompt";
+  }
+}
+
+async function requestHandlePermission(handle: HandlePermissionMethods): Promise<boolean> {
+  if (typeof handle.requestPermission !== "function") return true;
+  try {
+    const state = await handle.requestPermission({ mode: "read" });
+    return state === "granted";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Look up one direct child entry by name.
+ * Prefers O(1) `getFileHandle` / `getDirectoryHandle` when provided by the
+ * browser's real `FileSystemDirectoryHandle`, falling back to `values()`.
+ */
 async function findEntry(
   directory: DirectoryHandleLike,
   name: string,
+  preferFile: boolean,
 ): Promise<FileSystemFileHandleLike | DirectoryHandleLike | undefined> {
+  if (preferFile && typeof directory.getFileHandle === "function") {
+    try {
+      return await directory.getFileHandle(name);
+    } catch (error) {
+      if ((error as { name?: unknown } | null)?.name === "NotAllowedError") {
+        return undefined;
+      }
+      if (typeof directory.getDirectoryHandle === "function") {
+        try {
+          return await directory.getDirectoryHandle(name);
+        } catch {
+          return undefined;
+        }
+      }
+      return undefined;
+    }
+  }
+  if (!preferFile && typeof directory.getDirectoryHandle === "function") {
+    try {
+      return await directory.getDirectoryHandle(name);
+    } catch {
+      return undefined;
+    }
+  }
   for await (const entry of directory.values()) {
     if (entry.name === name) return entry;
   }

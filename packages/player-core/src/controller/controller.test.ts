@@ -1579,6 +1579,22 @@ describe("per-source engine preparation", () => {
     expect(controller.getState().status).toBe("ready");
     await controller.destroy();
   });
+
+  it("loads the source after prepareEngine swaps the engine via replaceEngine", async () => {
+    const initial = new FakeEngine();
+    const audioEngine = new FakeEngine();
+    const controller = new PlayerController({
+      engine: initial,
+      prepareEngine: async () => {
+        await controller.replaceEngine(async () => audioEngine);
+      },
+    });
+    await controller.loadQueue([entry("track-1")], { autoplay: true });
+    expect(initial.loads).toHaveLength(0);
+    expect(audioEngine.loads.map((l) => l.source.id)).toEqual([source("track-1").id]);
+    expect(controller.getState().status).toBe("playing");
+    await controller.destroy();
+  });
 });
 
 describe("queue and resume transitions", () => {
@@ -1645,5 +1661,25 @@ describe("queue and resume transitions", () => {
     await controller.next();
     expect(controller.getState().status).toBe("playing");
     expect(controller.getAbRepeat().a).toBeUndefined();
+  });
+
+  it("togglePlay respects resumeTo while seeking", async () => {
+    const { controller, engine } = setup();
+    await controller.loadQueue([entry("a")], { autoplay: true });
+    engine.deferSeeks = true;
+
+    // Seek while playing -> seeking(resumeTo="playing") -> togglePlay pauses.
+    await controller.seek(50);
+    expect(controller.getState()).toMatchObject({ status: "seeking", resumeTo: "playing" });
+    engine.calls.length = 0;
+    await controller.togglePlay();
+    expect(engine.calls).toEqual(["pause"]);
+
+    // Seek while paused -> seeking(resumeTo="paused") -> togglePlay resumes.
+    await controller.seek(70);
+    expect(controller.getState()).toMatchObject({ status: "seeking", resumeTo: "paused" });
+    engine.calls.length = 0;
+    await controller.togglePlay();
+    expect(engine.calls).toEqual(["play"]);
   });
 });

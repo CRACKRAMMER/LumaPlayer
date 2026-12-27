@@ -16,7 +16,7 @@ bash scripts/sign-android.sh
 
 ## Linux
 
-安装 GStreamer 和播放插件后运行 `pnpm desktop:package:linux --bundles appimage`。将 `src-tauri/target/release/bundle/appimage/` 中的 AppImage 复制到本目录。若 FUSE 不可用，可加 `--appimage-extract-and-run` 启动。
+安装 WebKitGTK 4.1、GStreamer、播放插件和提供 `libmpv.so.2` 的 mpv 后运行 `pnpm desktop:package:linux --bundles appimage`。脚本会将新生成的 AppImage 自动复制到本目录。若 FUSE 不可用，可加 `--appimage-extract-and-run` 启动。
 
 ## 校验
 

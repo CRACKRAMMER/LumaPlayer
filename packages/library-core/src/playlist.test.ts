@@ -80,12 +80,9 @@ describe("buildPlaylistItem", () => {
     ).toBe(true);
   });
 
-  it("keeps an entry the library cannot store, without an identity", () => {
-    // An imported list routinely names things Luma will not open; dropping the
-    // row silently would lose the user's edit.
-    const item = buildPlaylistItem({ location: "javascript:alert(1)" });
-    expect(item.location).toBe("javascript:alert(1)");
-    expect(item.mediaId).toBeUndefined();
+  it("refuses unsafe URL schemes rather than persisting them", () => {
+    expect(() => buildPlaylistItem({ location: "javascript:alert(1)" })).toThrow();
+    expect(() => buildPlaylistItem({ location: "data:text/html,hi" })).toThrow();
   });
 
   it("gives every entry its own id, so a UI can key rows by it", () => {

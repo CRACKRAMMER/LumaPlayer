@@ -619,12 +619,48 @@ describe("WebPlaybackEngine event mapping", () => {
     const h = harness();
     await loaded(h, { duration: Number.POSITIVE_INFINITY });
 
-    // A live stream that ends and becomes seekable — the case the event exists
-    // for. The element now reports a finite duration.
+    // A live stream that ends and becomes seekable — or a WebKitGTK/GStreamer
+    // container whose finite length arrives after `loadedmetadata`.
     h.element.duration = 3600;
     h.element.fire("durationchange");
 
     expect(payloadOf(h.events, "duration-changed")?.duration).toBe(3600);
+    expect(playbackDuration(h.engine.getState())).toBe(3600);
+  });
+
+  it("ignores AbortError when play() or autoplay is interrupted by pause()", async () => {
+    const h = harness();
+    await loaded(h, { duration: 120 });
+    h.element.playRejection = { name: "AbortError", message: "The play() request was interrupted" };
+
+    await expect(h.engine.play()).resolves.toBeUndefined();
+    expect(h.engine.getState().status).toBe("paused");
+    expect(types(h.events)).not.toContain("error");
+
+    // Autoplay AbortError during load must also stay silent without surfacing an error.
+    h.events.length = 0;
+    await h.engine.load(urlSource(FILM, { origin: "url" }), { autoplay: true });
+    await settle();
+    expect(types(h.events)).not.toContain("error");
+  });
+
+  it("reconciles element.paused on seeked and resumes element when seeking out of ended", async () => {
+    const h = harness();
+    await loaded(h, { duration: 90 });
+    h.element.emitEnded();
+    expect(h.element.paused).toBe(true);
+
+    await h.engine.seek(15);
+    await settle();
+
+    // Seeking backwards from ended actually resumes the underlying element.
+    expect(h.element.paused).toBe(false);
+    expect(h.engine.getState().status).toBe("playing");
+
+    // If the browser spontaneously stays paused on seeked, state follows element.paused.
+    h.element.paused = true;
+    h.element.fire("seeked");
+    expect(h.engine.getState().status).toBe("paused");
   });
 
   it("does not announce a duration change that changes nothing", async () => {

@@ -184,10 +184,22 @@ export class WebDialogAdapter implements DialogContract {
         }),
       );
       if (handles === undefined) return [];
-      return handles.map((handle) => ({
-        source: fileHandleSource(handle, { origin: "picker", displayName: handle.name }),
-        name: handle.name,
-      }));
+      const results: PickedFile[] = [];
+      for (const handle of handles) {
+        const persistedId =
+          this.options.roots !== undefined
+            ? await this.options.roots.registerFileHandle(handle)
+            : undefined;
+        results.push({
+          source: fileHandleSource(handle, {
+            origin: "picker",
+            displayName: handle.name,
+            ...(persistedId === undefined ? {} : { id: persistedId }),
+          }),
+          name: handle.name,
+        });
+      }
+      return results;
     }
 
     const files = await this.pickWithInput({
@@ -227,7 +239,7 @@ export class WebDialogAdapter implements DialogContract {
     if (handle === undefined) return undefined;
 
     return {
-      root: this.options.roots.register(handle),
+      root: await this.options.roots.registerAsync(handle),
       name: handle.name,
       // A browser exposes one namespace with exact names; there is no volume to
       // ask. `false` is the safe answer as well as the honest one: presuming
@@ -239,13 +251,14 @@ export class WebDialogAdapter implements DialogContract {
 
   async saveText(options: SaveTextOptions): Promise<boolean> {
     const fs = this.fs();
+    const safeName = sanitiseDownloadName(options.suggestedName);
     const blob = new Blob([options.text], {
       type: options.mimeType ?? "text/plain;charset=utf-8",
     });
 
     if (fs.showSaveFilePicker !== undefined) {
       const handle = await this.run(() =>
-        fs.showSaveFilePicker?.({ suggestedName: options.suggestedName }),
+        fs.showSaveFilePicker?.({ suggestedName: safeName }),
       );
       if (handle === undefined) return false;
       const writable = await handle.createWritable();
@@ -259,16 +272,17 @@ export class WebDialogAdapter implements DialogContract {
       throw new UnsupportedOperationError("saveText", "There is nowhere to save a file here.");
     }
     // The fallback the browser has always had: an object URL and a download
-    // attribute. It cannot report failure — the browser gives no completion
-    // signal — so it resolves `true` optimistically, and a caller that needs to
-    // know the file landed must use the picker path above.
+    // attribute. Defer revocation so Safari/Firefox/Chromium have time to start
+    // reading the blob URL asynchronously before it is invalidated.
     const url = URL.createObjectURL(blob);
     const anchor = doc.createElement("a");
     anchor.href = url;
-    anchor.download = options.suggestedName;
+    anchor.download = safeName;
     anchor.rel = "noopener";
     anchor.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 60_000);
     return true;
   }
 
@@ -337,9 +351,15 @@ export class WebDialogAdapter implements DialogContract {
         input.accept = options.extensions.map((extension) => `.${extension}`).join(",");
       }
 
+      let settled = false;
+      let focusTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = (files: readonly File[]): void => {
+        if (settled) return;
+        settled = true;
+        if (focusTimer !== undefined) clearTimeout(focusTimer);
         input.removeEventListener("change", onChange);
         input.removeEventListener("cancel", onCancel);
+        globalThis.removeEventListener?.("focus", onWindowFocus);
         resolve(files);
       };
       const onChange = (): void => {
@@ -348,9 +368,17 @@ export class WebDialogAdapter implements DialogContract {
       const onCancel = (): void => {
         finish([]);
       };
+      // Fallback for WebViews/browsers that do not dispatch `<input>` `cancel`.
+      const onWindowFocus = (): void => {
+        if (focusTimer !== undefined) clearTimeout(focusTimer);
+        focusTimer = setTimeout(() => {
+          if (!settled) finish(input.files === null ? [] : [...input.files]);
+        }, 400);
+      };
 
       input.addEventListener("change", onChange);
       input.addEventListener("cancel", onCancel);
+      globalThis.addEventListener?.("focus", onWindowFocus, { once: true });
       input.click();
     });
   }
@@ -447,6 +475,18 @@ function mimeForExtension(extension: string): string {
  */
 function isAbortError(error: unknown): boolean {
   return (error as { name?: unknown } | null | undefined)?.name === "AbortError";
+}
+
+/** Strip path separators, control characters and Windows-illegal characters from download filenames. */
+function sanitiseDownloadName(suggestedName: string): string {
+  const cleaned = suggestedName
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .replace(/[/\\:*?"<>|]/g, "-")
+    .replace(/^\.+/, "")
+    .trim()
+    .slice(0, 128);
+  return cleaned === "" ? "download.txt" : cleaned;
 }
 
 /** `window.confirm`, wrapped so `ConfirmOptions` maps onto its two arguments. */

@@ -112,10 +112,7 @@ export class DesktopSystemAdapter implements SystemContract {
    * The one place a user-supplied string reaches the operating system, so it is
    * validated first (`security/url.ts`: http and https, absolute, no embedded
    * credentials, no control characters) and again in Rust
-   * (`luma_media::url::assert_fetchable_source`). Throwing rather than
-   * no-op'ing, because a link that does nothing when clicked is
-   * indistinguishable from a broken one — and the opener plugin is built with
-   * `open_js_links_on_click(false)`, so this command really is the only route.
+   * (`luma_media::url::validate_openable_external`). Launch errors reach the caller.
    */
   async openExternal(url: string): Promise<void> {
     const parsed = assertExternalLink(url, "The link");
@@ -189,6 +186,8 @@ class DesktopPaths implements PathsContract {
   async resolveUserPath(location: string): Promise<string | undefined> {
     const value = location.trim();
     if (value === "") return undefined;
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u001f\u007f]/.test(value)) return undefined;
     // A URL is not a path and `C:\x` is, so the test is for a scheme rather than
     // for a colon — `isAbsoluteFilesystemPath` is the same predicate the reveal
     // guard uses, so the two cannot disagree about what a path looks like.
@@ -201,10 +200,15 @@ class DesktopPaths implements PathsContract {
   }
 
   async homeDirectory(): Promise<string | undefined> {
-    // Cached: the answer cannot change while the app runs, and the question is
-    // asked once per playlist entry — a synced playlist of 400 `~/Videos/...`
-    // paths would otherwise be 400 IPC round trips.
-    this.home ??= this.readHome();
+    // Cached on success; clear on rejection so a transient IPC hiccup does not
+    // permanently poison home expansion for the rest of the session.
+    if (this.home === undefined) {
+      const pending = this.readHome().catch((error) => {
+        if (this.home === pending) this.home = undefined;
+        throw error;
+      });
+      this.home = pending;
+    }
     return this.home;
   }
 
@@ -426,6 +430,7 @@ export async function readPlatformInfo(bridge: Bridge): Promise<PlatformInfo> {
  * a message from an IPC failure is the one string that could carry a path.
  */
 function failureKind(error: unknown): MediaErrorKind | "unknown" {
+  if (typeof error !== "object" || error === null) return "unknown";
   const kind = (error as { kind?: unknown }).kind;
   return typeof kind === "string" ? (kind as MediaErrorKind) : "unknown";
 }

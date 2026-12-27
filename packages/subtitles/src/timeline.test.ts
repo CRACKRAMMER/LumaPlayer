@@ -408,4 +408,28 @@ describe("DualSubtitleTimeline", () => {
       { type: "color", color: "#ff0000", children: [{ type: "text", value: "red" }] },
     ]);
   });
+
+  it("supports per-layer documentStyle and refreshes active lines on setDelays", async () => {
+    const dual = new DualSubtitleTimeline({
+      primary: primaryCues,
+      secondary: secondaryCues,
+      primaryDocumentStyle: { color: "#ffee00" },
+      secondaryDocumentStyle: { color: "#88ccff" },
+    });
+
+    const seen: number[] = [];
+    dual.on("change", (state) => seen.push(state.primary.cues.length));
+
+    dual.update(2);
+    expect(dual.current.primary.style.color).toBe("#ffee00");
+    expect(dual.current.secondary.style.color).toBe("#88ccff");
+    expect(dual.current.primary.cues).toHaveLength(1);
+    await flush();
+
+    // Shift primary by +5s so cue [1..3] now shows at [6..8] and is inactive at t=2.
+    dual.setDelays(5000, 0);
+    expect(dual.current.primary.cues).toEqual([]);
+    await flush();
+    expect(seen).toEqual([1, 0]);
+  });
 });

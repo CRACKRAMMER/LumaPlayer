@@ -116,6 +116,7 @@ const FOREGROUNDS: readonly TokenName[] = [
 /** A status colour and the label drawn on it when it is a fill. */
 const FILLS: readonly (readonly [TokenName, TokenName])[] = [
   ["--color-accent", "--color-accent-foreground"],
+  ["--color-accent-solid", "--color-accent-solid-foreground"],
   ["--color-danger", "--color-danger-foreground"],
   ["--color-warning", "--color-warning-foreground"],
   ["--color-success", "--color-success-foreground"],

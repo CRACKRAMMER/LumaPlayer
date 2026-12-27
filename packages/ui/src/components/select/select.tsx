@@ -116,7 +116,10 @@ export function SelectSeparator({
   );
 }
 
-export type SelectContentProps = ComponentProps<typeof SelectPrimitive.Content>;
+export interface SelectContentProps extends ComponentProps<typeof SelectPrimitive.Content> {
+  /** Optional portal mount container so select lists stay visible inside system fullscreen elements. */
+  container?: HTMLElement | null;
+}
 
 export function SelectContent({
   className,
@@ -128,10 +131,11 @@ export function SelectContent({
   // trigger for a menu that opens at the bottom of the window.
   position = "popper",
   sideOffset = 4,
+  container,
   ...props
 }: SelectContentProps) {
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={container ?? undefined}>
       <SelectPrimitive.Content
         data-slot="select-content"
         position={position}

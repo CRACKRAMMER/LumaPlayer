@@ -52,7 +52,7 @@ import { DualSubtitleTimeline } from "@luma/subtitles";
 
 import { cn } from "@luma/ui";
 
-import { useStableValue, signatureOf } from "../hooks/use-stable-value";
+import { signatureOf } from "../hooks/use-stable-value";
 import {
   DEFAULT_SUBTITLE_LAYER_SETTINGS,
   subtitleLayerOverrides,
@@ -93,8 +93,12 @@ export interface SubtitleOverlayProps extends Omit<ComponentProps<"div">, "child
    * source (§ 70), not a raw animation-frame loop.
    */
   readonly currentTime: number;
-  /** Document-level style from the subtitle file, e.g. an ASS `Style:` line. */
+  /** Document-level style fallback from the subtitle file, e.g. an ASS `Style:` line. */
   readonly documentStyle?: SubtitleStylePatch;
+  /** Document-level style scoped specifically to the primary subtitle track. */
+  readonly primaryDocumentStyle?: SubtitleStylePatch;
+  /** Document-level style scoped specifically to the secondary subtitle track. */
+  readonly secondaryDocumentStyle?: SubtitleStylePatch;
   /**
    * Whether to show ASS/SSA `Comment:` lines. Off by default: they are part of
    * what the file says, but they are not dialogue.
@@ -121,6 +125,8 @@ export function SubtitleOverlay({
   settings = DEFAULT_SUBTITLE_LAYER_SETTINGS,
   currentTime,
   documentStyle,
+  primaryDocumentStyle,
+  secondaryDocumentStyle,
   includeComments = false,
   announce = false,
   className,
@@ -128,35 +134,39 @@ export function SubtitleOverlay({
 }: SubtitleOverlayProps) {
   const { primary, secondary } = settings;
 
-  // A disabled layer is given an empty cue list rather than being filtered out
-  // at render time, so turning a layer off costs nothing at all: its timeline
-  // holds no cues, its binary searches walk an empty array, and it never
-  // reaches `SubtitleText`.
   const primaryCues = primary.enabled ? cues.primary : EMPTY_CUES;
   const secondaryCues = secondary.enabled ? (cues.secondary ?? EMPTY_CUES) : EMPTY_CUES;
+  const resolvedPrimaryDoc = primaryDocumentStyle ?? documentStyle;
+  const resolvedSecondaryDoc = secondaryDocumentStyle ?? (primaryDocumentStyle === undefined ? documentStyle : undefined);
 
-  const timeline = useStableValue(
-    signatureOf(
-      primaryCues,
-      secondaryCues,
-      subtitleLayerOverrides(primary),
-      subtitleLayerOverrides(secondary),
-      primary.delayMs,
-      secondary.delayMs,
-      documentStyle ?? null,
-      includeComments,
-    ),
+  const primaryOverrides = useMemo(() => subtitleLayerOverrides(primary), [primary]);
+  const secondaryOverrides = useMemo(() => subtitleLayerOverrides(secondary), [secondary]);
+
+  // Serialize only the small style objects, never the cue arrays (which can hold
+  // thousands of cues and are already passed as stable array references).
+  const styleSignature = signatureOf(
+    primaryOverrides,
+    secondaryOverrides,
+    resolvedPrimaryDoc ?? null,
+    resolvedSecondaryDoc ?? null,
+  );
+
+  const timeline = useMemo(
     () =>
       new DualSubtitleTimeline({
         primary: primaryCues,
         secondary: secondaryCues,
         primaryDelay: primary.delayMs,
         secondaryDelay: secondary.delayMs,
-        primaryStyle: subtitleLayerOverrides(primary),
-        secondaryStyle: subtitleLayerOverrides(secondary),
-        ...(documentStyle === undefined ? {} : { documentStyle }),
+        primaryStyle: primaryOverrides,
+        secondaryStyle: secondaryOverrides,
+        ...(resolvedPrimaryDoc === undefined ? {} : { primaryDocumentStyle: resolvedPrimaryDoc }),
+        ...(resolvedSecondaryDoc === undefined ? {} : { secondaryDocumentStyle: resolvedSecondaryDoc }),
         includeComments,
       }),
+    // `styleSignature` tracks deep equality of style overrides & document styles.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [primaryCues, secondaryCues, primary.delayMs, secondary.delayMs, styleSignature, includeComments],
   );
 
   // `at()` and not `update()`: `at` answers without dispatching, which is what

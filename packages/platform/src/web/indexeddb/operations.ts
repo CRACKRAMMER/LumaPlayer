@@ -167,6 +167,10 @@ export function applyMutations(scope: TransactionScope, mutations: readonly Muta
   // second patch from starting a second one: the first patch's write and the
   // second patch's read would then race, and the read would win.
   let settingsStarted = false;
+  // Defer history trimming until all history mutations in this transaction have
+  // been issued, so multiple `append-history` calls or a trailing `clear-history`
+  // never race cursor deletions against subsequent puts.
+  let deferredHistoryRetain: number | undefined;
 
   for (const mutation of mutations) {
     switch (mutation.kind) {
@@ -214,7 +218,10 @@ export function applyMutations(scope: TransactionScope, mutations: readonly Muta
 
       case "append-history":
         for (const entry of mutation.entries) scope.put(HISTORY_STORE, entry);
-        trimHistory(scope, mutation.retain);
+        deferredHistoryRetain =
+          deferredHistoryRetain === undefined
+            ? mutation.retain
+            : Math.min(deferredHistoryRetain, mutation.retain);
         break;
 
       case "delete-history-entry":
@@ -223,6 +230,7 @@ export function applyMutations(scope: TransactionScope, mutations: readonly Muta
 
       case "clear-history":
         scope.clear(HISTORY_STORE);
+        deferredHistoryRetain = undefined;
         break;
 
       case "put-playlist":
@@ -257,6 +265,10 @@ export function applyMutations(scope: TransactionScope, mutations: readonly Muta
         }
         break;
     }
+  }
+
+  if (deferredHistoryRetain !== undefined) {
+    trimHistory(scope, deferredHistoryRetain);
   }
 }
 

@@ -2,11 +2,11 @@
 
 # Luma
 
-音频和视频使用独立节点，共用队列。通用控制条通过 PrismDesign 本地归档接入，详见[内核与控制条](docs/PLAYER_V1.zh-CN.md#播放内核与控制条)。
+[下载最新版本](https://github.com/CRACKRAMMER/LumaPlayer/releases/latest) · [安装与校验](releases/README.md) · [播放与布局](docs/PLAYER_V1.zh-CN.md)
 
-一个本地音视频播放器和媒体库：**Web/PWA 与 Android、Windows、macOS、Linux 的 Tauri 2 应用**共用播放内核和界面。Android 首版通过系统文件选择器授权的文件句柄或 File/Blob 播放；桌面端使用原生路径注册和媒体工具。各端实际验证范围见[首版重构说明](docs/PLAYER_V1.zh-CN.md)。
+Luma 是本地音视频播放器和媒体库。Android、Windows、macOS、Linux 的 Tauri 2 应用与 Web/PWA 共用播放队列和界面。宽屏可并排查看画面和队列，手机竖屏时视频占用唱片封面的位置。Linux 支持通过 libmpv 播放，其他平台使用系统 WebView 或浏览器。
 
-Luma 播放的是你本来就有的东西。没有账号，没有上传，没有遥测，也没有任何一个会带上文件名的网络请求。
+本地播放无需账号。应用不收集遥测，也不主动上传本地媒体。打开网络地址或流媒体播放列表时，媒体服务器会收到相应请求。
 
 ```
 apps/web  ──┐
@@ -22,17 +22,17 @@ apps/desktop┘
 
 ## 状态
 
-2026-12-20 本地候选版本。详见[已知限制](docs/KNOWN_LIMITATIONS.zh-CN.md)。
+**v0.2.0** · [已知限制](docs/KNOWN_LIMITATIONS.zh-CN.md) · [持续集成](https://github.com/CRACKRAMMER/LumaPlayer/actions)
 
-| 检查项 | 范围 |
-| --- | --- |
-| `pnpm verify` | GitHub 归档校验、ESLint、类型、样式与单元测试 |
-| `pnpm test:e2e` | Chromium 真实播放、文件句柄、窄屏、字幕、队列与播放工具 |
-| `cargo test --workspace --locked` | 在 `src-tauri` 下运行 Rust 工作区测试 |
-| Linux | Arch Linux x86_64，KDE Wayland，AppImage |
-| Android | [本地签名的 ARM64 与 x86_64 通用 APK](releases/README.md)，待 ARM64 真机验证 |
-| Windows 与 macOS | 已配置构建工作流，仍需验证安装及播放 |
-| Firefox 和 Safari | Firefox 153 通过窄屏导航与 WebM 播放抽查，Safari 未验证 |
+| 平台 | 发行包 | 验证范围 |
+| --- | --- | --- |
+| Linux | x86_64 AppImage | Arch Linux、KDE Wayland、原生播放和桌面集成 |
+| Android | ARM64 与 x86_64 通用签名 APK | x86_64 模拟器，ARM64 真机待验证 |
+| Windows | x64 安装程序 | 构建和包内容检查，安装与播放待验证 |
+| macOS | Apple Silicon DMG | 构建和包内容检查，安装与播放待验证 |
+| Web | 浏览器及 PWA | Chromium 与 WebKit 自动化测试，Safari 待验证 |
+
+播放控件由 `@luma/media-ui` 提供。需要 PrismDesign 专业组件时使用[已校验的 GitHub 1.1.0 归档](vendor/README.md)。
 
 ---
 
@@ -42,17 +42,17 @@ apps/desktop┘
 
 | 工具           | 版本                    | 用途                                 |
 | -------------- | ----------------------- | ------------------------------------ |
-| Node           | ≥ 22（已验证 26.8.2）   | 全部                                 |
-| pnpm           | 12.4.1                  | 工作区                               |
-| Rust           | ≥ 1.93（已验证 1.93.1） | 仅桌面构建                           |
-| ffmpeg         | ≥ 9（已验证 9.0.1）     | 测试夹具；桌面端媒体工具             |
+| Node           | 22.13+ / 24 / 26+（已验证 26.15.1）   | 全部                                 |
+| pnpm           | 12.31.0                  | 工作区                               |
+| Rust           | 1.96.0（已验证 1.96.0） | 原生构建                           |
+| ffmpeg         | 9（已验证 9.0.1）     | 测试夹具；桌面端媒体工具             |
 | webkit2gtk-4.1 | 2.52.6                  | Linux 上的桌面构建                   |
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 
 pnpm dev              # 运行 Web 应用            → http://localhost:5173
-pnpm dev:showcase     # 运行组件 Showcase        → http://localhost:5174
+pnpm dev:showcase     # 运行组件 Showcase        → http://localhost:5175
 pnpm desktop:dev      # 运行 Tauri 应用（会打开一个窗口）
 ```
 
@@ -130,7 +130,7 @@ media-core  ←  library-core  ←  platform storage adapters  ←  apps
 | 脚本                  | 作用                                                                 |
 | --------------------- | -------------------------------------------------------------------- |
 | `pnpm dev`            | Web 应用，端口 5173。                                                |
-| `pnpm dev:showcase`   | 组件 Showcase，端口 5174。                                           |
+| `pnpm dev:showcase`   | 组件 Showcase，端口 5175。                                           |
 | `pnpm desktop:dev`    | `tauri dev` —— 桌面窗口。                                            |
 | `pnpm desktop:build`  | 构建桌面端前端。加 `pnpm --filter @luma/desktop tauri:build` 出安装包。|
 | `pnpm build`          | 依次构建各 package、web、showcase。                                  |
@@ -189,18 +189,10 @@ media-core  ←  library-core  ←  platform storage adapters  ←  apps
 
 ---
 
-## 安全姿态，简述
+## 隐私和安全
 
-Luma 会打开不是自己创建的文件、读取不是自己写的文档。完整说明见 [`docs/SECURITY.zh-CN.md`](docs/SECURITY.zh-CN.md)，要点如下：
-
-- **渲染进程从不执行自己拼出来的东西。** 桌面端没有 `exec`、没有 shell、没有任何字符串插值的命令行。媒体工具通过 Rust 里的结构化参数构造器调用，参数是一份固定列表，调用方无法把它拼成字符串。
-- **渲染进程从不持有本地路径。** 本地媒体通过自定义 `luma://` scheme 以**不透明 id** 提供，因此没有路径穿越可防，也没有 `file://` URL 会泄漏。
-- **字幕只解析，不注入。** `.ass` 文件是不可信输入；它的标签会被解析成结构化片段，再渲染为元素。没有任何字幕内容会走到 `innerHTML`。
-- **攻击者能控制的一切都有上限。** 字幕大小、播放列表大小、拖放大小、嗅探长度、请求超时——每一个都是有名字、有理由的常量，而不是一个“看起来够大”的数字。（重定向次数不在此列：fetch 从来不是 Luma 发起的，这条上限属于真正发起它的浏览器或媒体元素。[`docs/SECURITY.zh-CN.md`](docs/SECURITY.zh-CN.md) § 3 如实说明了这一点，而不是含糊带过。）
-- **没有遥测，也没有任何路径离开本机。** 不在请求里，不在日志行里，也不在任务失败的诊断信息里。
-
----
+桌面端通过系统选择器、拖放或启动参数授权文件与文件夹。可分别管理文件授权和播放记录，关闭保存授权后，新授权仅在本次运行中有效。分享诊断信息前，请移除个人路径和含凭据的网络地址。详见[安全说明](docs/SECURITY.zh-CN.md)。
 
 ## 许可证
 
-MIT。
+应用源码采用 [MIT 许可证](LICENSE)。随包组件遵循[各自的许可证](docs/THIRD_PARTY.md)。

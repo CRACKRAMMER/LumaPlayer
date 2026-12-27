@@ -192,6 +192,26 @@ export function VolumeMutedIcon(props: GlyphProps) {
   );
 }
 
+export function PageFullscreenIcon(props: GlyphProps) {
+  return (
+    <Glyph className={SIZE_CLASS} {...props}>
+      <rect x="2.5" y="4" width="19" height="16" rx="2" />
+      <path d="M9.5 8.5H6.5v3" />
+      <path d="M14.5 15.5h3v-3" />
+    </Glyph>
+  );
+}
+
+export function ExitPageFullscreenIcon(props: GlyphProps) {
+  return (
+    <Glyph className={SIZE_CLASS} {...props}>
+      <rect x="2.5" y="4" width="19" height="16" rx="2" />
+      <path d="M6.5 11.5h3v-3" />
+      <path d="M17.5 12.5h-3v3" />
+    </Glyph>
+  );
+}
+
 export function FullscreenIcon(props: GlyphProps) {
   return (
     <Glyph className={SIZE_CLASS} {...props}>

@@ -1,40 +1,14 @@
-/**
- * The control bar.
- *
- * A row: transport on the left, the timeline taking whatever is left, the
- * session controls on the right. Nothing here decides anything about playback —
- * each control reads the player for itself, which is what keeps this component
- * from subscribing to the whole state and re-rendering every button sixty times
- * a second.
- *
- * ## Visibility is a prop, not a subscription
- *
- * `visible` is owned by `PlayerRoot`, because the thing being watched for
- * stillness is the *player* — pointer movement over the picture has to bring the
- * bar back — and the picture is a sibling of this component, not a child of it.
- * A controls bar that hid itself on its own would only notice the pointer while
- * the pointer was over the bar.
- *
- * ## Why `inert`
- *
- * A bar faded to `opacity-0` is invisible and fully tabbable: a keyboard user
- * tabs into a row of buttons they cannot see, and the focus ring they depend on
- * goes with them. `inert` takes the whole subtree out of the tab order and out
- * of the accessibility tree while it is hidden. The idle hook never hides the
- * bar while focus is inside it, so this is the second half of one rule rather
- * than a way of hiding something a user is using.
- */
-
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 import { cn } from "@luma/ui";
 
 import type { Chapter } from "@luma/media-core";
 
-import { MediaTimeline } from "../timeline/media-timeline";
+import { MediaTimeline, type TimelineTimeMode } from "../timeline/media-timeline";
 import {
   FullscreenButton,
   NextButton,
+  PageFullscreenButton,
   PictureInPictureButton,
   PlayPauseButton,
   PreviousButton,
@@ -44,75 +18,264 @@ import {
 } from "./buttons";
 import { VolumeControl } from "./volume-control";
 
+export interface PlayerControlLabels {
+  readonly region?: string;
+  readonly play?: string;
+  readonly pause?: string;
+  readonly previous?: string;
+  readonly next?: string;
+  readonly stop?: string;
+  readonly seekBack?: string;
+  readonly seekForward?: string;
+  readonly timeline?: string;
+  readonly live?: string;
+  readonly mute?: string;
+  readonly unmute?: string;
+  readonly volume?: string;
+  readonly screenshot?: string;
+  readonly screenshotFailed?: string;
+  readonly enterPip?: string;
+  readonly exitPip?: string;
+  readonly enterPageFullscreen?: string;
+  readonly exitPageFullscreen?: string;
+  readonly enterFullscreen?: string;
+  readonly exitFullscreen?: string;
+}
+
 export interface PlayerControlsProps {
   /** Whether the bar is showing. Defaults to `true`. */
   readonly visible?: boolean;
+  /** Render as a floating bottom gradient overlay inside the stage. */
+  readonly overlay?: boolean;
+  /** When false, renders using app surface tokens instead of dark-scrim video tokens. */
+  readonly onVideo?: boolean;
   /** Chapter starts, forwarded to the timeline's ticks. */
   readonly chapters?: readonly Chapter[];
+  /** Whether the right-hand readout shows total duration or remaining time. */
+  readonly timeMode?: TimelineTimeMode;
+  /** Optional toggle callback when clicking the right-hand time readout. */
+  readonly onToggleTimeMode?: () => void;
+  /** Whether infinite/unknown duration may show a red Live indicator. Defaults to `true`. */
+  readonly allowLiveMark?: boolean;
   /** Show the volume control. Off for a bar that has no room for a slider. */
   readonly showVolume?: boolean;
-  /**
-   * Save a captured frame. The screenshot button is only rendered when this is
-   * given, because the image has to go somewhere and only the app knows where.
-   */
+  /** Show the stop button. Defaults to true. */
+  readonly showStop?: boolean;
+  /** Show 5s seek buttons. Defaults to true. */
+  readonly showSeekButtons?: boolean;
+  /** Show Page Fullscreen button. Defaults to true when `onTogglePageFullscreen` is provided. */
+  readonly showPageFullscreen?: boolean;
+  /** Whether Page Fullscreen is active. */
+  readonly pageFullscreen?: boolean;
+  /** Handler to toggle Page Fullscreen. */
+  readonly onTogglePageFullscreen?: () => void;
+  /** Show system fullscreen button. Defaults to true. */
+  readonly showFullscreen?: boolean;
+  /** Show Picture-in-Picture button. Defaults to true. */
+  readonly showPictureInPicture?: boolean;
+  /** Optional custom fullscreen target (e.g. player-layout wrapper to keep subtitles in fullscreen). */
+  readonly fullscreenTarget?: () => HTMLElement | null;
+  /** Optional externally managed fullscreen active flag (e.g. native Tauri window fullscreen). */
+  readonly fullscreenActive?: boolean;
+  /** Optional override for toggling system fullscreen (e.g. native `libmpv` window fullscreen). */
+  readonly onToggleFullscreen?: () => void;
+  /** Save a captured frame. */
   readonly onCapture?: (image: Blob) => void;
   /** Extra controls, placed between the session controls and the timeline. */
   readonly actions?: ReactNode;
+  /** Localized labels for every control in the bar. */
+  readonly labels?: PlayerControlLabels;
   /** The accessible name for the bar's region. */
   readonly label?: string;
+  /** Ref forwarded to the controls container (used by idle visibility holdTarget). */
+  readonly containerRef?: Ref<HTMLDivElement>;
   readonly className?: string;
 }
 
 export function PlayerControls({
   visible = true,
+  overlay = false,
+  onVideo = true,
   chapters,
+  timeMode = "remaining",
+  onToggleTimeMode,
+  allowLiveMark = true,
   showVolume = true,
+  showStop = true,
+  showSeekButtons = true,
+  showPageFullscreen,
+  pageFullscreen = false,
+  onTogglePageFullscreen,
+  showFullscreen = true,
+  showPictureInPicture = true,
+  fullscreenTarget,
+  fullscreenActive,
+  onToggleFullscreen,
   onCapture,
   actions,
-  label = "Player controls",
+  labels,
+  label,
+  containerRef,
   className,
 }: PlayerControlsProps) {
+  const regionLabel = label ?? labels?.region ?? "Player controls";
+  const renderPageFullscreen =
+    (showPageFullscreen ?? onTogglePageFullscreen !== undefined) &&
+    onTogglePageFullscreen !== undefined;
+
+  const leftTransport = (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <PreviousButton
+        onVideo={onVideo}
+        {...(labels?.previous === undefined ? {} : { label: labels.previous })}
+      />
+      <PlayPauseButton
+        onVideo={onVideo}
+        {...(labels?.play === undefined ? {} : { playLabel: labels.play })}
+        {...(labels?.pause === undefined ? {} : { pauseLabel: labels.pause })}
+      />
+      <NextButton
+        onVideo={onVideo}
+        {...(labels?.next === undefined ? {} : { label: labels.next })}
+      />
+      {showStop ? (
+        <StopButton
+          onVideo={onVideo}
+          {...(labels?.stop === undefined ? {} : { label: labels.stop })}
+        />
+      ) : null}
+      {showSeekButtons ? (
+        <>
+          <SeekButton
+            direction="back"
+            onVideo={onVideo}
+            {...(labels?.seekBack === undefined ? {} : { label: labels.seekBack })}
+            className="luma-extra-control hidden sm:inline-flex"
+          />
+          <SeekButton
+            direction="forward"
+            onVideo={onVideo}
+            {...(labels?.seekForward === undefined ? {} : { label: labels.seekForward })}
+            className="luma-extra-control hidden sm:inline-flex"
+          />
+        </>
+      ) : null}
+    </div>
+  );
+
+  const timeline = (
+    <MediaTimeline
+      chapters={chapters}
+      timeMode={timeMode}
+      allowLiveMark={allowLiveMark}
+      {...(onToggleTimeMode === undefined ? {} : { onToggleTimeMode })}
+      onVideo={onVideo}
+      {...(labels?.timeline === undefined ? {} : { label: labels.timeline })}
+      {...(labels?.live === undefined ? {} : { liveLabel: labels.live })}
+    />
+  );
+
+  const rightUtilities = (
+    <div className="flex shrink-0 items-center gap-0.5">
+      {actions}
+      {showVolume ? (
+        <VolumeControl
+          onVideo={onVideo}
+          {...(labels?.mute === undefined ? {} : { muteLabel: labels.mute })}
+          {...(labels?.unmute === undefined ? {} : { unmuteLabel: labels.unmute })}
+          {...(labels?.volume === undefined ? {} : { volumeLabel: labels.volume })}
+        />
+      ) : null}
+      {onCapture === undefined ? null : (
+        <ScreenshotButton
+          onCapture={onCapture}
+          onVideo={onVideo}
+          {...(labels?.screenshot === undefined ? {} : { label: labels.screenshot })}
+          {...(labels?.screenshotFailed === undefined
+            ? {}
+            : { failedMessage: labels.screenshotFailed })}
+          className="luma-extra-control"
+        />
+      )}
+      {showPictureInPicture ? (
+        <PictureInPictureButton
+          onVideo={onVideo}
+          {...(labels?.enterPip === undefined ? {} : { enterLabel: labels.enterPip })}
+          {...(labels?.exitPip === undefined ? {} : { exitLabel: labels.exitPip })}
+          className="luma-extra-control hidden md:inline-flex"
+        />
+      ) : null}
+      {renderPageFullscreen ? (
+        <PageFullscreenButton
+          active={pageFullscreen}
+          onToggle={onTogglePageFullscreen}
+          onVideo={onVideo}
+          {...(labels?.enterPageFullscreen === undefined
+            ? {}
+            : { enterLabel: labels.enterPageFullscreen })}
+          {...(labels?.exitPageFullscreen === undefined
+            ? {}
+            : { exitLabel: labels.exitPageFullscreen })}
+          className="luma-extra-control"
+        />
+      ) : null}
+      {showFullscreen ? (
+        <FullscreenButton
+          onVideo={onVideo}
+          fullscreenTarget={fullscreenTarget}
+          {...(fullscreenActive === undefined ? {} : { fullscreenActive })}
+          {...(onToggleFullscreen === undefined ? {} : { onToggleFullscreen })}
+          {...(labels?.enterFullscreen === undefined
+            ? {}
+            : { enterLabel: labels.enterFullscreen })}
+          {...(labels?.exitFullscreen === undefined
+            ? {}
+            : { exitLabel: labels.exitFullscreen })}
+        />
+      ) : null}
+    </div>
+  );
+
   return (
     <div
+      ref={containerRef}
       data-slot="player-controls"
       data-visible={visible}
+      data-overlay={overlay ? "true" : undefined}
       role="group"
-      aria-label={label}
+      aria-label={regionLabel}
       inert={!visible}
       className={cn(
-        "relative z-10 shrink-0",
-        // The scrim rather than a solid bar: controls that sit on a black stripe
-        // read as chrome bolted to the bottom of the picture, and the picture is
-        // what the user came for. The token is contrast-checked against the
-        // controls' foreground by the tokens package.
-        "bg-(--player-control-background) text-(--player-control-foreground)",
-        "px-3 py-2",
-        // The fade, on the design system's timing so that a reduced-motion user
-        // gets the 1ms the tokens collapse it to.
-        "transition-opacity duration-(--motion-normal)",
+        "z-10 shrink-0 transition-opacity duration-(--motion-normal)",
+        overlay
+          ? "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-1.5 pb-1.5 pt-8 text-(--player-control-foreground) sm:px-4 sm:pb-3 sm:pt-12"
+          : onVideo
+            ? "relative bg-(--player-control-background) px-3 py-2 text-(--player-control-foreground)"
+            : "relative px-1 py-1 text-text",
         visible ? "opacity-100" : "pointer-events-none opacity-0",
       )}
     >
-      <div className={cn("flex items-center gap-2", className)}>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <PreviousButton />
-          <PlayPauseButton />
-          <NextButton />
-          <StopButton />
-          <SeekButton direction="back" className="luma-extra-control hidden sm:inline-flex" />
-          <SeekButton direction="forward" className="luma-extra-control hidden sm:inline-flex" />
+      {overlay ? (
+        <div
+          className={cn(
+            "flex flex-col gap-1 sm:gap-1.5",
+            visible && "pointer-events-auto",
+            className,
+          )}
+        >
+          {timeline}
+          <div data-slot="player-control-row" className="flex items-center justify-between gap-0 sm:gap-2">
+            {leftTransport}
+            {rightUtilities}
+          </div>
         </div>
-
-        <MediaTimeline chapters={chapters} />
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          {actions}
-          {showVolume ? <VolumeControl /> : null}
-          {onCapture === undefined ? null : <ScreenshotButton onCapture={onCapture} className="luma-extra-control" />}
-          <PictureInPictureButton className="luma-extra-control hidden md:inline-flex" />
-          <FullscreenButton />
+      ) : (
+        <div className={cn("flex items-center gap-2", className)}>
+          {leftTransport}
+          {timeline}
+          {rightUtilities}
         </div>
-      </div>
+      )}
     </div>
   );
 }

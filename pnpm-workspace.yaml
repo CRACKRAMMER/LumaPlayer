@@ -58,18 +58,18 @@ catalog:
   zustand: ^5.0.15
 
   # --- tauri ---
-  "@tauri-apps/api": ^2.11.1
-  "@tauri-apps/cli": ^2.11.4
-  "@tauri-apps/plugin-dialog": ^2.7.3
-  "@tauri-apps/plugin-fs": ^2.5.2
-  "@tauri-apps/plugin-os": ^2.3.2
+  "@tauri-apps/api": ^2.13.0
+  "@tauri-apps/cli": ^2.13.1
+  "@tauri-apps/plugin-dialog": ^2.9.0
+  "@tauri-apps/plugin-fs": ^2.8.0
+  "@tauri-apps/plugin-os": ^2.4.0
 
   # --- tooling ---
   typescript: ^7.0.2
-  vite: ^8.3.0
+  vite: ^8.4.6
   "@vitejs/plugin-react": ^6.1.1
-  vitest: ^5.0.0
-  "@vitest/coverage-v8": ^5.0.0
+  vitest: ^5.1.2
+  "@vitest/coverage-v8": ^5.1.2
   jsdom: ^30.0.1
   # jsdom has no IndexedDB, and the web library repository is built on it. The
   # in-memory implementation is a real IndexedDB — same transaction semantics,
@@ -81,7 +81,7 @@ catalog:
   "@testing-library/user-event": ^14.6.7
   "@testing-library/dom": ^10.4.1
   "@testing-library/jest-dom": ^7.0.1
-  "@playwright/test": ^1.63.0
+  "@playwright/test": ^1.66.1
   # ESLint's TypeScript parser chain. Babel rather than typescript-eslint
   # because TypeScript 7 is the native port and ships no compiler API for the
   # parser to drive; see docs/DEVELOPMENT.md.
@@ -94,3 +94,7 @@ minimumReleaseAgeExclude:
 onlyBuiltDependencies:
   - esbuild
   - "@tailwindcss/oxide"
+
+# ESLint still requests minimatch 10. Use the patched matcher until its range catches up.
+overrides:
+  "minimatch@10": "^11.0.8"

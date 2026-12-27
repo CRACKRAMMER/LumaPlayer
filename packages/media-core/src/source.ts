@@ -219,8 +219,22 @@ const ALLOWED_URL_SCHEMES = new Set(["http:", "https:"]);
  * carry no scheme and resolve against the application's own origin.
  */
 export function isAllowedMediaUrl(url: string): boolean {
-  const scheme = schemeOf(url.trim());
-  return scheme === undefined || ALLOWED_URL_SCHEMES.has(scheme);
+  const trimmed = url.trim();
+  if (trimmed === "" || /^[/\\]{2}/.test(trimmed)) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+  const scheme = schemeOf(trimmed);
+  if (scheme !== undefined) {
+    if (!ALLOWED_URL_SCHEMES.has(scheme)) return false;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.username !== "" || parsed.password !== "") return false;
+      return ALLOWED_URL_SCHEMES.has(parsed.protocol) && parsed.hostname !== "";
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -235,22 +249,45 @@ export function isAllowedMediaUrl(url: string): boolean {
  * input, and both want to be loud rather than to become a fetch.
  */
 export function urlSource(url: string, init: SourceInit): UrlSource {
-  const scheme = schemeOf(url.trim());
+  const trimmed = url.trim();
+  // eslint-disable-next-line no-control-regex
+  if (trimmed === "" || /^[/\\]{2}/.test(trimmed) || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    throw unsupportedFormatError("Luma cannot open an empty or invalid link.");
+  }
+
+  const scheme = schemeOf(trimmed);
   if (scheme !== undefined && !ALLOWED_URL_SCHEMES.has(scheme)) {
     throw unsupportedFormatError(`Luma cannot open ${scheme} links.`, { scheme });
   }
 
-  const stream = inferStreamKind(url);
-  const displayName = init.displayName ?? displayNameFromUrl(url);
+  let parsed: URL;
+  try {
+    parsed = scheme !== undefined ? new URL(trimmed) : new URL(trimmed, "http://localhost");
+  } catch {
+    throw unsupportedFormatError("Luma cannot open a malformed link.");
+  }
+
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw unsupportedFormatError("Luma cannot open links carrying embedded credentials.");
+  }
+
+  if (!ALLOWED_URL_SCHEMES.has(parsed.protocol) || (scheme !== undefined && parsed.hostname === "")) {
+    throw unsupportedFormatError(`Luma cannot open ${parsed.protocol} links.`, {
+      scheme: parsed.protocol,
+    });
+  }
+
+  const stream = inferStreamKind(trimmed);
+  const displayName = init.displayName ?? displayNameFromUrl(trimmed);
 
   return {
     kind: "url",
-    scheme: scheme === "https:" ? "https" : "http",
-    url,
+    scheme: parsed.protocol === "https:" ? "https" : "http",
+    url: trimmed,
     origin: init.origin,
-    id: `url:${contentId(url)}`,
+    id: `url:${contentId(trimmed)}`,
     displayName,
-    extension: extensionOf(new URL(url, "http://localhost").pathname),
+    extension: extensionOf(parsed.pathname),
     ...(stream === undefined ? {} : { stream }),
     ...(init.mimeType === undefined ? {} : { mimeType: init.mimeType }),
     ...(init.size === undefined ? {} : { size: init.size }),
@@ -285,7 +322,7 @@ export function blobSource(blob: Blob, init: SourceInit): BlobSource {
 
 export function fileHandleSource(
   handle: FileSystemFileHandleLike,
-  init: SourceInit,
+  init: SourceInit & { readonly id?: string },
 ): FileHandleSource {
   return {
     kind: "handle",
@@ -293,7 +330,7 @@ export function fileHandleSource(
     handle,
     name: handle.name,
     origin: init.origin,
-    id: `handle:${contentId(handle.name)}`,
+    id: init.id ?? `handle:${contentId(handle.name)}`,
     displayName: init.displayName ?? handle.name,
     extension: extensionOf(handle.name),
     ...(init.size === undefined ? {} : { size: init.size }),
@@ -472,10 +509,16 @@ function displayNameFromUrl(url: string): string {
   try {
     const parsed = new URL(url, "http://localhost");
     const tail = parsed.pathname.split("/").filter(Boolean).pop();
-    if (tail) return decodeURIComponent(tail);
-    return parsed.hostname || url;
+    if (tail) {
+      try {
+        return decodeURIComponent(tail);
+      } catch {
+        return tail;
+      }
+    }
+    return parsed.hostname || "Stream";
   } catch {
-    return url;
+    return "Stream";
   }
 }
 

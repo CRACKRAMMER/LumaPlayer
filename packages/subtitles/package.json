@@ -1,6 +1,6 @@
 {
   "name": "@luma/subtitles",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Standalone subtitle engine: SRT, WebVTT, ASS/SSA and LRC parsing, cue timeline, delay, styling, dual-subtitle composition and safe rendering.",
   "license": "MIT",
   "type": "module",

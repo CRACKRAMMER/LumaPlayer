@@ -467,6 +467,16 @@ describe("sanitizeSubtitleText — hostile input", () => {
     expect(sanitizeSubtitleText("{\\fnVerdana}x", { dialect: "ass" }).segments).toEqual([
       { type: "font", family: "Verdana", children: [{ type: "text", value: "x" }] },
     ]);
+    expect(sanitizeSubtitleText("{\\fnNoto Sans}x", { dialect: "ass" }).segments).toEqual([
+      { type: "font", family: "Noto Sans", children: [{ type: "text", value: "x" }] },
+    ]);
+    expect(sanitizeSubtitleText("{\\fs-5}x", { dialect: "ass" }).segments).toEqual([
+      { type: "text", value: "x" },
+    ]);
+    expect(sanitizeSubtitleText("<v Speaker>hi</v> after", { dialect: "vtt" }).segments).toEqual([
+      { type: "voice", name: "Speaker", children: [{ type: "text", value: "hi" }] },
+      { type: "text", value: " after" },
+    ]);
     expect(sanitizeSubtitleText("{\\fscx150}x", { dialect: "ass" }).ignoredTagCount).toBe(1);
     expect(sanitizeSubtitleText("{\\nonsense}x", { dialect: "ass" }).directives).toEqual([
       { kind: "unsupported", name: "nonsense" },

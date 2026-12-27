@@ -1,18 +1,19 @@
-[data-slot="player-screen"] [data-pd-media] {
-  --pd-media-accent: #bba2ff;
-  --pd-media-on-accent: #22183c;
-}
-
 [data-slot="player-screen"] [data-slot="player-surface"] {
   position: relative;
   container-type: size;
   overflow: hidden;
 }
 
-[data-fit="cover"] [data-slot="player-surface"] video {
+[data-fit="cover"] [data-slot="player-surface"] video,
+[data-fit="cover"] [data-slot="player-surface"] img {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
 }
-[data-fit="fill"] [data-slot="player-surface"] video {
+[data-fit="fill"] [data-slot="player-surface"] video,
+[data-fit="fill"] [data-slot="player-surface"] img {
+  width: 100%;
+  height: 100%;
   object-fit: fill;
 }
 
@@ -34,18 +35,148 @@
   transform: translate(-50%, -50%) rotate(var(--luma-turn));
 }
 
-/* Leave room for transport and fullscreen even on small touch screens. */
-@container (max-width: 23rem) {
-  [data-slot="player-screen"] [data-pd-media] [data-slot="media-volume"] input {
-    display: none;
+/* Native raster image viewer transforms (zoom, pan, rotation). */
+[data-image-mode="true"] [data-slot="player-surface"] img {
+  transform: translate3d(var(--luma-img-tx, 0px), var(--luma-img-ty, 0px), 0)
+    scale(var(--luma-img-scale, 1))
+    rotate(var(--luma-img-rot, 0deg));
+  transform-origin: center center;
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
+  will-change: transform;
+}
+[data-image-mode="true"][data-image-dragging="true"] [data-slot="player-surface"] img {
+  transition: none;
+}
+[data-image-mode="true"][data-image-zoomed="true"] [data-slot="player-viewport"] {
+  cursor: grab;
+}
+[data-image-mode="true"][data-image-dragging="true"] [data-slot="player-viewport"] {
+  cursor: grabbing;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-image-mode="true"] [data-slot="player-surface"] img {
+    transition: none;
   }
 }
-@container (max-width: 19.5rem) {
-  [data-slot="player-screen"] [data-pd-media] [data-slot="media-actions"] {
-    justify-content: center;
-    gap: 1px;
+
+/* Native libmpv OpenGL surface cutout: keep only the stage container chain
+   transparent so GtkGLArea renders directly underneath React HUD, dual
+   subtitles, popovers, drawers, and context menus. */
+html[data-native-video="true"],
+html[data-native-video="true"] body,
+html[data-native-video="true"] #root,
+html[data-native-video="true"] [data-slot="app-shell"],
+html[data-native-video="true"] #luma-main,
+html[data-native-video="true"] [data-slot="player-screen"],
+html[data-native-video="true"] [data-slot="player-layout"],
+html[data-native-video="true"] [data-slot="player-root"],
+html[data-native-video="true"] [data-slot="player-viewport"],
+html[data-native-video="true"] [data-slot="player-surface"] {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+html[data-native-video="true"] [data-slot="sidebar"] {
+  background-color: var(--color-surface);
+}
+
+/* The scroll owner includes the queue so short and zoomed displays can reach
+   the tabs without clipping the stage or squeezing the transport. */
+@media (max-width: 700px), (orientation: portrait) and (max-width: 900px) {
+  [data-slot="player-screen"][data-page-fullscreen="false"]:not(:has(:fullscreen)) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
-  [data-slot="player-screen"] [data-pd-media] [data-slot="media-actions"] > span:empty {
+
+  [data-slot="player-screen"] .luma-player-layout[data-page-fullscreen="false"]:not(:fullscreen) {
+    flex: none;
+  }
+
+  .luma-player-layout__secondary {
+    flex-shrink: 0;
+  }
+}
+
+[data-slot="portrait-controls"] {
+  width: min(100%, 36rem);
+  margin-inline: auto;
+}
+
+[data-slot="portrait-tools"] > div {
+  display: contents;
+}
+
+[data-slot="portrait-tools"] button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border-radius: 9999px;
+  color: var(--color-text);
+}
+
+[data-slot="portrait-tools"] button:is([data-state="open"], :hover) {
+  background-color: var(--color-surface-hover);
+  color: var(--color-accent);
+}
+
+[data-portrait="true"] .luma-player-layout[data-audio-only="true"] [data-slot="player-root"] {
+  width: min(100%, 40dvh, 22rem);
+  margin-inline: auto;
+}
+
+/* On taller phones share the free space above and below the picture. With
+   the companion panel open, start at the top and let the stack scroll. */
+[data-portrait="true"] .luma-player-layout[data-secondary="false"] {
+  margin-block: auto;
+  padding-bottom: min(5dvh, 2.5rem);
+}
+
+[data-portrait="true"] [data-slot="portrait-controls"] {
+  gap: clamp(0.75rem, 2.4dvh, 1.5rem);
+}
+
+[data-portrait="true"] [data-slot="portrait-tools"] button svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  [data-slot="app-shell"]:has([data-slot="player-screen"] [data-slot="player-root"])
+    #luma-main ~ nav[aria-label],
+  [data-slot="app-shell"]:has([data-slot="player-screen"] [data-slot="player-root"])
+    header:has(+ #luma-main) {
     display: none;
+  }
+
+  [data-slot="player-screen"] .luma-player-layout[data-page-fullscreen="false"]:not(:fullscreen) {
+    min-height: 0;
+    height: 100%;
+  }
+
+  [data-slot="player-screen"] .luma-player-layout .luma-player-layout__media {
+    height: 100%;
+  }
+
+  [data-slot="player-screen"] .luma-player-layout .luma-player-layout__media [data-slot="player-root"] {
+    height: 100%;
+    max-height: none;
+    aspect-ratio: auto;
+  }
+}
+
+/* Fullscreen touch controls share one row. Preserve room for the timeline
+   and the exit button on small screens and enlarge hit areas where they fit. */
+@media (pointer: coarse) {
+  @container (min-width: 43rem) {
+    [data-slot="player-controls"][data-overlay="true"] button {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
+  }
+
+  @container (min-width: 26rem) and (max-width: 42.99rem) {
+    [data-slot="player-controls"][data-overlay="true"] button {
+      min-width: 2.5rem;
+      min-height: 2.5rem;
+    }
   }
 }

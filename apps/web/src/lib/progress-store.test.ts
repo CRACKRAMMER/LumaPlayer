@@ -86,14 +86,15 @@ describe("createLibraryProgressStore", () => {
     });
 
     it("does not send a duration, and that is what makes a short item resume", async () => {
-      // The case the two rules disagree about. 80 seconds of a 100-second clip
-      // is 80% — an offer, by the library's threshold — and 20 seconds from the
-      // end, which the player's tail rule refuses. Without the omission the
-      // grid would say "Resume from 1:20" and the player would start over.
-      const { store } = build([row({ mediaId: "file:1", position: 80, duration: 100 })]);
+      // The case the two rules disagree about. 91 seconds of a 100-second clip
+      // is 91% — below the library's 95% completion threshold, so the library
+      // offers resume — while 9 seconds remaining is inside player-core's 10%
+      // proportional tail window (10s). Omitting duration on read keeps the
+      // library card and the player controller in agreement.
+      const { store } = build([row({ mediaId: "file:1", position: 91, duration: 100 })]);
 
       const progress = await store.get("file:1");
-      expect(progress?.position).toBe(80);
+      expect(progress?.position).toBe(91);
       expect(progress).not.toHaveProperty("duration");
 
       // What makes the omission load-bearing rather than cosmetic: the same
@@ -104,7 +105,7 @@ describe("createLibraryProgressStore", () => {
       });
       expect(resume.decideResume(progress, progress?.duration)).toEqual({
         kind: "resume",
-        position: 80,
+        position: 91,
       });
     });
 

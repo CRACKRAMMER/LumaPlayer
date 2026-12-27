@@ -36,7 +36,7 @@ export function desktopCapabilities(facts: DesktopCapabilityFacts): PlatformCapa
     nativeDialogs: true,
 
     // `commands::system::reveal_in_file_manager`, which passes the path to
-    // `tauri_plugin_opener`'s `reveal_item_in_dir`.
+    // a native file manager after checking its grant.
     revealInFolder: true,
 
     // **Not implemented.** Tauri's notification plugin is not a dependency of
@@ -65,16 +65,8 @@ export function desktopCapabilities(facts: DesktopCapabilityFacts): PlatformCapa
     // defect. See `launch.subscribe` for what the absence costs.
     singleInstance: false,
 
-    // **False, and deliberately so.** This field is not "is this a desktop" — it
-    // is "does the shell fetch URLs on the app's behalf", and the answer decides
-    // whether § 67's SSRF question lands on Rust. Here it does not: remote media
-    // is loaded by the WebView straight from the network, and the `luma://`
-    // handler serves local files from a registry of paths the user granted, so
-    // there is no outbound request Luma makes that it was asked to make by a
-    // document rather than by the user. The day a proxy exists — a localhost
-    // server for a codec the WebView cannot decode (§ 十四) — this must become
-    // `true` in the same commit, or the SSRF review will be done on the wrong
-    // side of the boundary.
+    // Native decoders and WebView fetch directly. The authenticated
+    // loopback server serves registered local files only.
     proxiedNetwork: false,
 
     probeEngine: facts.probeEngine,

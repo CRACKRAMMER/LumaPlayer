@@ -127,7 +127,19 @@ export function classifyExternalLocation(value: string): ParsedLocation | undefi
     return isAbsolutePathShape(trimmed) ? { kind: "path", location: trimmed } : undefined;
   }
 
-  if (scheme === FILE_SCHEME) return { kind: "path", location: trimmed };
+  if (scheme === FILE_SCHEME) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== FILE_SCHEME) return undefined;
+      if (parsed.username !== "" || parsed.password !== "") return undefined;
+      if (parsed.hostname !== "" && parsed.hostname.toLowerCase() !== "localhost") {
+        return undefined;
+      }
+      return { kind: "path", location: trimmed };
+    } catch {
+      return undefined;
+    }
+  }
 
   try {
     assertExternalLink(trimmed, "The link");

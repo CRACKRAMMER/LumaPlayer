@@ -52,6 +52,7 @@
  * round trip per file, not a read of the file.
  */
 
+import { MediaError } from "@luma/media-core";
 import { CancelledError } from "@luma/shared";
 import type { EnumeratorPort, ScannedFile } from "@luma/library-core";
 import { libraryKindOf } from "../internal/media-kind";
@@ -91,6 +92,7 @@ export class WebDirectoryEnumerator implements EnumeratorPort {
   }
 
   private async *walkRoot(root: string, signal: AbortSignal): AsyncGenerator<ScannedFile> {
+    await this.roots.ready();
     const handle = this.roots.rootFor(root);
     if (handle === undefined) {
       // Not registered means the folder was added in another session, or the
@@ -99,6 +101,21 @@ export class WebDirectoryEnumerator implements EnumeratorPort {
       throw new SecurityRefusal(
         "malformed",
         "This library folder is not available in this session; add it again to scan it.",
+      );
+    }
+
+    const access = await this.roots.permissionState(root);
+    if (access === "prompt" || access === "denied") {
+      throw new MediaError(
+        "permission",
+        "Folder read permission needs to be granted again before scanning.",
+        {
+          details: {
+            reason:
+              access === "prompt" ? "folder-permission-prompt" : "folder-permission-denied",
+            location: root,
+          },
+        },
       );
     }
 

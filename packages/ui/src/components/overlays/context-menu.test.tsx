@@ -1,7 +1,9 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -95,5 +97,92 @@ describe("ContextMenu", () => {
 
     expect(onAdd).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+  });
+
+  it("portals into an explicit fullscreen container when provided", async () => {
+    const host = document.createElement("div");
+    host.setAttribute("data-testid", "fs-host");
+    document.body.appendChild(host);
+
+    try {
+      render(
+        <ContextMenu>
+          <ContextMenuTrigger>
+            <span>Stage surface</span>
+          </ContextMenuTrigger>
+          <ContextMenuContent container={host}>
+            <ContextMenuItem>Page fullscreen</ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>,
+      );
+
+      await rightClick(screen.getByText("Stage surface"));
+      const menu = screen.getByRole("menu");
+      expect(host.contains(menu)).toBe(true);
+    } finally {
+      host.remove();
+    }
+  });
+
+  it("stops contextmenu bubbling so nested triggers open only the innermost menu", async () => {
+    render(
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <div>
+            <span>Outer blank area</span>
+            <ContextMenu>
+              <ContextMenuTrigger asChild>
+                <div>Inner card item</div>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuItem>Card action</ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem>Screen action</ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>,
+    );
+
+    await rightClick(screen.getByText("Inner card item"));
+    expect(screen.getAllByRole("menu")).toHaveLength(1);
+    expect(screen.getByRole("menuitem", { name: "Card action" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Screen action" })).not.toBeInTheDocument();
+  });
+
+  it("never leaves body pointer-events or aria-hidden locked after opening a Dialog from a menu item", async () => {
+    function MenuToDialog() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <ContextMenu>
+            <ContextMenuTrigger asChild>
+              <div>Trigger area</div>
+            </ContextMenuTrigger>
+            <ContextMenuContent>
+              <ContextMenuItem onSelect={() => setOpen(true)}>Open dialog</ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent>
+              <DialogTitle>Modal title</DialogTitle>
+              <DialogDescription>Modal body</DialogDescription>
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+
+    render(<MenuToDialog />);
+    await rightClick(screen.getByText("Trigger area"));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Open dialog" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(document.body.style.pointerEvents).toBe("");
+    expect(screen.getByText("Trigger area")).toBeVisible();
   });
 });

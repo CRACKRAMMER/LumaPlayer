@@ -31,7 +31,6 @@ export type SrtParseOptions = SubtitleParseOptions;
 
 /** `HH:MM:SS,mmm`, `MM:SS,mmm`, or either with a period. */
 const TIMESTAMP = /^(?:(\d{1,4}):)?([0-5]?\d):([0-5]?\d)(?:[,.](\d{1,3}))?$/;
-const ARROW_LINE = /^(.*?)\s*-{2,3}>\s*(\S*)\s*(.*)$/;
 const CUE_NUMBER = /^\d{1,9}$/;
 
 /**
@@ -66,6 +65,10 @@ export function parseSrt(content: string, options: SrtParseOptions = {}): Subtit
   const warnings: SubtitleParseWarning[] = [];
   const lines = splitSourceLines(content);
   const maxCues = options.limits?.maxCues ?? 20_000;
+  const maxWarnings = options.limits?.maxWarnings ?? 200;
+  const pushWarning = (warning: SubtitleParseWarning): void => {
+    if (warnings.length < maxWarnings) warnings.push(warning);
+  };
 
   const cues: Cue[] = [];
   let truncated = false;
@@ -95,7 +98,7 @@ export function parseSrt(content: string, options: SrtParseOptions = {}): Subtit
     const arrowLine = lines[cursor];
     const parsed = arrowLine === undefined ? undefined : parseArrowLine(arrowLine);
     if (!parsed) {
-      warnings.push({
+      pushWarning({
         code: "malformed-cue",
         message: "Skipped a block that does not begin with a timecode",
         line: startLine + 1,
@@ -107,14 +110,14 @@ export function parseSrt(content: string, options: SrtParseOptions = {}): Subtit
 
     const textBlock = collectText(lines, cursor + 1);
     if (parsed.reversed) {
-      warnings.push({
+      pushWarning({
         code: "reversed-timestamps",
         message: "Cue ends before it starts; the timestamps were swapped",
         line: cursor + 1,
       });
     }
     if (parsed.end <= parsed.start) {
-      warnings.push({
+      pushWarning({
         code: "zero-duration",
         message: "Cue has no duration and will never be displayed",
         line: cursor + 1,
@@ -168,16 +171,24 @@ interface ArrowLine {
 }
 
 function parseArrowLine(line: string): ArrowLine | undefined {
-  const match = ARROW_LINE.exec(line.trim());
-  if (!match) return undefined;
+  const trimmed = line.trim();
+  let arrowIndex = trimmed.indexOf("--->");
+  let arrowLength = 4;
+  if (arrowIndex === -1) {
+    arrowIndex = trimmed.indexOf("-->");
+    arrowLength = 3;
+  }
+  if (arrowIndex === -1) return undefined;
 
-  const start = parseSrtTimestamp(match[1] ?? "");
-  const end = parseSrtTimestamp(match[2] ?? "");
+  const left = trimmed.slice(0, arrowIndex).trim();
+  const right = trimmed.slice(arrowIndex + arrowLength).trim();
+  const firstSpace = right.search(/\s/);
+  const endToken = firstSpace === -1 ? right : right.slice(0, firstSpace);
+
+  const start = parseSrtTimestamp(left);
+  const end = parseSrtTimestamp(endToken);
   if (start === undefined || end === undefined) return undefined;
 
-  // A cue whose times run backwards is a typo in the file, not a cue with no
-  // duration: swapping them recovers the subtitle, while clamping the end to
-  // the start would leave it invisible.
   return { start: Math.min(start, end), end: Math.max(start, end), reversed: end < start };
 }
 

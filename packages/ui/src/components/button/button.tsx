@@ -34,7 +34,8 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         /** One per screen. The action the user came here to take. */
-        primary: "bg-accent text-accent-foreground hover:bg-accent/90 active:bg-accent/80",
+        primary:
+          "bg-accent-solid text-accent-solid-foreground hover:bg-accent-solid/90 active:bg-accent-solid/80",
         /** The default: a bordered surface that reads as raised, not shouting. */
         secondary:
           "border border-border bg-surface-elevated text-text hover:bg-surface hover:text-text",

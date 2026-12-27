@@ -196,4 +196,30 @@ describe("parseVtt", () => {
     expect(document.cues[0]?.text).toBe("boldok");
     expect(document.cues[0]?.rawText).toBe("<b>bold</b><script>alert(1)</script>ok");
   });
+
+  it("drops CSS background shorthand and image-set/var/attr functions from STYLE blocks", () => {
+    const document = parseVtt(
+      [
+        "WEBVTT",
+        "",
+        "STYLE",
+        "::cue { background: image-set(url(https://evil.example/a) 1x); color: var(--x); background-color: #112233 }",
+        "::cue(.hi) { color: #ffee00 }",
+        "",
+        "00:00:01.000 --> 00:00:02.000",
+        "styled",
+      ].join("\n"),
+    );
+
+    expect(document.styleSheets).toEqual([
+      { declarations: { "background-color": "#112233" } },
+      { className: "hi", declarations: { color: "#ffee00" } },
+    ]);
+  });
+
+  it("bounds warnings and handles malformed timing lines linearly", () => {
+    const junk = Array.from({ length: 300 }, (_, i) => `junk-${i}`).join("\n\n");
+    const document = parseVtt(`WEBVTT\n\n${junk}\n\n${" ".repeat(5000)}--> 00:00:02.000\nok\n`);
+    expect(document.warnings.length).toBeLessThanOrEqual(202);
+  });
 });

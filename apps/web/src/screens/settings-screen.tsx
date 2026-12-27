@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   DEFAULT_LIBRARY_SETTINGS,
@@ -6,16 +6,48 @@ import {
   type LibraryFolder,
   type LibrarySettings,
 } from "@luma/library-core";
-import { PlaybackDiagnostics } from "../components/playback-diagnostics";
-import type { PlatformDiagnostics } from "@luma/platform";
+import type { FolderAccessState, PlatformDiagnostics } from "@luma/platform";
 import type { ResolvedTheme, ThemeMode } from "@luma/tokens";
-import { Button, Slider, Switch, useToast } from "@luma/ui";
+import {
+  Button,
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+  Slider,
+  Switch,
+  useToast,
+} from "@luma/ui";
 
-import { CopyIcon, FolderPlusIcon, RefreshIcon, TrashIcon } from "../components/icons";
+import { ConfirmDialog } from "../components/confirm-dialog";
+import {
+  AlertTriangleIcon,
+  CheckCircleIcon,
+  CopyIcon,
+  FolderPlusIcon,
+  RefreshIcon,
+  TrashIcon,
+} from "../components/icons";
+import { PlaybackDiagnostics } from "../components/playback-diagnostics";
 import { ThemePicker } from "../components/theme-picker";
-import { scanLibraryFolders } from "../lib/use-library";
+import {
+  readAutoConvertPreference,
+  readDesktopEnginePreference,
+  readHwdecPreference,
+  writeAutoConvertPreference,
+  writeDesktopEnginePreference,
+  writeHwdecPreference,
+  type DesktopEnginePreference,
+} from "../lib/desktop-preferences";
 import { useI18n } from "../lib/i18n";
 import type { LumaSession } from "../lib/session";
+import { scanLibraryFolders } from "../lib/use-library";
 
 export interface SettingsScreenProps {
   readonly session: LumaSession;
@@ -25,6 +57,9 @@ export interface SettingsScreenProps {
   readonly themeMode: ThemeMode;
   readonly resolvedTheme: ResolvedTheme;
   readonly onThemeModeChange: (mode: ThemeMode) => void;
+  readonly onFoldersChanged?: () => void;
+  readonly onShowShortcuts?: () => void;
+  readonly onBackToLibrary?: () => void;
 }
 
 export function SettingsScreen({
@@ -35,35 +70,100 @@ export function SettingsScreen({
   onTogglePin,
   resolvedTheme,
   onThemeModeChange,
+  onFoldersChanged,
+  onShowShortcuts,
+  onBackToLibrary,
 }: SettingsScreenProps) {
   const { locale, setLocale, t } = useI18n();
-
   const { toast } = useToast();
+
   const [settings, setSettings] = useState<LibrarySettings>(DEFAULT_LIBRARY_SETTINGS);
+  const [completionDraft, setCompletionDraft] = useState<number | null>(null);
+  const [nearStartDraft, setNearStartDraft] = useState<number | null>(null);
   const [repaired, setRepaired] = useState<readonly string[]>([]);
   const [folders, setFolders] = useState<readonly LibraryFolder[]>([]);
+  const [folderAccess, setFolderAccess] = useState<ReadonlyMap<string, FolderAccessState>>(
+    () => new Map(),
+  );
+  const [persistGrants, setPersistGrants] = useState<boolean>();
+  const [savingGrants, setSavingGrants] = useState(false);
+  const grantRevision = useRef(0);
   const [diagnostics, setDiagnostics] = useState<PlatformDiagnostics | undefined>(undefined);
 
   const [copied, setCopied] = useState(false);
   const [scanning, setScanning] = useState(session.scanStatus.busy);
   const [scanError, setScanError] = useState<string>();
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [folderToRemove, setFolderToRemove] = useState<LibraryFolder | undefined>(undefined);
+  const [autoConvert, setAutoConvert] = useState<boolean>(readAutoConvertPreference);
+  const [desktopEngine, setDesktopEngine] = useState<DesktopEnginePreference>(
+    readDesktopEnginePreference,
+  );
+  const [hwdecEnabled, setHwdecEnabled] = useState<boolean>(readHwdecPreference);
+  const [savingHwdec, setSavingHwdec] = useState(false);
+  const isDesktop = session.platform.kind === "desktop";
+  const mpvAvailability = session.platform.mpv?.availability;
+  const hasNativeMpv =
+    isDesktop &&
+    (diagnostics?.nativeEngine?.available ?? mpvAvailability?.available ?? false);
+  const hasDesktopFfmpeg =
+    isDesktop && session.platform.mediaTools.available.includes("ffmpeg");
+  const supportsPersistGrants = session.platform.localFolders?.setPersistEnabled !== undefined;
+
+  const mounted = useRef(true);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const patchChain = useRef(Promise.resolve());
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (copiedTimer.current !== undefined) clearTimeout(copiedTimer.current);
+    };
+  }, []);
+
   useEffect(
     () => session.scanStatus.subscribe(() => setScanning(session.scanStatus.busy)),
     [session.scanStatus],
   );
-  const [confirmClear, setConfirmClear] = useState(false);
 
   const loadAll = useCallback(async (): Promise<void> => {
-    const [report, nextFolders, diag] = await Promise.all([
-      session.library.settingsWithReport(),
-      session.library.folders(),
-      session.platform.diagnostics(),
-    ]);
-    setSettings(report.settings);
-    setRepaired(report.repaired);
-    setFolders(nextFolders);
-    setDiagnostics(diag);
-  }, [session.library, session.platform]);
+    try {
+      const revision = grantRevision.current;
+      const [report, nextFolders, diag, persistEnabled] = await Promise.all([
+        session.library.settingsWithReport(),
+        session.library.folders(),
+        session.platform.diagnostics(),
+        session.platform.localFolders?.persistEnabled?.().catch(() => undefined) ?? Promise.resolve(true),
+      ]);
+      if (!mounted.current) return;
+
+      const accessEntries =
+        session.platform.localFolders !== undefined && nextFolders.length > 0
+          ? await Promise.all(
+              nextFolders.map(
+                async (folder) =>
+                  [folder.id, await session.platform.localFolders!.accessState(folder.path)] as const,
+              ),
+            )
+          : [];
+      if (!mounted.current) return;
+
+      setSettings(report.settings);
+      setRepaired(report.repaired);
+      setFolders(nextFolders);
+      setFolderAccess(new Map(accessEntries));
+      if (revision === grantRevision.current) setPersistGrants(persistEnabled);
+      setDiagnostics(diag);
+    } catch {
+      if (mounted.current) {
+        toast({
+          title: locale === "zh-CN" ? "无法读取设置" : "Could not load settings",
+          variant: "danger",
+        });
+      }
+    }
+  }, [session.library, session.platform, locale, toast]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- awaits repository & diagnostics reads
@@ -74,16 +174,56 @@ export function SettingsScreen({
     setScanError(undefined);
     try {
       await action();
+      onFoldersChanged?.();
     } catch (reason) {
-      setScanError(reason instanceof Error ? reason.message : t.library.rescanAll);
+      if (mounted.current) {
+        setScanError(reason instanceof Error ? reason.message : t.library.rescanAll);
+      }
     } finally {
       await loadAll();
     }
   };
 
-  const patchSettings = async (patch: Record<string, unknown>): Promise<void> => {
-    const next = await session.library.updateSettings(patch);
-    setSettings(next);
+  const patchSettings = useCallback(
+    (patch: Record<string, unknown>): Promise<void> => {
+      const nextWrite = patchChain.current
+        .catch(() => {})
+        .then(async () => {
+          const next = await session.library.updateSettings(patch);
+          if (mounted.current) setSettings(next);
+        })
+        .catch(() => {
+          if (mounted.current) {
+            toast({
+              title: locale === "zh-CN" ? "设置保存失败" : "Could not save settings",
+              variant: "danger",
+            });
+          }
+        });
+      patchChain.current = nextWrite;
+      return nextWrite;
+    },
+    [session.library, locale, toast],
+  );
+
+  const handleTogglePersistGrants = async (enabled: boolean): Promise<void> => {
+    const setter = session.platform.localFolders?.setPersistEnabled;
+    if (setter === undefined || savingGrants) return;
+    setSavingGrants(true);
+    grantRevision.current += 1;
+    try {
+      const saved = await setter(enabled);
+      if (saved !== enabled) throw new Error("Grant setting was not saved.");
+      setPersistGrants(saved);
+    } catch {
+      toast({
+        title: locale === "zh-CN" ? "无法更新权限持久化设置" : "Could not update grant persistence",
+        variant: "danger",
+      });
+    } finally {
+      grantRevision.current += 1;
+      setSavingGrants(false);
+    }
   };
 
   const handleCopyJson = async (): Promise<void> => {
@@ -93,8 +233,13 @@ export function SettingsScreen({
       await navigator.clipboard.writeText(
         JSON.stringify({ ...diagnostics, playback: session.capabilities() }, null, 2),
       );
+      if (!mounted.current) return;
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copiedTimer.current !== undefined) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => {
+        copiedTimer.current = undefined;
+        if (mounted.current) setCopied(false);
+      }, 2000);
     } catch {
       toast({
         title: locale === "zh-CN" ? "无法访问剪贴板" : "Clipboard unavailable",
@@ -103,11 +248,16 @@ export function SettingsScreen({
     }
   };
 
+  const shownCompletion = completionDraft ?? Math.round(settings.completionThreshold * 100);
+  const shownNearStart = nearStartDraft ?? settings.nearStartSeconds;
+
   return (
-    <section
-      data-slot="settings-screen"
-      className="mx-auto flex w-full max-w-4xl flex-col gap-4 pb-8"
-    >
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <section
+          data-slot="settings-screen"
+          className="mx-auto flex min-h-full w-full max-w-4xl flex-col gap-4 pb-8"
+        >
       <div className="space-y-0.5">
         <h2 className="text-2xl font-semibold tracking-tight text-text">{t.settings.title}</h2>
         <p className="text-sm text-text-muted">{t.settings.subtitle}</p>
@@ -141,7 +291,7 @@ export function SettingsScreen({
               variant={locale === "en" ? "secondary" : "ghost"}
               aria-pressed={locale === "en"}
               onClick={() => setLocale("en")}
-              className="h-7 px-3 text-xs"
+              className="h-8 px-3 text-xs"
             >
               English
             </Button>
@@ -151,7 +301,7 @@ export function SettingsScreen({
               variant={locale === "zh-CN" ? "secondary" : "ghost"}
               aria-pressed={locale === "zh-CN"}
               onClick={() => setLocale("zh-CN")}
-              className="h-7 px-3 text-xs"
+              className="h-8 px-3 text-xs"
             >
               简体中文
             </Button>
@@ -220,22 +370,70 @@ export function SettingsScreen({
           </p>
         ) : (
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-background/60">
-            {folders.map((folder) => (
-              <li key={folder.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                <span className="min-w-0 truncate text-sm text-text">{folder.name}</span>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={`${t.library.removeFolder}: ${folder.name}`}
-                  disabled={scanning}
-                  onClick={() => void folderAction(() => session.library.detachFolder(folder.id))}
-                  className="text-danger"
+            {folders.map((folder) => {
+              const access = folderAccess.get(folder.id) ?? "granted";
+              return (
+                <li
+                  key={folder.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
                 >
-                  <TrashIcon className="size-4" />
-                </Button>
-              </li>
-            ))}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-medium text-text">{folder.name}</span>
+                      {access === "granted" ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-pill bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
+                          <CheckCircleIcon className="size-3" />
+                          <span>{t.settings.folderReady}</span>
+                        </span>
+                      ) : access === "prompt" ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-pill bg-warning/15 px-2 py-0.5 text-[11px] font-medium text-warning">
+                          <AlertTriangleIcon className="size-3" />
+                          <span>{t.settings.folderNeedsGrant}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-pill bg-danger/15 px-2 py-0.5 text-[11px] font-medium text-danger">
+                          <AlertTriangleIcon className="size-3" />
+                          <span>{t.settings.folderMissing}</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {access === "prompt" && session.platform.localFolders !== undefined ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={scanning}
+                        onClick={() =>
+                          void folderAction(async () => {
+                            const ok = await session.platform.localFolders!.requestAccess(
+                              folder.path,
+                            );
+                            if (ok) await scanLibraryFolders(session, folder.id);
+                            else toast({ title: t.player.folderAccessDenied, variant: "warning" });
+                          })
+                        }
+                        className="h-7 px-2.5 text-xs"
+                      >
+                        {t.library.grantAccess}
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`${t.library.removeFolder}: ${folder.name}`}
+                      disabled={scanning}
+                      onClick={() => setFolderToRemove(folder)}
+                      className="text-danger"
+                    >
+                      <TrashIcon className="size-4" />
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -251,7 +449,128 @@ export function SettingsScreen({
           />
         </label>
 
-        <label className="flex flex-wrap items-center justify-between gap-2 text-sm text-text">
+        {supportsPersistGrants ? (
+          <label className="flex items-start justify-between gap-4 border-t border-border pt-4">
+            <span className="space-y-0.5">
+              <span className="block text-sm font-medium text-text">
+                {t.settings.persistGrantsLabel}
+              </span>
+              <span className="block text-xs text-text-muted">
+                {persistGrants === undefined && diagnostics !== undefined
+                  ? locale === "zh-CN" ? "无法读取文件访问设置" : "Could not read file access settings"
+                  : t.settings.persistGrantsDescription}
+              </span>
+            </span>
+            <Switch
+              checked={persistGrants ?? false}
+              disabled={savingGrants || persistGrants === undefined}
+              aria-busy={savingGrants}
+              aria-label={t.settings.persistGrantsLabel}
+              onCheckedChange={(checked) => void handleTogglePersistGrants(checked)}
+            />
+          </label>
+        ) : null}
+
+        {isDesktop ? (
+          <div className="space-y-4 border-t border-border pt-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <span className="block text-sm font-medium text-text">
+                  {t.settings.desktopEngineLabel}
+                </span>
+                <span className="block text-xs text-text-muted">
+                  {hasNativeMpv
+                    ? t.settings.desktopEngineDescription
+                    : t.settings.desktopEngineUnavailable}
+                </span>
+              </div>
+              <div className="inline-flex shrink-0 items-center rounded-lg border border-border bg-background p-0.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!hasNativeMpv}
+                  variant={desktopEngine === "mpv" && hasNativeMpv ? "secondary" : "ghost"}
+                  aria-pressed={desktopEngine === "mpv" && hasNativeMpv}
+                  onClick={() => {
+                    setDesktopEngine("mpv");
+                    writeDesktopEnginePreference("mpv");
+                  }}
+                  className="h-8 px-3 text-xs"
+                >
+                  {t.settings.desktopEngineMpv}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={desktopEngine === "webview" || !hasNativeMpv ? "secondary" : "ghost"}
+                  aria-pressed={desktopEngine === "webview" || !hasNativeMpv}
+                  onClick={() => {
+                    setDesktopEngine("webview");
+                    writeDesktopEnginePreference("webview");
+                  }}
+                  className="h-8 px-3 text-xs"
+                >
+                  {t.settings.desktopEngineWebView}
+                </Button>
+              </div>
+            </div>
+
+            {hasNativeMpv && diagnostics?.nativeEngine?.renderReady && desktopEngine === "mpv" ? (
+              <label className="flex items-start justify-between gap-4 border-t border-border/70 pt-3">
+                <span className="space-y-0.5">
+                  <span className="block text-sm font-medium text-text">
+                    {t.settings.hwdecLabel}
+                  </span>
+                  <span className="block text-xs text-text-muted">
+                    {t.settings.hwdecDescription}
+                  </span>
+                </span>
+                <Switch
+                  checked={hwdecEnabled}
+                  aria-label={t.settings.hwdecLabel}
+                  disabled={savingHwdec}
+                  onCheckedChange={(checked) => {
+                    const mpv = session.platform.mpv;
+                    if (!mpv || savingHwdec) return;
+                    setSavingHwdec(true);
+                    void mpv.setOptions({ hwdec: checked }).then(() => {
+                      setHwdecEnabled(checked);
+                      writeHwdecPreference(checked);
+                    }).catch(() => {
+                      toast({
+                        title: locale === "zh-CN" ? "无法切换硬件解码" : "Could not change hardware decoding",
+                        variant: "danger",
+                      });
+                    }).finally(() => setSavingHwdec(false));
+                  }}
+                />
+              </label>
+            ) : null}
+          </div>
+        ) : null}
+
+        {hasDesktopFfmpeg ? (
+          <label className="flex items-start justify-between gap-4 border-t border-border pt-4">
+            <span className="space-y-0.5">
+              <span className="block text-sm font-medium text-text">
+                {t.settings.autoConvertLabel}
+              </span>
+              <span className="block text-xs text-text-muted">
+                {t.settings.autoConvertDescription}
+              </span>
+            </span>
+            <Switch
+              checked={autoConvert}
+              aria-label={t.settings.autoConvertLabel}
+              onCheckedChange={(checked) => {
+                setAutoConvert(checked);
+                writeAutoConvertPreference(checked);
+              }}
+            />
+          </label>
+        ) : null}
+
+        <label className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-sm text-text">
           <span>{t.settings.historyRetentionLabel}</span>
           <input
             key={settings.historyRetention}
@@ -259,7 +578,7 @@ export function SettingsScreen({
             min={SETTINGS_LIMITS.historyRetention.min}
             max={SETTINGS_LIMITS.historyRetention.max}
             defaultValue={settings.historyRetention}
-            className="w-28 rounded-lg border border-border bg-background px-3 py-1.5 tabular-nums"
+            className="h-(--control-height-md) w-28 rounded-control border border-border-strong bg-surface-elevated px-3 text-sm tabular-nums text-text outline-none transition-colors duration-(--motion-fast) focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             onBlur={(event) => {
               const input = event.currentTarget;
               if (!input.value || !input.validity.valid)
@@ -276,17 +595,17 @@ export function SettingsScreen({
         <div className="space-y-2">
           <div className="flex items-center justify-between text-sm">
             <span className="font-medium text-text">{t.settings.completionThresholdLabel}</span>
-            <span className="font-mono text-xs text-text-muted">
-              {Math.round(settings.completionThreshold * 100)}%
-            </span>
+            <span className="font-mono text-xs text-text-muted">{shownCompletion}%</span>
           </div>
           <Slider
             aria-label={t.settings.completionThresholdLabel}
             min={50}
             max={99}
             step={1}
-            value={Math.round(settings.completionThreshold * 100)}
-            onValueChange={(pct) => {
+            value={shownCompletion}
+            onValueChange={(pct) => setCompletionDraft(pct)}
+            onValueCommit={(pct) => {
+              setCompletionDraft(null);
               void patchSettings({ completionThreshold: pct / 100 });
             }}
           />
@@ -295,15 +614,17 @@ export function SettingsScreen({
         <div className="space-y-2">
           <div className="flex items-center justify-between text-sm">
             <span className="font-medium text-text">{t.settings.nearStartLabel}</span>
-            <span className="font-mono text-xs text-text-muted">{settings.nearStartSeconds}s</span>
+            <span className="font-mono text-xs text-text-muted">{shownNearStart}s</span>
           </div>
           <Slider
             aria-label={t.settings.nearStartLabel}
             min={0}
             max={SETTINGS_LIMITS.nearStartSeconds.max}
             step={5}
-            value={settings.nearStartSeconds}
-            onValueChange={(secs) => {
+            value={shownNearStart}
+            onValueChange={(secs) => setNearStartDraft(secs)}
+            onValueCommit={(secs) => {
+              setNearStartDraft(null);
               void patchSettings({ nearStartSeconds: secs });
             }}
           />
@@ -314,26 +635,12 @@ export function SettingsScreen({
             type="button"
             size="sm"
             disabled={scanning}
-            variant={confirmClear ? "danger" : "ghost"}
-            onClick={() => {
-              if (!confirmClear) {
-                setConfirmClear(true);
-                return;
-              }
-              void session.library.clearAll().then(() => {
-                setConfirmClear(false);
-                void loadAll();
-              });
-            }}
+            variant="ghost"
+            onClick={() => setConfirmClearOpen(true)}
             className="text-danger"
           >
-            {confirmClear ? t.settings.clearAllConfirm : t.settings.clearAllData}
+            {t.settings.clearAllData}
           </Button>
-          {confirmClear ? (
-            <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>
-              {t.actions.cancel}
-            </Button>
-          ) : null}
         </div>
       </section>
 
@@ -368,8 +675,88 @@ export function SettingsScreen({
           </Button>
         </div>
 
-        {diagnostics && <PlaybackDiagnostics session={session} diagnostics={diagnostics} />}
+        {diagnostics && <PlaybackDiagnostics session={session} diagnostics={diagnostics} preference={desktopEngine} />}
       </section>
-    </section>
+
+      <ConfirmDialog
+        open={confirmClearOpen}
+        onOpenChange={setConfirmClearOpen}
+        title={t.settings.clearAllData}
+        description={t.settings.clearAllDescription}
+        confirmLabel={t.settings.clearAllConfirm}
+        destructive
+        onConfirm={async () => {
+          try {
+            await session.clearAllData();
+            onFoldersChanged?.();
+            await loadAll();
+          } catch {
+            toast({
+              title: locale === "zh-CN" ? "清空数据失败" : "Could not clear library data",
+              variant: "danger",
+            });
+          }
+        }}
+      />
+
+      {folderToRemove !== undefined ? (
+        <ConfirmDialog
+          open={folderToRemove !== undefined}
+          onOpenChange={(open) => {
+            if (!open) setFolderToRemove(undefined);
+          }}
+          title={t.library.removeFolder}
+          description={t.library.removeFolderConfirm(folderToRemove.name)}
+          confirmLabel={t.actions.remove}
+          destructive
+          onConfirm={async () => {
+            const target = folderToRemove;
+            setFolderToRemove(undefined);
+            await folderAction(async () => {
+              await session.platform.localFolders?.forget(target.path);
+              await session.library.detachFolder(target.id);
+            });
+          }}
+        />
+      ) : null}
+        </section>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="w-52">
+        <ContextMenuSub>
+          <ContextMenuSubTrigger>{t.contextMenu.toggleTheme}</ContextMenuSubTrigger>
+          <ContextMenuSubContent className="w-40">
+            <ContextMenuRadioGroup
+              value={themeMode}
+              onValueChange={(value) => onThemeModeChange(value as ThemeMode)}
+            >
+              <ContextMenuRadioItem value="dark">{t.theme.dark}</ContextMenuRadioItem>
+              <ContextMenuRadioItem value="light">{t.theme.light}</ContextMenuRadioItem>
+              <ContextMenuRadioItem value="system">{t.theme.system}</ContextMenuRadioItem>
+            </ContextMenuRadioGroup>
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+        <ContextMenuItem onSelect={() => setLocale(locale === "en" ? "zh-CN" : "en")}>
+          {t.commandPalette.switchLanguage}
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          disabled={diagnostics === undefined}
+          onSelect={() => {
+            void handleCopyJson();
+          }}
+        >
+          {t.actions.copyJson}
+        </ContextMenuItem>
+        {onShowShortcuts !== undefined ? (
+          <ContextMenuItem onSelect={onShowShortcuts}>{t.actions.shortcuts}</ContextMenuItem>
+        ) : null}
+        {onBackToLibrary !== undefined ? (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={onBackToLibrary}>{t.player.backToLibrary}</ContextMenuItem>
+          </>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

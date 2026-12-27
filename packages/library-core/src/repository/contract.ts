@@ -83,6 +83,13 @@ export interface LibraryRepository {
   listItems(query?: LibraryItemQuery): Promise<Page<LibraryItem>>;
 
   /**
+   * Optional fast-path reading every item (including missing) belonging to one
+   * folder in a single indexed pass, avoiding $O(N^2)$ offset pagination during
+   * scans and folder removal.
+   */
+  listItemsByFolder?(folderId: string): Promise<readonly LibraryItem[]>;
+
+  /**
    * Count matching items without materialising them.
    *
    * Separate from `listItems` because the sidebar shows a count per section and

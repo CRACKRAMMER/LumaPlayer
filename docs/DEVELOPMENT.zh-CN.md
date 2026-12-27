@@ -12,8 +12,8 @@
 pnpm install
 
 pnpm dev              # web app            → http://localhost:5173
-pnpm dev:showcase     # component workbench → http://localhost:5174
-pnpm desktop:dev      # the Tauri window   (also uses 5174 — do not run both)
+pnpm dev:showcase     # component workbench → http://localhost:5175
+pnpm desktop:dev      # the Tauri window   → http://localhost:5174
 ```
 
 `dev` 之前**没有构建步骤**。各 package 通过自己的 `exports` 映射直接导出 TypeScript 源码，Vite 直接对它做转译，所以修改 `packages/ui/src/button/button.tsx` 会立刻反映到正在运行的应用里，中间没有任何编译环节。`pnpm build` 是为了产出生产包，不属于日常开发内循环。
@@ -22,9 +22,9 @@ pnpm desktop:dev      # the Tauri window   (also uses 5174 — do not run both)
 
 | 工具           | 版本                      | 用途                                    |
 | -------------- | ------------------------- | --------------------------------------- |
-| Node           | ≥ 22（已验证 26.8.2）     | 所有操作                                |
-| pnpm           | 12.4.1                    | 工作区                                  |
-| Rust           | ≥ 1.93（已验证 1.93.1）   | `pnpm desktop:*`、`cargo test`          |
+| Node           | 22.13+ / 24 / 26+（已验证 26.8.2）     | 所有操作                                |
+| pnpm           | 12.31.0                    | 工作区                                  |
+| Rust           | ≥ 1.96（已验证 1.96.0）   | `pnpm desktop:*`、`cargo test`          |
 | ffmpeg         | ≥ 9（已验证 9.0.1）       | `pnpm fixtures`；桌面端媒体工具链       |
 | webkit2gtk-4.1 | 2.52.6                    | Linux 上的桌面端构建                    |
 
@@ -57,7 +57,7 @@ pnpm verify     # lint && typecheck && styles:check && test
 | ESLint         | 10.10.0 | flat config。                                                            |
 | Tailwind       | 4.3.3   | 既是 Vite 插件，也是一个可执行文件形式的编译器。                          |
 | Playwright     | 1.63.0  | Chromium 1243。                                                          |
-| Rust / Cargo   | 1.93.1  | Edition 2021。                                                           |
+| Rust / Cargo   | 1.96.0  | Edition 2021。                                                           |
 
 ### TypeScript 7 是一个 Go 二进制，而这有后果
 

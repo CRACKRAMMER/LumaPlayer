@@ -51,6 +51,7 @@ export type MediaJobEvent =
       readonly type: "done";
       readonly jobId: string;
       readonly mediaId: string;
+      readonly streamUrl?: string;
       readonly subject: string;
     }
   | { readonly type: "failed"; readonly jobId: string; readonly error: unknown }

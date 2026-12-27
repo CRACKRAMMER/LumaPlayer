@@ -40,5 +40,13 @@ export { App } from "./app";
 export type { AppProps } from "./app";
 export { ROOT_ELEMENT_ID, mount } from "./mount";
 export { createSession } from "./lib/session";
-export type { LumaSession, SessionOptions } from "./lib/session";
+export type {
+  ConversionManager,
+  ConversionMode,
+  ConversionOutcome,
+  ConversionState,
+  LumaSession,
+  SessionOptions,
+} from "./lib/session";
+export { createWebLocalSourceResolver } from "./lib/web-local-source";
 export { THEME_STORAGE_KEY, themeStore } from "./lib/theme-store";

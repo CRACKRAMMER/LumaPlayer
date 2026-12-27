@@ -79,22 +79,20 @@ describe("the theme boot script in index.html", () => {
   });
 });
 
-/** The boot script's source, out of the document it ships in. */
+/** The boot script's source, loaded from the external script tag in `apps/web/index.html`. */
 function extractBootScript(): string {
   const html = readFileSync(resolve(process.cwd(), "apps/web/index.html"), "utf8");
 
-  // The bare tag, not `/<script/`: the module script has a `src`, and the one
-  // being tested is the only inline script in the document.
-  const match = /<script>([\s\S]*?)<\/script>/.exec(html);
+  const match = /<script\s+src="\/(theme-boot\.js)"\s*><\/script>/.exec(html);
 
   if (match?.[1] === undefined) {
     throw new Error(
-      "apps/web/index.html has no inline script. The theme boot is what stops a " +
-        "dark-mode user seeing a white flash on every load.",
+      "apps/web/index.html must load /theme-boot.js via an external <script> tag " +
+        "so dark-mode users never see a white flash while preserving a strict script-src 'self' CSP.",
     );
   }
 
-  return match[1];
+  return readFileSync(resolve(process.cwd(), "apps/web/public", match[1]), "utf8");
 }
 
 /** Run it the way a browser would: no arguments, the real globals. */

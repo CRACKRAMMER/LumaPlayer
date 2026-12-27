@@ -27,6 +27,8 @@
 // --- The adapter contract --------------------------------------------------
 
 export type {
+  FolderAccessState,
+  LocalFolderAccessContract,
   PlatformAdapter,
   PlatformCapabilities,
   PlatformDiagnostics,
@@ -66,6 +68,17 @@ export type {
   RemuxContainer,
   TranscodePreset,
 } from "./contracts/media-tools";
+export type {
+  MpvAvailability,
+  MpvChapter,
+  MpvCommand,
+  MpvContract,
+  MpvEvent,
+  MpvLoadSource,
+  MpvSnapshot,
+  MpvTrack,
+  MpvViewport,
+} from "./contracts/mpv";
 export { isStorageError, storageUnsupported, toStorageError } from "./contracts/storage";
 export { STORAGE_FAILURE_KINDS, StorageError } from "./contracts/storage";
 export type {

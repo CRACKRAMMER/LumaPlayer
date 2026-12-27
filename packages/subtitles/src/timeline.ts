@@ -61,10 +61,17 @@ export type CueTimelineEvents = {
  * may legitimately show several lines at once — a sign and a translation, or two
  * speakers in a conversation. Returning one cue would silently drop the others.
  */
+const LONG_CUE_DURATION_SECONDS = 60;
+
 export class CueTimeline {
   private readonly cues: readonly Cue[];
   /** `maxEnd[i]` is the largest `end` among `cues[0..i]`; non-decreasing. */
   private readonly maxEnd: readonly number[];
+  /** Regular-duration cues indexed for O(log n) lookup even when ASS watermarks exist. */
+  private readonly shortCues: readonly Cue[];
+  private readonly shortMaxEnd: readonly number[];
+  /** Long-spanning cues (duration > 60s, e.g. watermarks/credits) checked separately. */
+  private readonly longCues: readonly Cue[];
   private readonly emitter = new Emitter<CueTimelineEvents>();
 
   private currentDelayMs: number;
@@ -85,14 +92,31 @@ export class CueTimeline {
 
     const maxEnd: number[] = new Array<number>(sorted.length);
     let running = Number.NEGATIVE_INFINITY;
+    const shortCues: Cue[] = [];
+    const shortMaxEnd: number[] = [];
+    const longCues: Cue[] = [];
+    let shortRunning = Number.NEGATIVE_INFINITY;
+
     for (let index = 0; index < sorted.length; index++) {
-      const end = sorted[index]?.end ?? Number.NEGATIVE_INFINITY;
+      const cue = sorted[index]!;
+      const end = cue.end;
       if (end > running) running = end;
       maxEnd[index] = running;
+
+      if (cue.end - cue.start > LONG_CUE_DURATION_SECONDS) {
+        longCues.push(cue);
+      } else {
+        shortCues.push(cue);
+        if (end > shortRunning) shortRunning = end;
+        shortMaxEnd.push(shortRunning);
+      }
     }
 
     this.cues = sorted;
     this.maxEnd = maxEnd;
+    this.shortCues = shortCues;
+    this.shortMaxEnd = shortMaxEnd;
+    this.longCues = longCues;
     this.currentDelayMs = normaliseDelay(options.delay);
   }
 
@@ -132,26 +156,72 @@ export class CueTimeline {
     const query = time - this.currentDelayMs / 1000;
     if (!Number.isFinite(query) || this.cues.length === 0) return NO_CUES;
 
-    const last = this.lastStartAtOrBefore(query);
-    if (last === -1) return NO_CUES;
-
-    // Everything after `first` is known to end at or before `query` (maxEnd is
-    // the running maximum), so the scan only walks cues that can still be open.
-    const first = this.lastMaxEndAtOrBefore(query, last);
-    if (first === last) {
-      const only = this.cues[last];
-      return only && only.end > query ? [only] : NO_CUES;
+    // Fast path when no long-spanning cues exist (99% of subtitle files).
+    if (this.longCues.length === 0) {
+      const last = this.lastStartAtOrBefore(query);
+      if (last === -1) return NO_CUES;
+      const first = this.lastMaxEndAtOrBefore(query, last);
+      if (first === last) {
+        const only = this.cues[last];
+        return only && only.end > query ? [only] : NO_CUES;
+      }
+      const found: Cue[] = [];
+      for (let index = first + 1; index <= last; index++) {
+        const cue = this.cues[index];
+        if (cue && cue.end > query) found.push(cue);
+      }
+      return found.length === 0 ? NO_CUES : found;
     }
 
-    // Walking the sorted array forwards is what makes the result document
-    // order, which the dual-subtitle merge relies on to decide which cue's
-    // style wins.
+    // Separate short cues (O(log n)) and long cues (typically 1-5 watermarks/signs)
+    // and merge in sorted document order so a 2-hour ASS watermark never degrades
+    // every animation frame to O(n).
     const found: Cue[] = [];
-    for (let index = first + 1; index <= last; index++) {
-      const cue = this.cues[index];
-      if (cue && cue.end > query) found.push(cue);
+    if (this.shortCues.length > 0) {
+      let lo = 0;
+      let hi = this.shortCues.length - 1;
+      let last = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        if ((this.shortCues[mid]?.start ?? Number.POSITIVE_INFINITY) <= query) {
+          last = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (last !== -1) {
+        let mlo = 0;
+        let mhi = last;
+        let first = -1;
+        while (mlo <= mhi) {
+          const mid = (mlo + mhi) >>> 1;
+          if ((this.shortMaxEnd[mid] ?? Number.POSITIVE_INFINITY) <= query) {
+            first = mid;
+            mlo = mid + 1;
+          } else {
+            mhi = mid - 1;
+          }
+        }
+        for (let index = first + 1; index <= last; index++) {
+          const cue = this.shortCues[index];
+          if (cue && cue.end > query) found.push(cue);
+        }
+      }
     }
-    return found.length === 0 ? NO_CUES : found;
+    let addedLong = false;
+    for (const cue of this.longCues) {
+      if (cue.start > query) break;
+      if (cue.end > query) {
+        found.push(cue);
+        addedLong = true;
+      }
+    }
+    if (found.length === 0) return NO_CUES;
+    if (addedLong && found.length > 1) {
+      found.sort((a, b) => a.start - b.start || a.end - b.end || a.index - b.index);
+    }
+    return found;
   }
 
   /**
@@ -323,6 +393,9 @@ export interface DualSubtitleOptions {
   readonly secondaryDelay?: number;
   /** Document-level style derived from the file (an ASS `Style:` line). */
   readonly documentStyle?: SubtitleStylePatch;
+  /** Layer-specific document styles; take precedence over `documentStyle`. */
+  readonly primaryDocumentStyle?: SubtitleStylePatch;
+  readonly secondaryDocumentStyle?: SubtitleStylePatch;
   readonly primaryStyle?: SubtitleStyleOverrides;
   readonly secondaryStyle?: SubtitleStyleOverrides;
   readonly includeComments?: boolean;
@@ -346,15 +419,14 @@ export class DualSubtitleTimeline {
   private readonly emitter = new Emitter<DualSubtitleEvents>();
   private readonly primaryBase: SubtitleStyle;
   private readonly secondaryBase: SubtitleStyle;
-  private readonly documentStyle: SubtitleStylePatch | undefined;
+  private readonly primaryDocumentStyle: SubtitleStylePatch | undefined;
+  private readonly secondaryDocumentStyle: SubtitleStylePatch | undefined;
   private readonly primaryOverrides: SubtitleStyleOverrides | undefined;
   private readonly secondaryOverrides: SubtitleStyleOverrides | undefined;
-  /**
-   * Resolving a style allocates; the per-frame path must not. Each side caches
-   * its last line and rebuilds it only when the cue set it derives from changes.
-   */
+  private lastTime: number | undefined;
   private primaryLine: SubtitleLine;
   private secondaryLine: SubtitleLine;
+  private currentState: DualSubtitleState;
 
   constructor(options: DualSubtitleOptions) {
     const shared: CueTimelineOptions = {
@@ -366,26 +438,32 @@ export class DualSubtitleTimeline {
     this.secondary = toTimeline(options.secondary ?? [], options.secondaryDelay, shared);
     this.primaryBase = DEFAULT_PRIMARY_STYLE;
     this.secondaryBase = DEFAULT_SECONDARY_STYLE;
-    this.documentStyle = options.documentStyle;
+    this.primaryDocumentStyle = options.primaryDocumentStyle ?? options.documentStyle;
+    this.secondaryDocumentStyle = options.secondaryDocumentStyle ?? options.documentStyle;
     this.primaryOverrides = options.primaryStyle;
     this.secondaryOverrides = options.secondaryStyle;
     this.primaryLine = this.buildLine("primary", NO_CUES);
     this.secondaryLine = this.buildLine("secondary", NO_CUES);
+    this.currentState = { primary: this.primaryLine, secondary: this.secondaryLine };
   }
 
-  /** Both lines as they are now. */
+  /** Both lines as they are now (stable snapshot reference between updates). */
   get current(): DualSubtitleState {
-    return { primary: this.primaryLine, secondary: this.secondaryLine };
+    return this.currentState;
   }
 
-  /** Set both delays at once, in milliseconds. */
+  /** Set both delays at once, in milliseconds, refreshing current lines if time is known. */
   setDelays(primaryMs: number, secondaryMs: number): void {
     this.primary.setDelay(primaryMs);
     this.secondary.setDelay(secondaryMs);
+    if (this.lastTime !== undefined) {
+      this.update(this.lastTime);
+    }
   }
 
   /** Advance both sides. Emits `change` only when a line actually differs. */
   update(time: number): DualSubtitleStateWithChange {
+    this.lastTime = time;
     const primaryCues = this.primary.update(time);
     const secondaryCues = this.secondary.update(time);
 
@@ -398,6 +476,7 @@ export class DualSubtitleTimeline {
     if (changed) {
       if (primaryChanged) this.primaryLine = this.buildLine("primary", primaryCues);
       if (secondaryChanged) this.secondaryLine = this.buildLine("secondary", secondaryCues);
+      this.currentState = { primary: this.primaryLine, secondary: this.secondaryLine };
       // Coalesced so a scrub produces one render rather than one per frame.
       this.emitter.emitCoalesced("change", {
         primary: this.primaryLine,
@@ -447,9 +526,11 @@ export class DualSubtitleTimeline {
       };
     }
 
+    const docStyle =
+      role === "primary" ? this.primaryDocumentStyle : this.secondaryDocumentStyle;
     const style = resolveSubtitleStyle({
       base,
-      ...(this.documentStyle === undefined ? {} : { document: this.documentStyle }),
+      ...(docStyle === undefined ? {} : { document: docStyle }),
       ...(cuePatch === undefined ? {} : { cue: cuePatch }),
       ...(overrides === undefined ? {} : { overrides }),
     });

@@ -55,6 +55,13 @@ export const DEFAULT_HISTORY_POLICY: HistoryPolicy = { enabled: true, maxEntries
  */
 export const MAX_HISTORY_RETENTION = 50_000;
 
+/** Persistent source locator so single-opened files and URLs remain replayable across restarts. */
+export interface HistorySourceRef {
+  readonly kind: "file" | "url" | "handle";
+  readonly location: string;
+  readonly mimeType?: string;
+}
+
 export interface HistoryEntry {
   /** Unique per play event; two plays of one file are two rows. */
   readonly id: string;
@@ -76,6 +83,8 @@ export interface HistoryEntry {
   readonly completed: boolean;
   /** Which entry point started the play, for a "opened from a drop" line. */
   readonly origin?: string;
+  /** Persistent source locator for direct replay across sessions. */
+  readonly sourceRef?: HistorySourceRef;
 }
 
 export interface HistoryPlay {
@@ -92,6 +101,7 @@ export interface HistoryPlay {
    */
   readonly completed?: boolean;
   readonly origin?: string;
+  readonly sourceRef?: HistorySourceRef;
   readonly at?: number;
 }
 
@@ -123,6 +133,7 @@ export function recordPlay(
     ...(play.position === undefined ? {} : { position: play.position }),
     completed: play.completed ?? false,
     ...(play.origin === undefined ? {} : { origin: play.origin }),
+    ...(play.sourceRef === undefined ? {} : { sourceRef: play.sourceRef }),
   };
 }
 

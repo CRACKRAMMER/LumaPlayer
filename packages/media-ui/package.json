@@ -1,6 +1,6 @@
 {
   "name": "@luma/media-ui",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Media-aware React components: player surface, controls, timeline, subtitle overlay, playlist, music mode, visualisers. Never touches Tauri, storage or app routes.",
   "license": "MIT",
   "type": "module",

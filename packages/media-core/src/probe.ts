@@ -191,7 +191,7 @@ export function probeFromFfprobe(
         break;
       }
       case "audio":
-        audio.push(audioTrackFromFfprobe(stream, index));
+        audio.push(audioTrackFromFfprobe(stream, index, audio.length === 0));
         break;
       case "subtitle":
         subtitle.push(subtitleTrackFromFfprobe(stream, index));
@@ -208,17 +208,19 @@ export function probeFromFfprobe(
     }
   }
 
-  const format = output.format;
+  const format = isRecord(output.format) ? output.format : undefined;
+  const formatName = typeof format?.format_name === "string" ? format.format_name : undefined;
+  const formatLongName =
+    typeof format?.format_long_name === "string" ? format.format_long_name : undefined;
   const container =
     options.containerHint ??
-    isoMediaContainer(format?.format_name, filename) ??
+    resolveFfprobeContainer(formatName, filename, video, audio) ??
     containerFromPath(filename);
 
   const duration =
-    toNumberOr(format?.duration, Number.NaN) ||
-    options.durationHint ||
-    longestStreamDuration(streams) ||
-    undefined;
+    positiveOrUndefined(toNumberOr(format?.duration, Number.NaN)) ??
+    positiveOrUndefined(options.durationHint) ??
+    longestStreamDuration(streams);
 
   const chapters = chaptersFromFfprobe(output.chapters, duration, warnings);
 
@@ -238,9 +240,7 @@ export function probeFromFfprobe(
     ...optionalNumber("bitrate", toNumberOr(format?.bit_rate, Number.NaN)),
     ...optionalNumber("duration", duration),
     container,
-    ...(format?.format_long_name === undefined
-      ? {}
-      : { containerLongName: format.format_long_name }),
+    ...(formatLongName === undefined ? {} : { containerLongName: formatLongName }),
     ...optionalNumber("creationTime", parseCreationTime(formatTags)),
   };
 
@@ -251,12 +251,13 @@ export function probeFromFfprobe(
 }
 
 function isAttachedPicture(stream: FfprobeStream): boolean {
-  if (stream.disposition?.["attached_pic"] === 1) return true;
+  if (isRecord(stream.disposition) && stream.disposition["attached_pic"] === 1) return true;
   // Some muxers omit the disposition. A video stream with no frame rate and no
   // duration whose codec is an image codec is cover art.
-  const codec = stream.codec_name?.toLowerCase();
+  const codec = stringOrUndefined(stream.codec_name)?.toLowerCase();
   if (codec && ATTACHED_PICTURE_CODECS.has(codec)) {
-    return stream.r_frame_rate === undefined || stream.r_frame_rate === "0/0";
+    const rFrameRate = stringOrUndefined(stream.r_frame_rate);
+    return rFrameRate === undefined || rFrameRate === "0/0";
   }
   return false;
 }
@@ -264,77 +265,90 @@ function isAttachedPicture(stream: FfprobeStream): boolean {
 const ATTACHED_PICTURE_CODECS = new Set(["mjpeg", "png", "bmp", "gif", "webp", "tiff"]);
 
 function attachedPictureTrack(stream: FfprobeStream, index: number): VideoTrack {
+  const codecName = stringOrUndefined(stream.codec_name);
   return {
-    id: makeTrackId("video", index, `attached:${stream.codec_name ?? "image"}`),
+    id: makeTrackId("video", index, `attached:${codecName ?? "image"}`),
     type: "video",
     index,
     isDefault: false,
     isForced: false,
     isAttachedPicture: true,
     dynamicRange: "unknown",
-    ...(stream.codec_name === undefined ? {} : { codecId: stream.codec_name }),
-    ...optionalNumber("width", stream.width),
-    ...optionalNumber("height", stream.height),
+    ...(codecName === undefined ? {} : { codecId: codecName }),
+    ...optionalNumber("width", numberOrUndefined(stream.width)),
+    ...optionalNumber("height", numberOrUndefined(stream.height)),
   };
 }
 
 function videoTrackFromFfprobe(stream: FfprobeStream, index: number): VideoTrack {
-  const codecId = stream.codec_name?.toLowerCase();
+  const codecId = stringOrUndefined(stream.codec_name)?.toLowerCase();
+  const width = numberOrUndefined(stream.width);
+  const height = numberOrUndefined(stream.height);
   const rotation = readRotation(stream);
+  const colorTransfer = stringOrUndefined(stream.color_transfer);
 
   return {
-    id: makeTrackId(
-      "video",
-      index,
-      `${codecId ?? "unknown"}:${stream.width ?? 0}x${stream.height ?? 0}`,
-    ),
+    id: makeTrackId("video", index, `${codecId ?? "unknown"}:${width ?? 0}x${height ?? 0}`),
     type: "video",
     index,
     isDefault: readDisposition(stream, "default", true),
     isForced: readDisposition(stream, "forced"),
-    dynamicRange: deriveDynamicRange(stream.color_transfer, hasDolbyVision(stream)),
+    dynamicRange: deriveDynamicRange(colorTransfer, hasDolbyVision(stream)),
     ...(codecId === undefined ? {} : { codecId, codec: describeVideoCodec(stream) }),
-    ...optionalNumber("width", stream.width),
-    ...optionalNumber("height", stream.height),
-    ...optionalNumber("frameRate", parseFrameRate(stream.avg_frame_rate ?? stream.r_frame_rate)),
-    ...optionalNumber("bitDepth", parseBitDepth(stream.pix_fmt, stream.bits_per_raw_sample)),
-    ...optionalString("pixelFormat", stream.pix_fmt),
-    ...optionalString("colorSpace", stream.color_space),
-    ...optionalString("colorRange", stream.color_range),
-    ...optionalString("colorTransfer", stream.color_transfer),
-    ...optionalString("colorPrimaries", stream.color_primaries),
+    ...optionalNumber("width", width),
+    ...optionalNumber("height", height),
+    ...optionalNumber(
+      "frameRate",
+      parseFrameRate(stringOrUndefined(stream.avg_frame_rate)) ??
+        parseFrameRate(stringOrUndefined(stream.r_frame_rate)),
+    ),
+    ...optionalNumber(
+      "bitDepth",
+      parseBitDepth(stringOrUndefined(stream.pix_fmt), stringOrUndefined(stream.bits_per_raw_sample)),
+    ),
+    ...optionalString("pixelFormat", stringOrUndefined(stream.pix_fmt)),
+    ...optionalString("colorSpace", stringOrUndefined(stream.color_space)),
+    ...optionalString("colorRange", stringOrUndefined(stream.color_range)),
+    ...optionalString("colorTransfer", colorTransfer),
+    ...optionalString("colorPrimaries", stringOrUndefined(stream.color_primaries)),
     ...optionalNumber("rotation", rotation),
     ...optionalNumber("bitrate", toNumberOr(stream.bit_rate, Number.NaN)),
     ...languageAndLabel(stream),
   };
 }
 
-function audioTrackFromFfprobe(stream: FfprobeStream, index: number): AudioTrack {
-  const codecId = stream.codec_name?.toLowerCase();
+function audioTrackFromFfprobe(
+  stream: FfprobeStream,
+  index: number,
+  isFirstAudio: boolean,
+): AudioTrack {
+  const codecId = stringOrUndefined(stream.codec_name)?.toLowerCase();
+  const channels = numberOrUndefined(stream.channels);
   return {
-    id: makeTrackId("audio", index, `${codecId ?? "unknown"}:${stream.channels ?? 0}`),
+    id: makeTrackId("audio", index, `${codecId ?? "unknown"}:${channels ?? 0}`),
     type: "audio",
     index,
     // The first audio track is the default when nothing is flagged, which is
     // what every player does and what users expect.
-    isDefault: readDisposition(stream, "default", index === 0),
+    isDefault: readDisposition(stream, "default", isFirstAudio),
     isForced: readDisposition(stream, "forced"),
     ...(codecId === undefined ? {} : { codecId, codec: codecId.toUpperCase() }),
-    ...optionalNumber("channels", stream.channels),
-    ...optionalString("channelLayout", stream.channel_layout),
+    ...optionalNumber("channels", channels),
+    ...optionalString("channelLayout", stringOrUndefined(stream.channel_layout)),
     ...optionalNumber("sampleRate", toNumberOr(stream.sample_rate, Number.NaN)),
-    ...optionalNumber("bitDepth", stream.bits_per_sample),
+    ...optionalNumber("bitDepth", numberOrUndefined(stream.bits_per_sample)),
     ...optionalNumber("bitrate", toNumberOr(stream.bit_rate, Number.NaN)),
     ...languageAndLabel(stream),
   };
 }
 
 function subtitleTrackFromFfprobe(stream: FfprobeStream, index: number): SubtitleTrack {
-  const format = subtitleFormatFromCodec(stream.codec_name);
+  const codecName = stringOrUndefined(stream.codec_name);
+  const format = subtitleFormatFromCodec(codecName);
   const isBitmap = isBitmapSubtitleFormat(format);
 
   return {
-    id: makeTrackId("subtitle", index, stream.codec_name ?? "unknown"),
+    id: makeTrackId("subtitle", index, codecName ?? "unknown"),
     type: "subtitle",
     index,
     // A forced subtitle track must never be the container default by accident;
@@ -348,9 +362,9 @@ function subtitleTrackFromFfprobe(stream: FfprobeStream, index: number): Subtitl
     // that live inside an MKV. The desktop extracts them and feeds them to the
     // subtitle engine instead.
     isNative: false,
-    ...(stream.codec_name === undefined
+    ...(codecName === undefined
       ? {}
-      : { codecId: stream.codec_name, codec: stream.codec_name.toUpperCase() }),
+      : { codecId: codecName, codec: codecName.toUpperCase() }),
     ...languageAndLabel(stream),
   };
 }
@@ -373,7 +387,8 @@ function languageAndLabel(stream: FfprobeStream): { language?: string; label?: s
  * type when the container says nothing.
  */
 function readDisposition(stream: FfprobeStream, key: string, fallback = false): boolean {
-  const value = stream.disposition?.[key];
+  if (!isRecord(stream.disposition)) return fallback;
+  const value = stream.disposition[key];
   if (value === undefined) return fallback;
   if (typeof value === "boolean") return value;
   if (typeof value === "number") return value !== 0;
@@ -397,7 +412,7 @@ function readRotation(stream: FfprobeStream): number | undefined {
     }
   }
 
-  const tag = stream.tags?.["rotate"];
+  const tag = isRecord(stream.tags) ? stream.tags["rotate"] : undefined;
   const parsed =
     typeof tag === "string" ? Number.parseFloat(tag) : typeof tag === "number" ? tag : undefined;
   return parsed === undefined || !Number.isFinite(parsed) ? undefined : normaliseRotation(parsed);
@@ -460,28 +475,28 @@ function parseBitDepth(
 
 /** `"HEVC Main 10"` — the codec plus profile, as the Inspector shows it. */
 function describeVideoCodec(stream: FfprobeStream): string {
-  const family = stream.codec_name?.toLowerCase() ?? "unknown";
-  const display = CODEC_DISPLAY[family] ?? family.toUpperCase();
-  const profile = stream.profile;
+  const family = stringOrUndefined(stream.codec_name)?.toLowerCase() ?? "unknown";
+  const display = CODEC_DISPLAY.get(family) ?? family.toUpperCase();
+  const profile = stringOrUndefined(stream.profile);
   if (!profile || profile.toLowerCase() === "unknown") return display;
   return `${display} ${profile}`;
 }
 
-const CODEC_DISPLAY: Record<string, string> = {
-  h264: "H.264",
-  hevc: "HEVC",
-  av1: "AV1",
-  vp8: "VP8",
-  vp9: "VP9",
-  mpeg4: "MPEG-4",
-  mpeg2video: "MPEG-2",
-  mpeg1video: "MPEG-1",
-  theora: "Theora",
-  prores: "ProRes",
-  dvvideo: "DV",
-  wmv3: "WMV",
-  vc1: "VC-1",
-};
+const CODEC_DISPLAY = new Map<string, string>([
+  ["h264", "H.264"],
+  ["hevc", "HEVC"],
+  ["av1", "AV1"],
+  ["vp8", "VP8"],
+  ["vp9", "VP9"],
+  ["mpeg4", "MPEG-4"],
+  ["mpeg2video", "MPEG-2"],
+  ["mpeg1video", "MPEG-1"],
+  ["theora", "Theora"],
+  ["prores", "ProRes"],
+  ["dvvideo", "DV"],
+  ["wmv3", "WMV"],
+  ["vc1", "VC-1"],
+]);
 
 /**
  * Map ffprobe's `format_name` onto a `ContainerFormat`.
@@ -499,7 +514,7 @@ export function containerFromFfprobeFormat(
 
   if (names.includes("webm")) return "webm";
   for (const name of names) {
-    const mapped = FFPROBE_FORMAT_MAP[name];
+    const mapped = FFPROBE_FORMAT_MAP.get(name);
     if (mapped) return mapped;
   }
   return undefined;
@@ -514,15 +529,41 @@ export function containerFromFfprobeFormat(
  * extension to consult the answer stays the family's general name, which is the
  * honest one — both are MPEG-4 systems files, and both play directly.
  */
-function isoMediaContainer(
+const WEBM_VIDEO_CODECS = new Set(["vp8", "vp9", "av1"]);
+const WEBM_AUDIO_CODECS = new Set(["opus", "vorbis"]);
+
+function resolveFfprobeContainer(
   formatName: string | undefined,
   filename: string,
+  video: readonly VideoTrack[],
+  audio: readonly AudioTrack[],
 ): ContainerFormat | undefined {
   const fromDemuxer = containerFromFfprobeFormat(formatName);
-  if (fromDemuxer !== "mp4" && fromDemuxer !== "mov") return fromDemuxer;
-
   const fromExtension = containerFromPath(filename);
-  return fromExtension === "mov" || fromExtension === "mp4" ? fromExtension : "mp4";
+
+  if (fromDemuxer === "mp4" || fromDemuxer === "mov") {
+    return fromExtension === "mov" || fromExtension === "mp4" ? fromExtension : "mp4";
+  }
+
+  // ffprobe reports `"matroska,webm"` for BOTH `.mkv` and `.webm`. Letting
+  // `"webm"` win blindly misclassifies every `.mkv` as browser-friendly WebM
+  // and bypasses remux/transcode planning.
+  if (fromDemuxer === "webm" && formatName?.toLowerCase().includes("matroska")) {
+    if (fromExtension === "matroska") return "matroska";
+    if (fromExtension === "webm") return "webm";
+    const nonWebmVideo = video.some(
+      (track) =>
+        !track.isAttachedPicture &&
+        track.codecId !== undefined &&
+        !WEBM_VIDEO_CODECS.has(track.codecId),
+    );
+    const nonWebmAudio = audio.some(
+      (track) => track.codecId !== undefined && !WEBM_AUDIO_CODECS.has(track.codecId),
+    );
+    if (nonWebmVideo || nonWebmAudio) return "matroska";
+  }
+
+  return fromDemuxer;
 }
 
 /**
@@ -535,27 +576,27 @@ function isoMediaContainer(
  */
 const ISO_MEDIA_FORMAT_NAMES = new Set(["mov", "mp4", "m4a", "m4b", "3gp", "3g2", "mj2"]);
 
-const FFPROBE_FORMAT_MAP: Record<string, ContainerFormat> = {
-  matroska: "matroska",
-  mov: "mp4",
-  mp4: "mp4",
-  m4a: "mp4",
-  "3gp": "mp4",
-  "3g2": "mp4",
-  mpegts: "mpeg-ts",
-  mpeg: "mpeg-ps",
-  vob: "mpeg-ps",
-  ogg: "ogg",
-  avi: "avi",
-  flv: "flv",
-  wav: "wav",
-  flac: "flac",
-  mp3: "mp3",
-  aac: "aac",
-  opus: "ogg-audio",
-  hls: "hls",
-  dash: "dash",
-};
+const FFPROBE_FORMAT_MAP = new Map<string, ContainerFormat>([
+  ["matroska", "matroska"],
+  ["mov", "mp4"],
+  ["mp4", "mp4"],
+  ["m4a", "mp4"],
+  ["3gp", "mp4"],
+  ["3g2", "mp4"],
+  ["mpegts", "mpeg-ts"],
+  ["mpeg", "mpeg-ps"],
+  ["vob", "mpeg-ps"],
+  ["ogg", "ogg"],
+  ["avi", "avi"],
+  ["flv", "flv"],
+  ["wav", "wav"],
+  ["flac", "flac"],
+  ["mp3", "mp3"],
+  ["aac", "aac"],
+  ["opus", "ogg-audio"],
+  ["hls", "hls"],
+  ["dash", "dash"],
+]);
 
 function longestStreamDuration(streams: readonly FfprobeStream[]): number | undefined {
   let longest: number | undefined;
@@ -580,6 +621,8 @@ function parseCreationTime(tags: Readonly<Record<string, unknown>>): number | un
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+const MAX_CHAPTERS = 1_000;
+
 function chaptersFromFfprobe(
   chapters: readonly FfprobeChapter[] | undefined,
   duration: number | undefined,
@@ -588,7 +631,10 @@ function chaptersFromFfprobe(
   if (!Array.isArray(chapters) || chapters.length === 0) return [];
 
   const inputs: ChapterInput[] = [];
-  for (const chapter of chapters) {
+  const limit = Math.min(chapters.length, MAX_CHAPTERS);
+  for (let i = 0; i < limit; i += 1) {
+    const chapter = chapters[i];
+    if (!isRecord(chapter)) continue;
     const start = toNumberOr(chapter.start_time, Number.NaN);
     if (!Number.isFinite(start)) continue;
 
@@ -893,10 +939,12 @@ export function parseVariantCodecs(codecs: string | undefined): {
     const prefix = entry.trim().split(".")[0]?.toLowerCase();
     if (!prefix) continue;
 
-    if (VIDEO_CODEC_PREFIXES[prefix] !== undefined) {
-      video ??= normaliseCodecId(VIDEO_CODEC_PREFIXES[prefix]);
-    } else if (AUDIO_CODEC_PREFIXES[prefix] !== undefined) {
-      audio ??= normaliseCodecId(AUDIO_CODEC_PREFIXES[prefix]);
+    const videoAlias = VIDEO_CODEC_PREFIXES.get(prefix);
+    const audioAlias = AUDIO_CODEC_PREFIXES.get(prefix);
+    if (videoAlias !== undefined) {
+      video ??= normaliseCodecId(videoAlias);
+    } else if (audioAlias !== undefined) {
+      audio ??= normaliseCodecId(audioAlias);
     }
   }
 
@@ -906,28 +954,28 @@ export function parseVariantCodecs(codecs: string | undefined): {
   };
 }
 
-const VIDEO_CODEC_PREFIXES: Record<string, string> = {
-  avc1: "h264",
-  avc3: "h264",
-  hvc1: "hevc",
-  hev1: "hevc",
-  dvh1: "hevc",
-  dvhe: "hevc",
-  av01: "av1",
-  vp09: "vp9",
-  vp08: "vp8",
-};
+const VIDEO_CODEC_PREFIXES = new Map<string, string>([
+  ["avc1", "h264"],
+  ["avc3", "h264"],
+  ["hvc1", "hevc"],
+  ["hev1", "hevc"],
+  ["dvh1", "hevc"],
+  ["dvhe", "hevc"],
+  ["av01", "av1"],
+  ["vp09", "vp9"],
+  ["vp08", "vp8"],
+]);
 
-const AUDIO_CODEC_PREFIXES: Record<string, string> = {
-  mp4a: "aac",
-  "ac-3": "ac3",
-  "ec-3": "eac3",
-  opus: "opus",
-  vorbis: "vorbis",
-  flac: "flac",
-  alac: "alac",
-  dtsc: "dts",
-};
+const AUDIO_CODEC_PREFIXES = new Map<string, string>([
+  ["mp4a", "aac"],
+  ["ac-3", "ac3"],
+  ["ec-3", "eac3"],
+  ["opus", "opus"],
+  ["vorbis", "vorbis"],
+  ["flac", "flac"],
+  ["alac", "alac"],
+  ["dtsc", "dts"],
+]);
 
 // --- Merging ---------------------------------------------------------------
 
@@ -953,8 +1001,9 @@ export function mergeProbeResults(preliminary: ProbeResult, detailed: ProbeResul
         ...detailed.info.file,
         ...(duration === undefined ? {} : { duration }),
       },
-      // The result is only complete when neither input was partial.
-      partial: preliminary.info.partial || detailed.info.partial,
+      // A complete detailed probe (e.g. ffprobe) upgrades a preliminary browser
+      // probe to complete; if the detailed probe itself is partial, stay partial.
+      partial: detailed.info.partial,
       warnings: [...new Set([...preliminary.info.warnings, ...detailed.info.warnings])],
     },
     tracks: {
@@ -1075,6 +1124,14 @@ function optionalString<K extends string>(
 
 function positiveOrUndefined(value: number | undefined): number | undefined {
   return value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function stringOrUndefined(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function numberOrUndefined(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 /**

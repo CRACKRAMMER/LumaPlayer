@@ -1,9 +1,43 @@
 // Tauri's GStreamer bundler assumes Debian's directory layout. Discover the
 // host paths, and stage playback plugins separately from capture/GUI plugins.
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+function findHostLibmpv() {
+  const candidates = [];
+  try {
+    const libdir = execFileSync("pkg-config", ["--variable=libdir", "mpv"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (libdir) candidates.push(join(libdir, "libmpv.so.2"));
+  } catch {
+    // pkg-config mpv unavailable; fall back to standard system library directories.
+  }
+  candidates.push(
+    "/usr/lib/libmpv.so.2",
+    "/usr/lib64/libmpv.so.2",
+    "/usr/lib/x86_64-linux-gnu/libmpv.so.2",
+    "/usr/lib/aarch64-linux-gnu/libmpv.so.2",
+  );
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return realpathSync(candidate);
+    }
+  }
+  return undefined;
+}
 
 const variable = (name) =>
   execFileSync("pkg-config", ["--variable=" + name, "gstreamer-1.0"], { encoding: "utf8" }).trim();
@@ -92,6 +126,7 @@ if (
 ) {
   throw new Error("Install a GStreamer audio output plugin (PulseAudio, PipeWire or ALSA).");
 }
+const started = Date.now();
 const stage = mkdtempSync(join(tmpdir(), "luma-gst-"));
 try {
   for (const subdir of ["plugins", "helpers"]) mkdirSync(join(stage, subdir));
@@ -102,7 +137,44 @@ try {
     }
   }
   copyFileSync(join(helpers, "gst-plugin-scanner"), join(stage, "helpers/gst-plugin-scanner"));
-  const result = spawnSync("pnpm", ["tauri", ...process.argv.slice(2)], {
+
+  // Bundle host libmpv.so.2 into Luma.AppDir/usr/lib/ so the AppImage runs the
+  // native libmpv engine out-of-the-box without requiring system mpv installed.
+  const tauriArgs = ["tauri", ...process.argv.slice(2)];
+  const hostLibmpv = findHostLibmpv();
+  if (hostLibmpv && process.argv[2] === "build") {
+    mkdirSync(join(stage, "lib"), { recursive: true });
+    const stagedLibmpv = join(stage, "lib", "libmpv.so.2");
+    copyFileSync(hostLibmpv, stagedLibmpv);
+    const files = {
+      "usr/lib/libmpv.so.2": stagedLibmpv,
+      "usr/share/doc/luma/THIRD_PARTY.md": realpathSync("docs/THIRD_PARTY.md"),
+      "usr/share/doc/luma/LICENSE": realpathSync("LICENSE"),
+    };
+    for (const [id, debian] of [
+      ["GPL-2.0-or-later", "GPL-2"], ["LGPL-2.1-or-later", "LGPL-2.1"],
+      ["GPL-3.0-or-later", "GPL-3"], ["LGPL-3.0-or-later", "LGPL-3"],
+    ]) {
+      const license = [`/usr/share/licenses/spdx/${id}.txt`, `/usr/share/common-licenses/${debian}`].find(existsSync);
+      if (license) files[`usr/share/doc/luma/${id}.txt`] = license;
+    }
+    const extraConfig = JSON.stringify({
+      bundle: {
+        linux: {
+          appimage: {
+            files,
+          },
+        },
+      },
+    });
+    const separator = tauriArgs.indexOf("--");
+    tauriArgs.splice(separator < 0 ? tauriArgs.length : separator, 0, "--config", extraConfig);
+    console.log(`Bundling native libmpv -> usr/lib/libmpv.so.2 (from ${hostLibmpv})`);
+  } else if (process.argv[2] === "build") {
+    console.warn("Warning: libmpv.so.2 not found on host; AppImage will fall back to WebView engine.");
+  }
+
+  const result = spawnSync("pnpm", tauriArgs, {
     stdio: "inherit",
     env: {
       ...process.env,
@@ -112,7 +184,22 @@ try {
     },
   });
   if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
+  const exitStatus = result.status ?? 1;
+  process.exitCode = exitStatus;
+
+  // Never copy a stale AppImage when only a binary or another bundle was built.
+  if (exitStatus === 0 && process.argv[2] === "build") {
+    const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+    const arch = { x64: "amd64", arm64: "aarch64" }[process.arch] ?? process.arch;
+    const appImageName = `Luma_${tauriConf.version}_${arch}.AppImage`;
+    const builtAppImage = join("src-tauri/target/release/bundle/appimage", appImageName);
+    if (existsSync(builtAppImage) && statSync(builtAppImage).mtimeMs >= started) {
+      mkdirSync("releases", { recursive: true });
+      const target = join("releases", appImageName);
+      copyFileSync(builtAppImage, target);
+      console.log(`Synced latest AppImage -> ${target}`);
+    }
+  }
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }

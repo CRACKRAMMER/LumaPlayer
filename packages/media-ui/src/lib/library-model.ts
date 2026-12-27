@@ -164,6 +164,7 @@ const CONTAINER_LABELS: Readonly<Record<ContainerFormat, string>> = {
   ogg: "OGG",
   avi: "AVI",
   flv: "FLV",
+  asf: "WMV",
   wav: "WAV",
   flac: "FLAC",
   mp3: "MP3",
@@ -270,19 +271,33 @@ export function resumeLabel(resume: ResumeAffordance): string {
  */
 export function libraryItemView(
   item: LibraryItemInput,
-  options: { readonly resume?: ResumeAffordance } = {},
+  options: {
+    readonly resume?: ResumeAffordance;
+    readonly formatResumeLabel?: (formattedTime: string) => string;
+    readonly untitledLabel?: string;
+  } = {},
 ): LibraryItemView {
   const resume = options.resume;
+  const rawTitle = item.metadata.title?.trim();
+  const title =
+    rawTitle !== undefined && rawTitle !== "" ? rawTitle : (options.untitledLabel ?? UNTITLED);
+  const formattedResume =
+    resume === undefined
+      ? undefined
+      : options.formatResumeLabel !== undefined
+        ? options.formatResumeLabel(formatClock(resume.position))
+        : resumeLabel(resume);
+
   return {
     id: item.id,
-    title: itemTitle(item),
+    title,
     subtitle: itemSubtitle(item.metadata),
     kind: item.kind,
     durationLabel: itemDurationLabel(item.facts.duration),
     metaLabel: itemMetaLabel(item.kind, item.facts),
     artworkUrl: artworkUrl(item),
     resume,
-    resumeLabel: resume === undefined ? undefined : resumeLabel(resume),
+    resumeLabel: formattedResume,
     favourite: item.favourite ?? false,
     missing: item.missingAt !== undefined,
   };
@@ -300,21 +315,6 @@ export function libraryItemView(
  */
 function itemDurationLabel(duration: number | undefined): string {
   return duration === undefined ? UNKNOWN_TIME : formatClock(duration);
-}
-
-/**
- * The title to paint.
- *
- * media-core normalises a missing tag to the filename, so the fallback chain
- * here is documented as unreachable for a valid item and kept for the ones that
- * are not: a draft built by hand, or a row read back from storage that an older
- * version wrote before the normalisation existed. A card that rendered an empty
- * heading would be a card the user cannot identify or click with confidence.
- */
-function itemTitle(item: LibraryItemInput): string {
-  const raw = item.metadata.title?.trim();
-  if (raw !== undefined && raw !== "") return raw;
-  return UNTITLED;
 }
 
 /**

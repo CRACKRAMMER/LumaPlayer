@@ -33,13 +33,26 @@ pub fn stable_hash(input: &str) -> u32 {
 /// the .mkv" is a useful bug report and "it failed on a file" is not — and it is
 /// the one component that is not identifying.
 pub fn redact_path(path: &str) -> String {
+    const MAX_EXTENSION_CHARS: usize = 12;
+
     let last_dot = path.rfind('.');
     let last_sep = path.rfind(['/', '\\']).map(|i| i as isize).unwrap_or(-1);
-    let has_extension = matches!(last_dot, Some(dot) if dot as isize > last_sep);
-    let extension = if has_extension {
-        path[last_dot.unwrap() + 1..].to_ascii_lowercase()
-    } else {
-        String::new()
+    // Ignore dotfiles (`.secret_token`) where the dot sits immediately after
+    // the separator (or at index 0), and retain only short ASCII alphanumeric
+    // suffixes so filenames like `Dr. Smith Report` or query strings never leak.
+    let extension = match last_dot {
+        Some(dot) if dot as isize > last_sep + 1 => {
+            let candidate = &path[dot + 1..];
+            if !candidate.is_empty()
+                && candidate.len() <= MAX_EXTENSION_CHARS
+                && candidate.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                candidate.to_ascii_lowercase()
+            } else {
+                String::new()
+            }
+        }
+        _ => String::new(),
     };
 
     let digest = format!("{:08x}", stable_hash(path));
@@ -323,19 +336,19 @@ mod tests {
         );
     }
 
-    /// Why [`replace_all`] exists rather than everything going through
-    /// [`redact_occurrences`]: a URL passed to `redact_path` keeps the text
-    /// after its last dot, and a stream URL's query string sits exactly there.
-    /// The token would survive its own redaction.
     #[test]
-    fn a_url_needs_redact_url_and_not_redact_path() {
-        let url = "https://example.com/live/index.m3u8?token=supersecret";
+    fn dotfiles_and_long_or_query_suffixes_do_not_leak_through_redact_path() {
+        let dotfile = redact_path("/home/ana/.secret_token");
+        assert!(!dotfile.contains("secret_token"), "{dotfile}");
+        assert!(!dotfile.contains('.'), "{dotfile}");
 
-        let wrong = redact_occurrences(url, &[url]);
-        assert!(
-            wrong.contains("supersecret"),
-            "this is the leak the general form exists to avoid: {wrong}"
-        );
+        let dotted_name = redact_path("/home/ana/Dr. Smith Medical Report");
+        assert!(!dotted_name.contains("Smith"), "{dotted_name}");
+        assert!(!dotted_name.contains("Report"), "{dotted_name}");
+
+        let url = "https://example.com/live/index.m3u8?token=supersecret";
+        let redacted = redact_occurrences(url, &[url]);
+        assert!(!redacted.contains("supersecret"), "{redacted}");
 
         let right = replace_all(
             &format!("{url}: Server returned 403 Forbidden"),

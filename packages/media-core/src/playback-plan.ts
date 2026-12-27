@@ -197,23 +197,25 @@ export function planPlayback(input: PlanInput): PlaybackPlan {
     });
   }
 
-  if (canFallBack && blockedCodec && target) {
-    // A codec is unsupported. Remuxing alone cannot fix that, but a remux is
-    // still worth offering first because it is far cheaper than a transcode and
-    // the capability record may have been wrong.
-    return fallbackPlan("transcode", target, {
-      reason: "codec-supported-after-remux",
+  if (canFallBack && blockedCodec) {
+    // A codec is unsupported. If the container is also remuxable to a valid
+    // target, offer remux first as a cheaper fallback; otherwise transcode
+    // directly into a browser-friendly container (even for MP4/MOV/WebM).
+    const transcodeTarget = target ?? "mp4";
+    return fallbackPlan("transcode", transcodeTarget, {
+      reason: target ? "codec-supported-after-remux" : "no-direct-path",
       blocker: {
         codecId: blockedCodec,
-        codec: codecLabel(blockedCodec, videoCodec === blockedCodec ? input.tracks : undefined),
+        codec: codecLabel(blockedCodec, input.tracks),
+        container: input.container,
         support: videoLevel === "unsupported" ? videoLevel : audioLevel,
       },
-      alternatives: ["remux", "transcode"],
+      alternatives: target ? ["remux", "transcode"] : ["transcode"],
     });
   }
 
-  if (canFallBack && target) {
-    return fallbackPlan("transcode", target, {
+  if (canFallBack) {
+    return fallbackPlan("transcode", target ?? "mp4", {
       reason: "no-direct-path",
       blocker: {
         container: input.container,
@@ -364,6 +366,7 @@ const CODEC_LABELS: Record<CodecId, string> = {
   mpeg4: "MPEG-4",
   mpeg2video: "MPEG-2",
   theora: "Theora",
+  wmv: "WMV",
   aac: "AAC",
   mp3: "MP3",
   opus: "Opus",
@@ -375,6 +378,7 @@ const CODEC_LABELS: Record<CodecId, string> = {
   eac3: "E-AC-3",
   dts: "DTS",
   truehd: "TrueHD",
+  wma: "WMA",
   unknown: "Unknown",
 };
 
@@ -452,6 +456,7 @@ const CONTAINER_DISPLAY_NAMES: Record<ContainerFormat, string> = {
   ogg: "Ogg",
   avi: "AVI",
   flv: "FLV",
+  asf: "ASF / WMV",
   wav: "WAV",
   flac: "FLAC",
   mp3: "MP3",

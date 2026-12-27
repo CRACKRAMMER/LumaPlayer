@@ -271,13 +271,19 @@ function clampReported(
  * including keys this version does not know — is carried through, so writing one
  * setting cannot erase another that a newer build wrote.
  */
+const FORBIDDEN_PATCH_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export function applySettingsPatch(
   record: SettingsRecord,
   patch: LibrarySettingsPatch,
 ): SettingsRecord {
-  const next: Record<string, unknown> = { ...record };
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (FORBIDDEN_PATCH_KEYS.has(key)) continue;
+    next[key] = value;
+  }
   for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) continue;
+    if (value === undefined || FORBIDDEN_PATCH_KEYS.has(key)) continue;
     next[key] = value;
   }
   return next;

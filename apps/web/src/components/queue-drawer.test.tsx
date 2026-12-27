@@ -59,4 +59,29 @@ describe("QueueDrawer", () => {
     const [list] = await session.library.playlistSummaries();
     expect(list?.entryCount).toBe(1);
   });
+
+  it("asks for confirmation in an accessible alertdialog before clearing the queue", async () => {
+    session.player.controller.enqueue([temporary, stream]);
+    show();
+
+    fireEvent.click(screen.getByRole("button", { name: "清空队列" }));
+    const confirmDialog = await screen.findByRole("alertdialog");
+    expect(confirmDialog).toBeInTheDocument();
+
+    // Queue remains intact if the user cancels.
+    const cancelBtn = screen.getByRole("button", { name: "取消" });
+    expect(document.activeElement).toBe(cancelBtn);
+    fireEvent.click(cancelBtn);
+    expect(session.player.controller.getQueue().entries).toHaveLength(2);
+
+    // Reopen and confirm deletion.
+    fireEvent.click(screen.getByRole("button", { name: "清空队列" }));
+    const confirmDialogAgain = await screen.findByRole("alertdialog");
+    const confirmBtns = Array.from(confirmDialogAgain.querySelectorAll("button")).filter(
+      (btn) => btn.textContent?.trim() === "清空队列",
+    );
+    expect(confirmBtns).toHaveLength(1);
+    fireEvent.click(confirmBtns[0]!);
+    expect(session.player.controller.getQueue().entries).toHaveLength(0);
+  });
 });

@@ -241,7 +241,7 @@ describe("classifyDrop — links", () => {
     const oversized = "a".repeat(MAX_DROP_TEXT_BYTES + 1);
     const payload = await classifyDrop(transfer({ text: { "text/plain": oversized } }), "window");
     expect(payload.text).toBeUndefined();
-    expect(payload.rejected).toEqual([]);
+    expect(payload.rejected.map((entry) => entry.reason)).toEqual(["oversize"]);
 
     // One byte under: a cap that refused everything near it would be a different
     // bug, so the boundary is asserted from both sides.

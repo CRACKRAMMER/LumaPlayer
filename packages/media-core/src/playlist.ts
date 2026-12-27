@@ -248,34 +248,39 @@ export function parsePlaylist(
     if (line === "") continue;
 
     if (line.startsWith("#")) {
-      const handled = handleTag(line, {
-        onHeader: () => {
-          sawHeader = true;
+      const handled = handleTag(
+        line,
+        {
+          onHeader: () => {
+            sawHeader = true;
+          },
+          onPlaylistTitle: (title) => {
+            playlistTitle = title;
+          },
+          onEntry: (entry) => {
+            // Merge, never replace. `#EXTINF` sets the title and duration and a
+            // following `#EXTGRP`/`#EXTIMG` adds to the same entry; overwriting
+            // here silently drops the title and duration of every grouped entry,
+            // which is most of an IPTV list.
+            pending = { ...pending, ...entry };
+          },
+          onVariant: (variant) => {
+            // The URI is the next non-tag line, so the variant is held pending
+            // rather than pushed; see `#EXT-X-STREAM-INF` in `handleTag`.
+            isHls = true;
+            pending = { variant };
+          },
+          onRendition: (rendition) => {
+            isHls = true;
+            if (renditions.length < MAX_PLAYLIST_ENTRIES) renditions.push(rendition);
+          },
+          onHlsMarker: () => {
+            isHls = true;
+          },
         },
-        onPlaylistTitle: (title) => {
-          playlistTitle = title;
-        },
-        onEntry: (entry) => {
-          // Merge, never replace. `#EXTINF` sets the title and duration and a
-          // following `#EXTGRP`/`#EXTIMG` adds to the same entry; overwriting
-          // here silently drops the title and duration of every grouped entry,
-          // which is most of an IPTV list.
-          pending = { ...pending, ...entry };
-        },
-        onVariant: (variant) => {
-          // The URI is the next non-tag line, so the variant is held pending
-          // rather than pushed; see `#EXT-X-STREAM-INF` in `handleTag`.
-          isHls = true;
-          pending = { variant };
-        },
-        onRendition: (rendition) => {
-          isHls = true;
-          if (renditions.length < MAX_PLAYLIST_ENTRIES) renditions.push(rendition);
-        },
-        onHlsMarker: () => {
-          isHls = true;
-        },
-      });
+        allowLocalPaths,
+        warnings,
+      );
       if (handled === "malformed") {
         warnings.push(`Ignored a malformed tag: ${truncateForMessage(line)}`);
       }
@@ -361,7 +366,12 @@ interface TagHandlers {
 }
 
 /** Returns `"malformed"` when a tag was recognised but unusable. */
-function handleTag(line: string, handlers: TagHandlers): "ok" | "malformed" | "ignored" {
+function handleTag(
+  line: string,
+  handlers: TagHandlers,
+  allowLocalPaths: boolean,
+  warnings: string[],
+): "ok" | "malformed" | "ignored" {
   const upper = line.toUpperCase();
 
   if (upper === "#EXTM3U") {
@@ -401,8 +411,12 @@ function handleTag(line: string, handlers: TagHandlers): "ok" | "malformed" | "i
   }
 
   if (upper.startsWith("#EXTIMG:")) {
-    const location = line.slice("#EXTIMG:".length).trim();
-    handlers.onEntry({ artworkUrl: location.slice(0, MAX_URI_LENGTH) });
+    const location = resolveArtworkUrl(line.slice("#EXTIMG:".length));
+    if (location !== undefined) {
+      handlers.onEntry({ artworkUrl: location });
+    } else {
+      warnings.push("Ignored an #EXTIMG tag with an unsafe or invalid artwork URL.");
+    }
     return "ok";
   }
 
@@ -439,6 +453,13 @@ function handleTag(line: string, handlers: TagHandlers): "ok" | "malformed" | "i
         : undefined;
     if (!renditionType) return "malformed";
 
+    let renditionUri: string | undefined;
+    if (attributes["URI"] !== undefined) {
+      const resolvedUri = resolveLocation(attributes["URI"], allowLocalPaths, warnings);
+      if (!resolvedUri) return "ok";
+      renditionUri = resolvedUri.location;
+    }
+
     handlers.onRendition({
       id: contentId(
         `rendition:${attributes["GROUP-ID"] ?? ""}:${attributes["NAME"] ?? ""}:${attributes["LANGUAGE"] ?? ""}`,
@@ -449,9 +470,7 @@ function handleTag(line: string, handlers: TagHandlers): "ok" | "malformed" | "i
       ...(attributes["LANGUAGE"] === undefined
         ? {}
         : { language: attributes["LANGUAGE"].toLowerCase() }),
-      ...(attributes["URI"] === undefined
-        ? {}
-        : { uri: attributes["URI"].slice(0, MAX_URI_LENGTH) }),
+      ...(renditionUri === undefined ? {} : { uri: renditionUri }),
       isDefault: attributes["DEFAULT"]?.toUpperCase() === "YES",
       isForced: attributes["FORCED"]?.toUpperCase() === "YES",
       isAutoselect: attributes["AUTOSELECT"]?.toUpperCase() === "YES",
@@ -673,9 +692,28 @@ function toFloat(value: string | undefined): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
-/** Strip formatting characters and bound the length of an attacker-supplied title. */
+/** Validate `#EXTIMG` artwork URLs: only clean http/https URLs without credentials. */
+function resolveArtworkUrl(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed.length > MAX_URI_LENGTH) return undefined;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return undefined;
+  const scheme = schemeOf(trimmed);
+  if (scheme === undefined || !ALLOWED_URL_SCHEMES.includes(scheme)) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (!ALLOWED_URL_SCHEMES.includes(parsed.protocol)) return undefined;
+    if (parsed.username !== "" || parsed.password !== "" || parsed.hostname === "") return undefined;
+    return trimmed;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Strip formatting/control characters and bound the length of an attacker-supplied title. */
 function cleanTitle(value: string): string {
-  return normaliseText(value).slice(0, MAX_TITLE_LENGTH);
+  // eslint-disable-next-line no-control-regex
+  return normaliseText(value.replace(/[\r\n\u0000-\u001F\u007F]+/g, " ")).slice(0, MAX_TITLE_LENGTH);
 }
 
 function titleFromLocation(location: string): string {
@@ -742,7 +780,10 @@ export function serialisePlaylist(playlist: Playlist, options: ParsePlaylistOpti
     const duration = entry.duration ?? -1;
     lines.push(`#EXTINF:${duration},${cleanTitle(entry.title)}`);
     if (entry.group) lines.push(`#EXTGRP:${cleanTitle(entry.group)}`);
-    if (entry.artworkUrl) lines.push(`#EXTIMG:${entry.artworkUrl.slice(0, MAX_URI_LENGTH)}`);
+    if (entry.artworkUrl) {
+      const safeArtwork = resolveArtworkUrl(entry.artworkUrl);
+      if (safeArtwork) lines.push(`#EXTIMG:${safeArtwork}`);
+    }
     lines.push(resolved.location);
   }
 

@@ -127,7 +127,7 @@ export function toStorageError(value: unknown): StorageError {
   if (isStorageError(value)) return value;
 
   if (isDomException(value)) {
-    const kind = DOM_KINDS[value.name];
+    const kind = DOM_KINDS.get(value.name);
     if (kind !== undefined) {
       return new StorageError(kind, messageForDomException(value, kind), {
         cause: value,
@@ -158,16 +158,17 @@ export function toStorageError(value: unknown): StorageError {
   return new StorageError("unknown", "Storage failed", { cause: value });
 }
 
-const DOM_KINDS: Readonly<Record<string, StorageFailureKind>> = {
-  QuotaExceededError: "quota",
-  NS_ERROR_DOM_QUOTA_REACHED: "quota",
-  DataCloneError: "clone",
-  InvalidStateError: "unavailable",
-  TransactionInactiveError: "unavailable",
-  NotFoundError: "unavailable",
-  VersionError: "version",
-  AbortError: "aborted",
-};
+const DOM_KINDS = new Map<string, StorageFailureKind>([
+  ["QuotaExceededError", "quota"],
+  ["NS_ERROR_DOM_QUOTA_REACHED", "quota"],
+  ["BlockedError", "blocked"],
+  ["DataCloneError", "clone"],
+  ["InvalidStateError", "unavailable"],
+  ["TransactionInactiveError", "unavailable"],
+  ["NotFoundError", "unavailable"],
+  ["VersionError", "version"],
+  ["AbortError", "aborted"],
+]);
 
 function messageForDomException(error: DOMException, kind: StorageFailureKind): string {
   switch (kind) {

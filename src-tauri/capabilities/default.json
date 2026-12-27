@@ -4,7 +4,9 @@
   "description": "What the main window's page may call.",
   "windows": ["main"],
   "permissions": [
-    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-is-always-on-top",
     "core:window:allow-set-always-on-top"
   ]
 }

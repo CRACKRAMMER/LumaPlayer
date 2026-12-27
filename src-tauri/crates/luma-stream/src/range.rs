@@ -55,9 +55,13 @@ pub struct ByteRange {
 }
 
 impl ByteRange {
-    /// Bytes in the range. Never zero: [`parse_range`] refuses an empty one.
+    /// Bytes in the range. Saturates instead of overflowing/panicking on
+    /// manually constructed extreme bounds.
     pub fn length(self) -> u64 {
-        self.end - self.start + 1
+        if self.end < self.start {
+            return 0;
+        }
+        (self.end - self.start).saturating_add(1)
     }
 
     /// The `Content-Range` header value for a `206` over a file of `total` bytes.
@@ -90,6 +94,13 @@ pub enum RangeRequest {
     Unsatisfiable,
 }
 
+fn parse_strict_u64(value: &str) -> Option<u64> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse::<u64>().ok()
+}
+
 /// Parse a `Range` header against a file's length.
 ///
 /// Only `bytes=` is understood, which is the only unit RFC 9110 defines. An
@@ -100,75 +111,50 @@ pub fn parse_range(header: Option<&str>, length: u64) -> RangeRequest {
     let Some(header) = header else {
         return RangeRequest::Whole;
     };
-    let Some(spec) = header.trim().strip_prefix("bytes=") else {
+    let trimmed = header.trim();
+    let Some((unit, spec)) = trimmed.split_once('=') else {
         return RangeRequest::Whole;
     };
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return RangeRequest::Whole;
+    }
 
-    // There is no branch here for a comma-separated multi-range, and that is not
-    // an oversight — it is an invariant worth stating, because the absence looks
-    // like a gap.
-    //
-    // `spec` is `first + "-" + last`, so any comma is inside one of the two
-    // halves, and `u64::from_str` rejects a comma. Every multi-range header
-    // therefore declines on the parse below and gets the whole file, which is
-    // what the module header says it should get.
-    //
-    // That reasoning depends on the parse being strict — a lenient integer
-    // parse, or one that read the first number out of `10,20`, would silently
-    // interpret `bytes=0-10,20-30` as `0-10` and truncate a response instead of
-    // sending the whole file. `multi_range_headers_get_the_whole_file` fails if
-    // that ever changes.
     let spec = spec.trim();
     let Some((first, last)) = spec.split_once('-') else {
         return RangeRequest::Whole;
     };
-    let (first, last) = (first.trim(), last.trim());
-
-    // An empty file has no byte to serve, whatever was asked for.
-    if length == 0 {
-        return RangeRequest::Unsatisfiable;
-    }
 
     match (first.is_empty(), last.is_empty()) {
-        // `bytes=-N`: the last N bytes. This is the form a media element uses
-        // to read a container's trailing index, and it is the one a naive
-        // implementation gets wrong by treating `-N` as `0-N`.
-        (true, false) => match last.parse::<u64>() {
-            Ok(0) => RangeRequest::Unsatisfiable,
-            Ok(suffix) => {
+        // `bytes=-N`: the last N bytes.
+        (true, false) => match parse_strict_u64(last) {
+            Some(0) => RangeRequest::Unsatisfiable,
+            Some(_) if length == 0 => RangeRequest::Unsatisfiable,
+            Some(suffix) => {
                 let start = length.saturating_sub(suffix);
                 RangeRequest::Partial(ByteRange {
                     start,
                     end: length - 1,
                 })
             }
-            Err(_) => RangeRequest::Whole,
+            None => RangeRequest::Whole,
         },
         // `bytes=N-`: from N to the end.
-        (false, true) => match first.parse::<u64>() {
-            Ok(start) if start < length => RangeRequest::Partial(ByteRange {
+        (false, true) => match parse_strict_u64(first) {
+            Some(start) if start < length => RangeRequest::Partial(ByteRange {
                 start,
                 end: length - 1,
             }),
-            // Equal to the length is past the last byte, which is a 416 and not
-            // an empty 206.
-            Ok(_) => RangeRequest::Unsatisfiable,
-            Err(_) => RangeRequest::Whole,
+            Some(_) => RangeRequest::Unsatisfiable,
+            None => RangeRequest::Whole,
         },
-        // `bytes=N-M`: closed. `M` is clamped to the last byte rather than
-        // refused — asking for more than exists is a request for "up to here".
-        (false, false) => match (first.parse::<u64>(), last.parse::<u64>()) {
-            (Ok(start), Ok(end)) if start < length && start <= end => {
-                RangeRequest::Partial(ByteRange {
-                    start,
-                    end: end.min(length - 1),
-                })
-            }
-            // `start > end` is malformed rather than unsatisfiable, and RFC 9110
-            // says to ignore the header. Falling through to 416 would make a
-            // typo indistinguishable from a real end-of-file.
-            (Ok(start), Ok(end)) if start > end => RangeRequest::Whole,
-            (Ok(_), Ok(_)) => RangeRequest::Unsatisfiable,
+        // `bytes=N-M`: closed.
+        (false, false) => match (parse_strict_u64(first), parse_strict_u64(last)) {
+            (Some(start), Some(end)) if start > end => RangeRequest::Whole,
+            (Some(start), Some(end)) if start < length => RangeRequest::Partial(ByteRange {
+                start,
+                end: end.min(length - 1),
+            }),
+            (Some(_), Some(_)) => RangeRequest::Unsatisfiable,
             _ => RangeRequest::Whole,
         },
         // `bytes=-` names nothing.
@@ -324,14 +310,22 @@ mod tests {
             "bytes=99999999999999999999999-",
         ] {
             let result = parse_range(Some(header), LEN);
-            if let RangeRequest::Partial(range) = result {
-                assert!(range.end < LEN, "{header:?} produced an out-of-bounds end");
-                assert!(
-                    range.start <= range.end,
-                    "{header:?} produced a backwards range"
-                );
-            }
+            assert_eq!(
+                result,
+                RangeRequest::Whole,
+                "{header:?} must be ignored as malformed"
+            );
         }
+        assert_eq!(
+            parse_range(Some("bytes=abc"), 0),
+            RangeRequest::Whole,
+            "malformed range on empty file must yield Whole, not 416"
+        );
+        assert_eq!(
+            partial("BYTES=10-19"),
+            ByteRange { start: 10, end: 19 },
+            "range unit must be case-insensitive"
+        );
     }
 
     /// A multi-range header gets the whole file, which RFC 9110 § 14.2 permits

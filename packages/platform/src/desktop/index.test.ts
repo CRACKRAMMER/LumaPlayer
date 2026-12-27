@@ -28,7 +28,7 @@
 
 import { describe, expect, it } from "vitest";
 import { createDesktopPlatformAdapter } from "./index";
-import { answer, FakeShell, type Step } from "./testing/bridge";
+import { answer, fail, FakeShell, type Step } from "./testing/bridge";
 
 /** A shell that can build an adapter, with the two construction reads answered. */
 function shellFor(
@@ -271,5 +271,39 @@ describe("the media list", () => {
     expect(extensions).toContain("flac");
 
     adapter.dispose();
+  });
+});
+
+describe("desktop grants", () => {
+  it("only accepts a matching selection when asking for access again", async () => {
+    const shell = shellFor().scripts("pick_and_grant_folder", [
+      answer({ path: "/video-other" }),
+      answer(null),
+      answer({ path: "/video" }),
+    ]);
+    const adapter = await adapterOn(shell);
+    const folders = adapter.localFolders!;
+    expect(await folders.requestAccess("/video/clip.mp4")).toBe(false);
+    expect(await folders.requestAccess("/video/clip.mp4")).toBe(false);
+    expect(await folders.requestAccess("/video/clip.mp4")).toBe(true);
+    await adapter.dispose();
+  });
+
+  it("does not claim success on failed save, revoke, clear or read", async () => {
+    const failure = fail(new Error("storage unavailable"));
+    const shell = shellFor().scripts("granted_state", [
+      answer({ persistGrants: true, folders: [], files: [] }), failure,
+    ]).scripts("set_persist_grants", [failure])
+      .scripts("revoke_granted_folder", [failure])
+      .scripts("clear_persisted_grants", [failure]);
+    const adapter = await adapterOn(shell);
+    const folders = adapter.localFolders!;
+    expect(await folders.persistEnabled!()).toBe(true);
+    await expect(folders.setPersistEnabled!(false)).rejects.toBeDefined();
+    expect(folders.persistsHandles).toBe(true);
+    await expect(folders.forget("/video")).rejects.toBeDefined();
+    await expect(folders.clearAll!()).rejects.toBeDefined();
+    expect(await folders.accessState("/video")).toBe("prompt");
+    await adapter.dispose();
   });
 });

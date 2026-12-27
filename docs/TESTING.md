@@ -270,5 +270,5 @@ recurses rather than merely happens.
 | An `<img>`'s `onError` for cover art              | There is no image to fail to load in jsdom.                              |
 | The desktop window's `alwaysOnTop`, and delivery of a real `luma://opened` event | No Tauri runtime in jsdom. A green suite here says the adapter **asks** correctly, not that the shell answers. |
 | The OS drag itself on the desktop                  | Tauri never delivers a `DataTransfer` to the WebView. A green run says the classification and the reads are right, not that dragging a file onto the window works. |
-| The refusal wire format against Rust's serialiser  | Asserted against a hand-written literal; see [SECURITY.md § 10](SECURITY.md#10-what-is-not-defended). |
+| The refusal wire format against Rust's serialiser  | Asserted against a hand-written literal; see [SECURITY.md](SECURITY.md). |
 | Canvas taint and cross-origin capture             | Only detectable at runtime — a pre-check would add a way to be wrong without catching the real case. |

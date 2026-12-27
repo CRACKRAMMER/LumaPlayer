@@ -76,9 +76,12 @@ export class WebProber implements ProberPort {
     const partial = { fallbackTitle: titleFromFilename(filename) };
 
     if (this.read === undefined) {
-      return partialResult(filename, partial, [
-        "This browser reports a file's duration and resolution only while it is playing, so the library stores what the file listing knows.",
-      ]);
+      return withSourceFileFacts(
+        partialResult(filename, partial, [
+          "This browser reports a file's duration and resolution only while it is playing, so the library stores what the file listing knows.",
+        ]),
+        source,
+      );
     }
 
     let input: BrowserProbeInput;
@@ -94,6 +97,25 @@ export class WebProber implements ProberPort {
     // No explicit container hint: `probeFromBrowser` derives it from the
     // filename itself, and passing our own would be a second answer to the same
     // question if the two ever drifted.
-    return probeFromBrowser(input, filename, partial);
+    return withSourceFileFacts(probeFromBrowser(input, filename, partial), source);
   }
+}
+
+function withSourceFileFacts(result: ProbeResult, source: LibrarySource): ProbeResult {
+  const size = result.info.file.size ?? source.size;
+  const modifiedAt = result.info.file.modifiedAt ?? source.modifiedAt;
+  if (size === result.info.file.size && modifiedAt === result.info.file.modifiedAt) {
+    return result;
+  }
+  return {
+    ...result,
+    info: {
+      ...result.info,
+      file: {
+        ...result.info.file,
+        ...(size === undefined ? {} : { size }),
+        ...(modifiedAt === undefined ? {} : { modifiedAt }),
+      },
+    },
+  };
 }

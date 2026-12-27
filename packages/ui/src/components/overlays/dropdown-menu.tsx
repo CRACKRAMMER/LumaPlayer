@@ -38,15 +38,19 @@ export const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup;
 
 export interface DropdownMenuContentProps extends ComponentProps<
   typeof DropdownMenuPrimitive.Content
-> {}
+> {
+  /** Optional portal mount container so menus stay visible inside system fullscreen elements. */
+  container?: HTMLElement | null;
+}
 
 export function DropdownMenuContent({
   className,
   sideOffset = 4,
+  container,
   ...props
 }: DropdownMenuContentProps) {
   return (
-    <DropdownMenuPrimitive.Portal>
+    <DropdownMenuPrimitive.Portal container={container ?? undefined}>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}

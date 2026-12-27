@@ -611,9 +611,10 @@ describe("cancellation is not failure", () => {
     expect(queued.record().state).toBe("cancelled");
     expect(queue.active()).toHaveLength(0);
 
-    // Nothing that was queued may start after the queue is gone.
-    const late = queue.enqueue({ kind: "probe", label: "Late", run: async () => "late" });
-    expect(late.record().state).toBe("queued");
+    // Enqueueing onto a disposed queue is refused rather than leaking an unsettled job.
+    expect(() => queue.enqueue({ kind: "probe", label: "Late", run: async () => "late" })).toThrow(
+      /dispos/i,
+    );
   });
 
   it("does not settle a running job behind its back", async () => {

@@ -47,12 +47,19 @@ use crate::argv::MediaTool;
 /// to stop trusting. A user on that setup gets a not-found and the documented
 /// remedy.
 pub fn system_search_paths(executable_dir: &Path) -> Vec<PathBuf> {
-    let mut paths = vec![executable_dir.to_path_buf()];
+    system_search_paths_opt(Some(executable_dir))
+}
+
+/// Same as [`system_search_paths`], allowing callers to omit `executable_dir`
+/// when `std::env::current_exe()` fails instead of falling back to CWD `.`.
+pub fn system_search_paths_opt(executable_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(dir) = executable_dir {
+        paths.push(dir.to_path_buf());
+    }
 
     #[cfg(target_os = "windows")]
     {
-        // Windows has no `/usr/bin`; the installer's usual location is used
-        // instead. The `PATH` is not consulted, for the reason in the header.
         if let Some(program_files) = std::env::var_os("ProgramFiles") {
             paths.push(PathBuf::from(program_files).join("ffmpeg").join("bin"));
         }
@@ -60,6 +67,8 @@ pub fn system_search_paths(executable_dir: &Path) -> Vec<PathBuf> {
 
     #[cfg(not(target_os = "windows"))]
     {
+        #[cfg(target_os = "macos")]
+        paths.push(PathBuf::from("/opt/homebrew/bin"));
         paths.push(PathBuf::from("/usr/local/bin"));
         paths.push(PathBuf::from("/usr/bin"));
         paths.push(PathBuf::from("/bin"));
@@ -220,7 +229,18 @@ mod tests {
         let paths = system_search_paths(&exe_dir);
         assert_eq!(paths.first(), Some(&exe_dir));
 
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            &paths[1..],
+            [
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/local/bin"),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/bin")
+            ]
+        );
+
+        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
         assert_eq!(
             &paths[1..],
             [

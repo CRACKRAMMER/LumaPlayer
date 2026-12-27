@@ -44,7 +44,12 @@ import {
   type LibraryFolder,
   type LibraryFolderInit,
 } from "./library-folder";
-import type { LibraryItem } from "./media-item";
+import {
+  createLibraryItem,
+  type LibraryItem,
+  type LibraryItemKind,
+  type LibrarySource,
+} from "./media-item";
 import {
   applyProgressUpdate,
   emptyProgress,
@@ -95,11 +100,14 @@ export interface LibraryServiceOptions {
    * every item look newly played.
    */
   readonly clock: Clock;
+  /** Called only after changes to the history setting reach storage. */
+  readonly onHistoryChange?: (enabled: boolean) => void;
 }
 
 export class LibraryService {
   private readonly repository: LibraryRepository;
   private readonly clock: Clock;
+  private readonly onHistoryChange: LibraryServiceOptions["onHistoryChange"];
 
   /**
    * Cached settings, and the repair report that came with them.
@@ -109,10 +117,22 @@ export class LibraryService {
    * settings read that *failed* must not be mistaken for one that succeeded.
    */
   private cached?: { settings: LibrarySettings; repaired: readonly string[] };
+  /** Serialises read-modify-write operations so rapid UI edits cannot overwrite each other. */
+  private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(repository: LibraryRepository, options: LibraryServiceOptions) {
     this.repository = repository;
     this.clock = options.clock;
+    this.onHistoryChange = options.onHistoryChange;
+  }
+
+  private serialiseWrite<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(work, work);
+    this.writeQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   // --- Settings ------------------------------------------------------------
@@ -131,8 +151,11 @@ export class LibraryService {
 
   /** Settings plus the fields that had to be repaired, for a one-time notice. */
   async settingsWithReport(): Promise<{ settings: LibrarySettings; repaired: readonly string[] }> {
-    if (this.cached === undefined)
-      this.cached = coerceLibrarySettings(await this.repository.readSettings());
+    if (this.cached === undefined) {
+      const result = coerceLibrarySettings(await this.repository.readSettings());
+      // A concurrent settings write may already have installed a newer value.
+      this.cached ??= result;
+    }
     return this.cached;
   }
 
@@ -147,13 +170,18 @@ export class LibraryService {
   }
 
   async updateSettings(patch: LibrarySettingsPatch): Promise<LibrarySettings> {
-    const record = await this.repository.writeSettings(patch);
-    // Re-coerce from the record the repository returned, not from the patch:
-    // the repository is the one that knows what was actually stored, and a
-    // patch carrying a value out of range must be reported as repaired here
-    // rather than accepted into the cache and clamped later by a different path.
-    this.cached = coerceLibrarySettings(record);
-    return this.cached.settings;
+    return this.serialiseWrite(async () => {
+      const record = await this.repository.writeSettings(patch);
+      // Re-coerce from the record the repository returned, not from the patch:
+      // the repository is the one that knows what was actually stored, and a
+      // patch carrying a value out of range must be reported as repaired here
+      // rather than accepted into the cache and clamped later by a different path.
+      this.cached = coerceLibrarySettings(record);
+      if (patch["playbackHistoryEnabled"] !== undefined) {
+        this.onHistoryChange?.(this.cached.settings.playbackHistoryEnabled);
+      }
+      return this.cached.settings;
+    });
   }
 
   /** Drop the cache so the next read sees another window's write. */
@@ -183,125 +211,167 @@ export class LibraryService {
    * the item was already finished (which the update recomputes rather than
    * inheriting).
    */
-  async reportProgress(update: ProgressUpdate): Promise<PlaybackProgress> {
-    const [previous, rules] = await Promise.all([
-      this.repository.getProgress(update.mediaId),
-      this.progressRules(),
-    ]);
+  /**
+   * Remember a directly opened file or URL as a standalone library item
+   * (`folderId: undefined`) so it remains replayable across restarts and
+   * appears in Continue Watching. Preserves any existing folder-scanned item.
+   */
+  async rememberOpenedSource(
+    source: LibrarySource,
+    options: {
+      readonly title?: string;
+      readonly kind?: LibraryItemKind;
+      readonly duration?: number;
+    } = {},
+  ): Promise<LibraryItem> {
+    return this.serialiseWrite(async () => {
+      const existing = await this.repository.getItem(source.id);
+      if (existing !== undefined) {
+        if (
+          options.duration !== undefined &&
+          Number.isFinite(options.duration) &&
+          options.duration > 0 &&
+          existing.facts.duration === undefined
+        ) {
+          const updated: LibraryItem = {
+            ...existing,
+            facts: { ...existing.facts, duration: options.duration },
+            updatedAt: this.clock(),
+          };
+          await this.repository.upsertItems([updated]);
+          return updated;
+        }
+        return existing;
+      }
 
-    const next = applyProgressUpdate(previous, update, rules, this.clock);
-    await this.repository.putProgress([next]);
-    return next;
+      const item = createLibraryItem(
+        {
+          source,
+          ...(options.kind === undefined ? {} : { kind: options.kind }),
+          metadata: { title: options.title?.trim() || source.displayName },
+          facts: {
+            probedAt: this.clock(),
+            videoTrackCount: options.kind === "audio" ? 0 : 1,
+            audioTrackCount: options.kind === "image" ? 0 : 1,
+            subtitleTrackCount: 0,
+            chapterCount: 0,
+            hasArtwork: false,
+            ...(options.duration !== undefined &&
+            Number.isFinite(options.duration) &&
+            options.duration > 0
+              ? { duration: options.duration }
+              : {}),
+          },
+        },
+        this.clock,
+      );
+      await this.repository.upsertItems([item]);
+      return item;
+    });
   }
 
-  /**
-   * Record that the user started playing something.
-   *
-   * The event is written when playback *starts* rather than when it ends, for
-   * two reasons: a crash or a force-quit must not lose the fact that the user
-   * watched something, and "Recently played" has to show the item the user is
-   * playing right now — which is precisely when they are most likely to look at
-   * it.
-   *
-   * The consequence, stated because it is visible in the data: the entry's
-   * `completed` and `position` describe the moment the play was recorded, and
-   * are not rewritten afterwards. Rewriting a log row is how a log stops being
-   * one, and the current position is already answered by the progress row.
-   *
-   * Returns the entry, or `undefined` when history is disabled — the same
-   * contract as `recordPlay`, so the caller cannot accidentally store a
-   * suppressed record.
-   */
+  async reportProgress(update: ProgressUpdate): Promise<PlaybackProgress> {
+    return this.serialiseWrite(async () => {
+      const [previous, rules] = await Promise.all([
+        this.repository.getProgress(update.mediaId),
+        this.progressRules(),
+      ]);
+
+      const next = applyProgressUpdate(previous, update, rules, this.clock);
+      await this.repository.putProgress([next]);
+      return next;
+    });
+  }
+
   async recordPlay(
     play: HistoryPlay,
     options: { readonly update?: Omit<ProgressUpdate, "mediaId"> } = {},
   ): Promise<HistoryEntry | undefined> {
-    const [policy, item] = await Promise.all([
-      this.historyPolicy(),
-      this.repository.getItem(play.mediaId),
-    ]);
+    return this.serialiseWrite(async () => {
+      const [policy, item] = await Promise.all([
+        this.historyPolicy(),
+        this.repository.getItem(play.mediaId),
+      ]);
 
-    if (options.update !== undefined) {
-      await this.reportProgress({ mediaId: play.mediaId, ...options.update });
-    }
+      let progress: PlaybackProgress | undefined;
+      if (options.update !== undefined) {
+        const [previous, rules] = await Promise.all([
+          this.repository.getProgress(play.mediaId),
+          this.progressRules(),
+        ]);
+        progress = applyProgressUpdate(
+          previous,
+          { mediaId: play.mediaId, ...options.update },
+          rules,
+          this.clock,
+        );
+        await this.repository.putProgress([progress]);
+      } else {
+        progress = await this.repository.getProgress(play.mediaId);
+      }
 
-    const progress = await this.repository.getProgress(play.mediaId);
-    const entry = recordPlay(
-      {
-        ...play,
-        // The item's own title wins over what the caller passed only when the
-        // caller passed nothing: a playlist entry and a library file can
-        // disagree about the title, and the caller is the one that knows which
-        // surface the user pressed play on.
-        title: play.title || item?.metadata.title || play.mediaId,
-        ...(play.artist === undefined && item?.metadata.artist !== undefined
-          ? { artist: item.metadata.artist }
-          : {}),
-        ...(play.kind === undefined && item !== undefined ? { kind: item.kind } : {}),
-        ...(play.duration === undefined && item?.facts.duration !== undefined
-          ? { duration: item.facts.duration }
-          : {}),
-        ...(play.position === undefined && progress !== undefined
-          ? { position: progress.position }
-          : {}),
-        ...(play.completed === undefined && progress !== undefined
-          ? { completed: progress.finished }
-          : {}),
-      },
-      policy,
-      this.clock(),
-    );
+      const entry = recordPlay(
+        {
+          ...play,
+          title: play.title || item?.metadata.title || play.mediaId,
+          ...(play.artist === undefined && item?.metadata.artist !== undefined
+            ? { artist: item.metadata.artist }
+            : {}),
+          ...(play.kind === undefined && item !== undefined ? { kind: item.kind } : {}),
+          ...(play.duration === undefined && item?.facts.duration !== undefined
+            ? { duration: item.facts.duration }
+            : {}),
+          ...(play.position === undefined && progress !== undefined
+            ? { position: progress.position }
+            : {}),
+          ...(play.completed === undefined && progress !== undefined
+            ? { completed: progress.finished }
+            : {}),
+        },
+        policy,
+        this.clock(),
+      );
 
-    if (entry === undefined) return undefined;
-    await this.repository.appendHistory([entry], { retain: policy.maxEntries });
-    return entry;
+      if (entry === undefined) return undefined;
+      await this.repository.appendHistory([entry], { retain: policy.maxEntries });
+      return entry;
+    });
   }
 
-  /**
-   * The user marked an item watched, or the item reached the end.
-   *
-   * With no row yet, one is created from the item's stored duration: marking a
-   * file watched before it has ever been played is a real action (a user
-   * clearing a backlog), and refusing it because there is nothing to update
-   * would leave them unable to mark it at all.
-   *
-   * Returns `undefined` for a media the library has neither a row nor an item
-   * for — storing a row then would put a phantom into the store that the UI
-   * could never render.
-   */
   async markWatched(mediaId: string): Promise<PlaybackProgress | undefined> {
-    const [previous, rules, item] = await Promise.all([
-      this.repository.getProgress(mediaId),
-      this.progressRules(),
-      this.repository.getItem(mediaId),
-    ]);
+    return this.serialiseWrite(async () => {
+      const [previous, rules, item] = await Promise.all([
+        this.repository.getProgress(mediaId),
+        this.progressRules(),
+        this.repository.getItem(mediaId),
+      ]);
 
-    if (previous === undefined && item === undefined) return undefined;
+      if (previous === undefined && item === undefined) return undefined;
 
-    const base = previous ?? withDuration(emptyProgress(mediaId, this.clock), item?.facts.duration);
-    const next = markWatched(base, this.clock, rules);
-    await this.repository.putProgress([next]);
-    return next;
+      const base =
+        previous ?? withDuration(emptyProgress(mediaId, this.clock), item?.facts.duration);
+      const next = markWatched(base, this.clock, rules);
+      await this.repository.putProgress([next]);
+      return next;
+    });
   }
 
-  /**
-   * The user marked an item unwatched (§ 三十四).
-   *
-   * The position is cleared along with the flag — see `markUnwatched` for why
-   * clearing only the flag reproduces the bug the brief describes.
-   */
   async markUnwatched(mediaId: string): Promise<void> {
-    const previous = await this.repository.getProgress(mediaId);
-    if (previous === undefined) {
-      await this.repository.deleteProgress([mediaId]);
-      return;
-    }
-    await this.repository.putProgress([markUnwatched(previous, this.clock)]);
+    return this.serialiseWrite(async () => {
+      const previous = await this.repository.getProgress(mediaId);
+      if (previous === undefined) {
+        await this.repository.deleteProgress([mediaId]);
+        return;
+      }
+      await this.repository.putProgress([markUnwatched(previous, this.clock)]);
+    });
   }
 
   /** Forget where the user was, without touching history or the item. */
   async clearProgress(mediaId: string): Promise<void> {
-    await this.repository.deleteProgress([mediaId]);
+    return this.serialiseWrite(async () => {
+      await this.repository.deleteProgress([mediaId]);
+    });
   }
 
   async getProgressBatch(ids: readonly string[]) {
@@ -382,7 +452,7 @@ export class LibraryService {
   }
 
   async clearHistory(): Promise<void> {
-    await this.repository.clearHistory();
+    await this.serialiseWrite(() => this.repository.clearHistory());
   }
 
   /** The privacy policy as a value, for the settings panel and for tests. */
@@ -472,11 +542,13 @@ export class LibraryService {
    * stored row rather than from what the row looked like when it was rendered.
    */
   async toggleFavourite(id: string): Promise<boolean> {
-    const item = await this.repository.getItem(id);
-    if (item === undefined) return false;
-    const next = !item.favourite;
-    await this.repository.setFavourite([id], next, this.clock());
-    return next;
+    return this.serialiseWrite(async () => {
+      const item = await this.repository.getItem(id);
+      if (item === undefined) return false;
+      const next = !item.favourite;
+      await this.repository.setFavourite([id], next, this.clock());
+      return next;
+    });
   }
 
   async favourites(query: Omit<LibraryItemQuery, "favourite"> = {}) {
@@ -493,12 +565,14 @@ export class LibraryService {
    * the same files and disagree about `lastScanAt`.
    */
   async addFolder(path: string, init: LibraryFolderInit = {}): Promise<LibraryFolder | undefined> {
-    const folder = libraryFolderFromPath(path, this.clock, init);
-    if (folder === undefined) return undefined;
-    const existing = (await this.repository.listFolders()).find((root) => root.id === folder.id);
-    if (existing) return existing;
-    await this.repository.putFolder(folder);
-    return folder;
+    return this.serialiseWrite(async () => {
+      const folder = libraryFolderFromPath(path, this.clock, init);
+      if (folder === undefined) return undefined;
+      const existing = (await this.repository.listFolders()).find((root) => root.id === folder.id);
+      if (existing) return existing;
+      await this.repository.putFolder(folder);
+      return folder;
+    });
   }
 
   async folders(): Promise<readonly LibraryFolder[]> {
@@ -521,9 +595,12 @@ export class LibraryService {
 
   /** Detach a root and its catalogue, preserving progress and history for re-adds. */
   async detachFolder(folderId: string): Promise<void> {
-    const ids = await matchingIds((page) =>
-      this.repository.listItems({ folderId, missing: "include", page }),
-    );
+    const ids =
+      this.repository.listItemsByFolder !== undefined
+        ? (await this.repository.listItemsByFolder(folderId)).map((item) => item.id)
+        : await matchingIds((page) =>
+            this.repository.listItems({ folderId, missing: "include", page }),
+          );
     await this.repository.transaction(async (tx) => {
       tx.deleteItems(ids);
       tx.deleteFolder(folderId);
@@ -570,11 +647,13 @@ export class LibraryService {
     id: string,
     edit: (playlist: PlaylistDocument) => PlaylistDocument,
   ): Promise<PlaylistDocument | undefined> {
-    const current = await this.repository.getPlaylist(id);
-    if (current === undefined) return undefined;
-    const next = edit(current);
-    if (next !== current) await this.repository.putPlaylist(next);
-    return next;
+    return this.serialiseWrite(async () => {
+      const current = await this.repository.getPlaylist(id);
+      if (current === undefined) return undefined;
+      const next = edit(current);
+      if (next !== current) await this.repository.putPlaylist(next);
+      return next;
+    });
   }
 
   async renamePlaylist(id: string, name: string): Promise<PlaylistDocument | undefined> {
@@ -589,11 +668,13 @@ export class LibraryService {
     id: string,
     items: readonly PlaylistItemInit[],
   ): Promise<{ playlist: PlaylistDocument; rejected: readonly string[] } | undefined> {
-    const current = await this.repository.getPlaylist(id);
-    if (current === undefined) return undefined;
-    const result = addPlaylistItems(current, items, this.clock);
-    if (result.playlist !== current) await this.repository.putPlaylist(result.playlist);
-    return result;
+    return this.serialiseWrite(async () => {
+      const current = await this.repository.getPlaylist(id);
+      if (current === undefined) return undefined;
+      const result = addPlaylistItems(current, items, this.clock);
+      if (result.playlist !== current) await this.repository.putPlaylist(result.playlist);
+      return result;
+    });
   }
 
   async removePlaylistItem(id: string, itemId: string): Promise<PlaylistDocument | undefined> {
@@ -648,7 +729,9 @@ export class LibraryService {
     options: ImportPlaylistOptions = {},
   ): Promise<ImportedPlaylist> {
     const imported = importPlaylistDocument(text, options, this.clock);
-    await this.repository.putPlaylist(imported.document);
+    if (imported.rejected === undefined) {
+      await this.repository.putPlaylist(imported.document);
+    }
     return imported;
   }
 
@@ -678,8 +761,10 @@ export class LibraryService {
    * believing they are removing *a* thing.
    */
   async clearAll(): Promise<void> {
-    await this.repository.clear();
-    this.cached = undefined;
+    await this.serialiseWrite(async () => {
+      await this.repository.clear();
+      this.cached = undefined;
+    });
   }
 }
 

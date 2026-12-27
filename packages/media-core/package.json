@@ -1,6 +1,6 @@
 {
   "name": "@luma/media-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Headless media domain model: sources, tracks, metadata, containers/codecs, capability descriptors, M3U parsing, probe normalisation.",
   "license": "MIT",
   "type": "module",

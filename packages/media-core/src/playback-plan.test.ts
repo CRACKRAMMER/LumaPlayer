@@ -110,6 +110,28 @@ describe("planPlayback — direct play", () => {
     expect(plan.reason).toBe("unprobed-assume-playable");
   });
 
+  it("recommends transcode for WMV/ASF videos on desktop and unsupported on web", () => {
+    const desktopPlan = planPlayback(
+      input({
+        container: "asf",
+        tracks: tracksOf(["wmv3"], ["wmav2"]),
+        hasDesktopFallback: true,
+      }),
+    );
+    expect(desktopPlan.strategy).toBe("transcode");
+    expect(desktopPlan.targetContainer).toBe("mp4");
+    expect(containerDisplayName("asf")).toBe("ASF / WMV");
+
+    const webPlan = planPlayback(
+      input({
+        container: "asf",
+        tracks: tracksOf(["wmv3"], ["wmav2"]),
+        hasDesktopFallback: false,
+      }),
+    );
+    expect(webPlan.strategy).toBe("unsupported");
+  });
+
   it("direct plays an unmeasured codec rather than reading 'unknown' as a refusal", () => {
     const plan = planPlayback(
       input({

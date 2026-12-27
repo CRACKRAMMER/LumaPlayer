@@ -28,8 +28,9 @@ Thumbs.db
 
 # env
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.sample
 
 # generated fixtures (regenerable via `pnpm fixtures`)
 fixtures/generated/
@@ -41,6 +42,9 @@ fixtures/generated/
 *.p12
 *.pfx
 *.key
+*.pkcs12
+*.pass
+*.mobileprovision
 *.idsig
 **/keystore.properties
 **/key.properties

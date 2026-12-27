@@ -1,6 +1,6 @@
 {
   "name": "@luma/web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Luma for the web: installable PWA media player and library.",
   "type": "module",
@@ -21,7 +21,6 @@
     "typecheck": "tsc -b"
   },
   "dependencies": {
-    "@crackrammer/prism-design-media": "file:../../vendor/crackrammer-prism-design-media-1.1.0-54f0476408.tgz",
     "@luma/library-core": "workspace:*",
     "@luma/media-core": "workspace:*",
     "@luma/media-ui": "workspace:*",
@@ -33,9 +32,9 @@
     "@luma/ui": "workspace:*",
     "dashjs": "catalog:",
     "hls.js": "catalog:",
+    "lucide-react": "catalog:",
     "react": "catalog:",
-    "react-dom": "catalog:",
-    "zustand": "catalog:"
+    "react-dom": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "catalog:",

@@ -360,7 +360,13 @@ export function summariseStderr(stderr: string, limit = MAX_STDERR_SUMMARY_LENGT
  * spec's rule is about paths, not about filenames.
  */
 export function redactFreeText(text: string, limit = MAX_FAILURE_MESSAGE_LENGTH): string {
-  const redacted = text
+  // First redact quoted paths that may contain spaces (e.g. `open '/Users/ana/My Videos/clip.mkv'`),
+  // since whitespace tokenisation would otherwise leave everything after the first space unredacted.
+  const quotedRedacted = text.replace(
+    /(['"`])((?:[a-zA-Z]:[\\/]|\\\\|\/|~)[^'"`\r\n]+)\1/g,
+    (_match, quote: string, inner: string) => `${quote}${redactTokenBody(inner)}${quote}`,
+  );
+  const redacted = quotedRedacted
     .split(/(\s+)/)
     .map((token) => (isWhitespace(token) ? token : redactToken(token)))
     .join("");

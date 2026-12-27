@@ -25,3 +25,23 @@
 /* The shared application, which the build's working directory does not contain. */
 @source "../../web/src";
 @source not "../../web/src/**/*.test.{ts,tsx}";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+
+  html,
+  body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-text);
+  }
+}

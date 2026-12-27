@@ -52,6 +52,11 @@ export const DEFAULT_TOAST_DURATION = 5_000;
  */
 export const DEFAULT_TOAST_LIMIT = 4;
 
+export interface ToastAction {
+  readonly label: string;
+  readonly onClick: () => void;
+}
+
 export interface ToastOptions {
   /**
    * A stable identity for this message.
@@ -64,6 +69,8 @@ export interface ToastOptions {
   title: ReactNode;
   description?: ReactNode;
   variant?: ToastVariant;
+  /** Optional inline action button (e.g. Undo). Clicking it also dismisses the toast. */
+  action?: ToastAction;
   /**
    * Milliseconds before it dismisses itself. A non-finite or non-positive value
    * means **never** — a toast for an error the user has to acknowledge, or one
@@ -110,6 +117,7 @@ export function Toast({
   title,
   description,
   variant = "info",
+  action,
   duration = DEFAULT_TOAST_DURATION,
   open: openProp,
   defaultOpen = true,
@@ -196,19 +204,31 @@ export function Toast({
           {title}
         </p>
         {description ? <p className="mt-0.5 text-text-muted">{description}</p> : null}
+        {action ? (
+          <button
+            type="button"
+            onClick={() => {
+              action.onClick();
+              setOpen(false);
+            }}
+            className={cn(
+              "mt-1.5 inline-flex min-h-8 items-center rounded-control border border-border bg-surface px-2.5 py-1 text-xs font-medium text-accent",
+              "transition-colors duration-(--motion-fast) hover:bg-surface-hover",
+              "outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            )}
+          >
+            {action.label}
+          </button>
+        ) : null}
       </div>
 
       <button
         type="button"
         aria-label={dismissLabel}
         onClick={() => setOpen(false)}
-        // Always rendered and always visible. The opacity-until-hover version is
-        // prettier and wrong twice over: there is no hover on a touch screen, so
-        // the only way out of the toast is invisible there, and it hides a
-        // focusable control from a keyboard user until the moment they reach it,
-        // which is the worst possible moment to look like nothing.
         className={cn(
-          "-my-1 -mr-1 shrink-0 rounded-control p-1 text-text-subtle",
+          "-my-1 -mr-1 inline-flex shrink-0 items-center justify-center rounded-control p-1 text-text-subtle",
+          "[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11",
           "transition-colors duration-(--motion-fast)",
           "hover:bg-surface-hover hover:text-text",
           "outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",

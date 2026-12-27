@@ -273,4 +273,31 @@ describe("useTimelineScrub", () => {
     expect(result.current.scrub).toBe(latch);
     expect(result.current.position).toBe(TEST_DURATION / 2);
   });
+
+  it("releases settling immediately on seeked even for short paused scrubs or keyframe snaps", async () => {
+    const player = createTestPlayer({ seekMode: "deferred" });
+    await openMedia(player, { autoplay: false });
+    const { result } = renderHook(() => useTimelineScrub(player.controller));
+
+    act(() => {
+      player.engine.tick(40);
+    });
+    // Scrub to 42s while paused; the video snaps back to an earlier keyframe at
+    // 40.1s (within 0.5s of origin, >0.5s from target). Without listening to
+    // `seeked`, `settleScrub` would mistake 40.1s for "engine hasn't acted yet"
+    // and stay stuck in `settling` forever.
+    act(() => {
+      result.current.commit(42);
+    });
+    expect(result.current.settling).toBe(true);
+
+    act(() => {
+      player.engine.beginSeek();
+      player.engine.finishSeek(40.1);
+    });
+
+    expect(result.current.settling).toBe(false);
+    expect(result.current.active).toBe(false);
+    expect(result.current.position).toBeCloseTo(40.1, 5);
+  });
 });

@@ -37,7 +37,8 @@ export const sliderPartClasses = {
   // accent, so a solid thumb would vanish into its own track the moment the
   // value moved past it.
   thumb: cn(
-    "block size-4 rounded-pill border-2 border-accent bg-surface-elevated",
+    "relative block size-4 rounded-pill border-2 border-accent bg-surface-elevated",
+    "[@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-3.5 [@media(pointer:coarse)]:before:content-['']",
     "outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
     "focus-visible:ring-offset-2 focus-visible:ring-offset-background",
   ),

@@ -59,7 +59,7 @@ import type { EngineCapabilities, EngineLoadOptions } from "../../engine";
 import { AUTO_QUALITY_ID } from "../../engine";
 import type { EngineQuality } from "../../engine";
 import { describeVariant, throwIfDestroyed } from "../support";
-import { WebPlaybackEngine, type WebEngineOptions } from "../web";
+import { WebPlaybackEngine, redactUrlForError, type WebEngineOptions } from "../web";
 import type { HTMLMediaElementLike } from "../web/element";
 
 const log = createLogger("luma:player:dash");
@@ -146,13 +146,13 @@ const LICENCE_MESSAGE =
  * (`key_session`) or as any of fifteen codes, and one sentence in one place is
  * what stops the two paths describing the same failure differently.
  */
-const TAG_MESSAGES: Readonly<Record<string, string>> = {
-  download: "A part of this stream could not be downloaded.",
-  manifestError: "This stream's manifest could not be read.",
-  capability: "This browser cannot play this stream.",
-  mediasource: "This browser cannot play this stream.",
-  cc: "This stream's subtitles could not be read.",
-};
+const TAG_MESSAGES = new Map<string, string>([
+  ["download", "A part of this stream could not be downloaded."],
+  ["manifestError", "This stream's manifest could not be read."],
+  ["capability", "This browser cannot play this stream."],
+  ["mediasource", "This browser cannot play this stream."],
+  ["cc", "This stream's subtitles could not be read."],
+]);
 
 // --- The injected library, as this engine uses it ---------------------------
 
@@ -392,8 +392,9 @@ export class DashPlaybackEngine extends WebPlaybackEngine {
 
   /** The live player, or `undefined` before the first load and after teardown. */
   private player: DashPlayerLike | undefined;
-  /** The current load's start position. See `load`. */
+  /** The current load's start position and generation token. See `load`. */
   private startPosition: number | undefined;
+  private dashLoadGeneration = 0;
 
   constructor(options: DashEngineOptions) {
     if (typeof options.dash !== "function") {
@@ -464,6 +465,7 @@ export class DashPlaybackEngine extends WebPlaybackEngine {
   // --- Transport -----------------------------------------------------------
 
   override async load(source: MediaSource, options: EngineLoadOptions = {}): Promise<void> {
+    const gen = ++this.dashLoadGeneration;
     this.startPosition = options.startPosition;
     try {
       await super.load(
@@ -475,7 +477,7 @@ export class DashPlaybackEngine extends WebPlaybackEngine {
         { ...options, startPosition: undefined },
       );
     } finally {
-      this.startPosition = undefined;
+      if (this.dashLoadGeneration === gen) this.startPosition = undefined;
     }
   }
 
@@ -750,7 +752,7 @@ export class DashPlaybackEngine extends WebPlaybackEngine {
         ...classified.details,
         ...(failure.tag === undefined ? {} : { dash: failure.tag }),
         ...(failure.code === undefined ? {} : { dashCode: failure.code }),
-        ...(failure.url === undefined ? {} : { dashUrl: failure.url }),
+        ...(failure.url === undefined ? {} : { dashUrl: redactUrlForError(failure.url) }),
       },
     });
   }
@@ -1038,7 +1040,7 @@ function urlOf(detail: unknown): string | undefined {
 /** What to tell the user about a failure. See `TAG_MESSAGES`. */
 function describeFailure(failure: DashFailure): string {
   if (failure.tag !== undefined) {
-    const known = TAG_MESSAGES[failure.tag];
+    const known = TAG_MESSAGES.get(failure.tag);
     if (known !== undefined) return known;
   }
   // The library's own text when there is any, and otherwise the code: an unlisted

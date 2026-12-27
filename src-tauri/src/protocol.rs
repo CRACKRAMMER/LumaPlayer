@@ -33,12 +33,63 @@
 use std::borrow::Cow;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use luma_stream::range::{parse_range, RangeRequest};
-use tauri::http::{header, Request, Response, StatusCode};
+use tauri::http::{header, Method, Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
+use tokio::sync::Semaphore;
 
 use crate::state::AppState;
+
+const MAX_CONCURRENT_CHUNKS: usize = 16;
+
+fn chunk_semaphore() -> &'static Semaphore {
+    static SEM: OnceLock<Semaphore> = OnceLock::new();
+    SEM.get_or_init(|| Semaphore::new(MAX_CONCURRENT_CHUNKS))
+}
+
+pub(crate) fn allowed_cors_origin(origin: Option<&str>) -> Option<&'static str> {
+    match origin? {
+        "tauri://localhost" => Some("tauri://localhost"),
+        "http://tauri.localhost" => Some("http://tauri.localhost"),
+        "https://tauri.localhost" => Some("https://tauri.localhost"),
+        #[cfg(debug_assertions)]
+        "http://localhost:5174" => Some("http://localhost:5174"),
+        _ => None,
+    }
+}
+
+pub(crate) fn open_regular_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT prevents transparently following symlinks/junctions.
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        let meta = file.metadata()?;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "reparse points are not allowed",
+            ));
+        }
+    }
+    Ok(file)
+}
 
 /// The scheme the frontend asks for. Exported to TypeScript in
 /// `@luma/platform`; changing it here without changing it there produces a
@@ -64,16 +115,34 @@ pub fn handle<R: Runtime>(
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
+    let method = request.method().clone();
+    if method != Method::GET && method != Method::HEAD {
+        responder.respond(
+            Response::builder()
+                .status(StatusCode::METHOD_NOT_ALLOWED)
+                .header(header::ALLOW, "GET, HEAD")
+                .header(NOSNIFF_NAME, NOSNIFF_VALUE)
+                .header(header::CONTENT_LENGTH, "0")
+                .body(Cow::Borrowed(&[][..]))
+                .expect("static headers are valid"),
+        );
+        return;
+    }
+
     let uri = request.uri();
+    #[cfg(target_os = "windows")]
+    if let Some(host) = uri.host() {
+        if !host.eq_ignore_ascii_case(LOCALHOST) && !host.eq_ignore_ascii_case("media") {
+            responder.respond(plain(StatusCode::NOT_FOUND, "No such media."));
+            return;
+        }
+    }
 
     let Some(id) = media_id_from_uri(uri.host(), uri.path()) else {
         responder.respond(plain(StatusCode::NOT_FOUND, "No such media."));
         return;
     };
 
-    // The path is resolved here, while the state borrow is alive, and the owned
-    // result is what crosses into the task. `State<'_, _>` borrows the context,
-    // which does not outlive this call.
     let path = {
         let state = context.app_handle().state::<AppState>();
         match state.resolve_media(&id) {
@@ -90,26 +159,63 @@ pub fn handle<R: Runtime>(
         .get(header::RANGE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let raw_origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok());
+    let cors_origin = match raw_origin {
+        None => None,
+        Some(origin) => match allowed_cors_origin(Some(origin)) {
+            Some(allowed) => Some(allowed),
+            None => {
+                responder.respond(plain(StatusCode::FORBIDDEN, "Origin not allowed."));
+                return;
+            }
+        },
+    };
+    let head_only = method == Method::HEAD;
 
-    // The read happens off the WebView's thread. A handler that reads from disk
-    // inline stalls the event loop for the length of the read, which on a seek
-    // into a large file is visible as a stutter.
-    tauri::async_runtime::spawn_blocking(move || {
-        responder.respond(read_chunk(&path, range_header.as_deref()));
+    tauri::async_runtime::spawn(async move {
+        let Ok(_permit) = chunk_semaphore().acquire().await else {
+            responder.respond(plain(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Media server shutting down.",
+            ));
+            return;
+        };
+        let response = tauri::async_runtime::spawn_blocking(move || {
+            read_chunk_with_options(&path, range_header.as_deref(), head_only, cors_origin)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            plain(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "That file cannot be read.",
+            )
+        });
+        responder.respond(response);
     });
 }
 
-/// Read the requested bytes, or the first chunk of them.
+#[cfg(test)]
 fn read_chunk(path: &Path, range_header: Option<&str>) -> Response<Cow<'static, [u8]>> {
-    let mut file = match std::fs::File::open(path) {
+    read_chunk_with_options(path, range_header, false, None)
+}
+
+/// Read the requested bytes, or headers only for HEAD.
+fn read_chunk_with_options(
+    path: &Path,
+    range_header: Option<&str>,
+    head_only: bool,
+    cors_origin: Option<&'static str>,
+) -> Response<Cow<'static, [u8]>> {
+    let mut file = match open_regular_nofollow(path) {
         Ok(file) => file,
-        // The file was registered and has since been removed, or the user
-        // revoked read permission on it. Both are "gone" from here.
         Err(_) => return plain(StatusCode::NOT_FOUND, "That file is no longer readable."),
     };
 
-    let total = match file.metadata() {
-        Ok(metadata) => metadata.len(),
+    let metadata = match file.metadata() {
+        Ok(metadata) => metadata,
         Err(_) => {
             return plain(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -117,16 +223,69 @@ fn read_chunk(path: &Path, range_header: Option<&str>) -> Response<Cow<'static, 
             )
         }
     };
+    if !metadata.is_file() {
+        return plain(StatusCode::NOT_FOUND, "That file is no longer readable.");
+    }
+    let total = metadata.len();
 
     let request = parse_range(range_header, total);
+    if head_only {
+        match request {
+            RangeRequest::Whole => {
+                let mut builder = Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, content_type_for(path))
+                    .header(header::CONTENT_LENGTH, total.to_string())
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(header::CACHE_CONTROL, "no-store")
+                    .header(NOSNIFF_NAME, NOSNIFF_VALUE);
+                if let Some(origin) = cors_origin {
+                    builder = builder
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+                        .header(header::VARY, "Origin");
+                }
+                return builder
+                    .body(Cow::Borrowed(&[][..]))
+                    .expect("static headers are valid");
+            }
+            RangeRequest::Partial(range) => {
+                let range = range.capped();
+                let wanted = range.length();
+                let mut builder = Response::builder()
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header(header::CONTENT_TYPE, content_type_for(path))
+                    .header(header::CONTENT_LENGTH, wanted.to_string())
+                    .header(header::CONTENT_RANGE, range.content_range(total))
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(header::CACHE_CONTROL, "no-store")
+                    .header(NOSNIFF_NAME, NOSNIFF_VALUE);
+                if let Some(origin) = cors_origin {
+                    builder = builder
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+                        .header(header::VARY, "Origin");
+                }
+                return builder
+                    .body(Cow::Borrowed(&[][..]))
+                    .expect("static headers are valid");
+            }
+            RangeRequest::Unsatisfiable => {}
+        }
+    }
+
     if total == 0 && matches!(request, RangeRequest::Whole) {
-        return Response::builder()
+        let mut builder = Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, content_type_for(path))
             .header(header::CONTENT_LENGTH, "0")
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::CACHE_CONTROL, "no-store")
-            .header(NOSNIFF_NAME, NOSNIFF_VALUE)
+            .header(NOSNIFF_NAME, NOSNIFF_VALUE);
+        if let Some(origin) = cors_origin {
+            builder = builder
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+                .header(header::VARY, "Origin");
+        }
+        return builder
             .body(Cow::Borrowed(&[][..]))
             .expect("static headers are valid");
     }
@@ -137,19 +296,23 @@ fn read_chunk(path: &Path, range_header: Option<&str>) -> Response<Cow<'static, 
         },
         RangeRequest::Partial(range) => range,
         RangeRequest::Unsatisfiable => {
-            return Response::builder()
+            let mut builder = Response::builder()
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .header(header::CONTENT_RANGE, format!("bytes */{total}"))
                 .header(header::ACCEPT_RANGES, "bytes")
                 .header(header::CONTENT_LENGTH, "0")
-                .header(NOSNIFF_NAME, NOSNIFF_VALUE)
+                .header(NOSNIFF_NAME, NOSNIFF_VALUE);
+            if let Some(origin) = cors_origin {
+                builder = builder
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+                    .header(header::VARY, "Origin");
+            }
+            return builder
                 .body(Cow::Borrowed(&[][..]))
                 .expect("a response with no body cannot fail to build");
         }
     };
 
-    // The cap, applied after parsing so that the `Content-Range` the client
-    // receives describes what was actually sent rather than what was asked for.
     let range = range.capped();
     let wanted = range.length();
 
@@ -160,8 +323,6 @@ fn read_chunk(path: &Path, range_header: Option<&str>) -> Response<Cow<'static, 
         );
     }
 
-    // Read exactly the range and no further: `read_to_end` on a media file is
-    // how a seek turns into an allocation the size of the film.
     let mut body = Vec::with_capacity(wanted as usize);
     if file.take(wanted).read_to_end(&mut body).is_err() {
         return plain(
@@ -170,13 +331,6 @@ fn read_chunk(path: &Path, range_header: Option<&str>) -> Response<Cow<'static, 
         );
     }
 
-    // A short read means the file shrank between the metadata call and here —
-    // another program is still writing it, or it was truncated. Sending fewer
-    // bytes than `Content-Range` promised is worse than sending none: the client
-    // would treat the gap as the end of the stream and play a truncated file
-    // without an error. Because the file is appended and rewritten underneath an
-    // open handle, this is the case that is easiest to get wrong and hardest to
-    // notice.
     if body.len() as u64 != wanted {
         return Response::builder()
             .status(StatusCode::INTERNAL_SERVER_ERROR)
@@ -198,11 +352,14 @@ fn read_chunk(path: &Path, range_header: Option<&str>) -> Response<Cow<'static, 
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_LENGTH, wanted.to_string())
         .header(header::ACCEPT_RANGES, "bytes")
-        // Local media is not a cache candidate: the WebView's cache would hold a
-        // second copy of files the user already has, and the next seek reads
-        // from disk either way.
         .header(header::CACHE_CONTROL, "no-store")
         .header(NOSNIFF_NAME, NOSNIFF_VALUE);
+
+    if let Some(origin) = cors_origin {
+        builder = builder
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+            .header(header::VARY, "Origin");
+    }
 
     if partial {
         builder = builder.header(header::CONTENT_RANGE, range.content_range(total));
@@ -229,8 +386,9 @@ const NOSNIFF_VALUE: &str = "nosniff";
 /// whole point: the table is not a convenience, it is the boundary between "a
 /// file the user happens to have" and "a document in the application's origin".
 ///
-/// The list is limited to what a `<video>` or `<audio>` element is given.
-/// Subtitles arrive over IPC, not over this scheme.
+/// The list is limited to what a `<video>`, `<audio>`, or `<img>` element is
+/// given (strictly non-scriptable raster image types only; `.svg` stays
+/// `application/octet-stream`). Subtitles arrive over IPC, not over this scheme.
 pub fn content_type_for(path: &Path) -> &'static str {
     let extension = path
         .extension()
@@ -243,14 +401,27 @@ pub fn content_type_for(path: &Path) -> &'static str {
         "mkv" => "video/x-matroska",
         "mov" => "video/quicktime",
         "ts" | "m2ts" | "mts" => "video/mp2t",
+        "mpg" | "mpeg" | "vob" => "video/mpeg",
         "ogv" => "video/ogg",
         "avi" => "video/x-msvideo",
+        "wmv" => "video/x-ms-wmv",
+        "asf" => "video/x-ms-asf",
+        "flv" => "video/x-flv",
+        "3gp" => "video/3gpp",
         "mp3" => "audio/mpeg",
-        "m4a" => "audio/mp4",
+        "m4a" | "m4b" => "audio/mp4",
         "aac" => "audio/aac",
         "flac" => "audio/flac",
         "wav" => "audio/wav",
+        "wma" => "audio/x-ms-wma",
+        "aif" | "aiff" => "audio/aiff",
         "ogg" | "oga" | "opus" => "audio/ogg",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
         _ => "application/octet-stream",
     }
 }
@@ -287,7 +458,7 @@ fn media_id_from_uri(host: Option<&str>, path: &str) -> Option<String> {
 /// The alphabet is the one [`luma_stream::MediaRegistry`] produces: `m`, then
 /// lowercase hex, then the eight-hex-digit counter. Length is bounded as well as
 /// the alphabet, so a request cannot send a megabyte of hex to be hashed.
-fn is_well_formed_id(id: &str) -> bool {
+pub(crate) fn is_well_formed_id(id: &str) -> bool {
     const MAX_ID_CHARS: usize = 64;
     id.len() >= 2
         && id.len() <= MAX_ID_CHARS
@@ -423,7 +594,18 @@ mod tests {
             content_type_for(&PathBuf::from("a.MkV")),
             "video/x-matroska"
         );
+        assert_eq!(content_type_for(&PathBuf::from("a.WMV")), "video/x-ms-wmv");
+        assert_eq!(content_type_for(&PathBuf::from("a.asf")), "video/x-ms-asf");
+        assert_eq!(content_type_for(&PathBuf::from("a.flv")), "video/x-flv");
+        assert_eq!(content_type_for(&PathBuf::from("a.mpeg")), "video/mpeg");
+        assert_eq!(content_type_for(&PathBuf::from("a.WMA")), "audio/x-ms-wma");
         assert_eq!(content_type_for(&PathBuf::from("a.MP3")), "audio/mpeg");
+        assert_eq!(content_type_for(&PathBuf::from("a.PNG")), "image/png");
+        assert_eq!(content_type_for(&PathBuf::from("a.JpEg")), "image/jpeg");
+        assert_eq!(content_type_for(&PathBuf::from("a.webp")), "image/webp");
+        assert_eq!(content_type_for(&PathBuf::from("a.GIF")), "image/gif");
+        assert_eq!(content_type_for(&PathBuf::from("a.avif")), "image/avif");
+        assert_eq!(content_type_for(&PathBuf::from("a.bmp")), "image/bmp");
     }
 
     /// A dot in a directory is not an extension — the same rule the redactor

@@ -38,9 +38,16 @@ export type VttParseOptions = SubtitleParseOptions;
 
 /** `HH:MM:SS.mmm` or `MM:SS.mmm`; the spec allows a comma in practice. */
 const TIMESTAMP = /^(?:(\d{1,3}):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})$/;
-const TIMING_LINE = /^(.*?)\s*-{2,3}>\s*(\S+)\s*(.*)$/;
 const PERCENTAGE = /^(\d{1,3}(?:\.\d+)?)%$/;
 const REGION_ID = /^[^\s:]{1,255}$/;
+
+function pushBoundedWarning(
+  warnings: SubtitleParseWarning[],
+  warning: SubtitleParseWarning,
+  maxWarnings: number,
+): void {
+  if (warnings.length < maxWarnings) warnings.push(warning);
+}
 
 export function parseVttTimestamp(value: string): number | undefined {
   const trimmed = value.trim();
@@ -72,6 +79,7 @@ export function parseVtt(content: string, options: VttParseOptions = {}): Subtit
   const warnings: SubtitleParseWarning[] = [];
   const lines = splitSourceLines(content);
   const maxCues = options.limits?.maxCues ?? 20_000;
+  const maxWarnings = options.limits?.maxWarnings ?? 200;
 
   const cues: Cue[] = [];
   const regionReferences: Array<{ readonly id: string; readonly line: number }> = [];
@@ -97,9 +105,13 @@ export function parseVtt(content: string, options: VttParseOptions = {}): Subtit
         for (const headerLine of block.lines.slice(1)) {
           const entry = splitHeaderEntry(headerLine);
           if (!entry) continue;
+          const lowerKey = entry.key.toLowerCase();
+          if (lowerKey === "__proto__" || lowerKey === "constructor" || lowerKey === "prototype") {
+            continue;
+          }
           metadata[entry.key] = entry.value;
-          if (entry.key.toLowerCase() === "title" && title === undefined) title = entry.value;
-          if (entry.key.toLowerCase() === "language" && language === undefined) {
+          if (lowerKey === "title" && title === undefined) title = entry.value;
+          if (lowerKey === "language" && language === undefined) {
             language = entry.value;
           }
         }
@@ -122,14 +134,18 @@ export function parseVtt(content: string, options: VttParseOptions = {}): Subtit
     }
 
     if (first === "STYLE") {
-      const sheet = parseStyleBlock(block.lines.slice(1).join("\n"));
-      if (sheet) styleSheets.push(sheet);
+      const sheets = parseStyleBlock(block.lines.slice(1).join("\n"));
+      if (sheets.length > 0) styleSheets.push(...sheets);
       else {
-        warnings.push({
-          code: "malformed-block",
-          message: "Ignored a STYLE block with no usable cue declarations",
-          line: lineNumber,
-        });
+        pushBoundedWarning(
+          warnings,
+          {
+            code: "malformed-block",
+            message: "Ignored a STYLE block with no usable cue declarations",
+            line: lineNumber,
+          },
+          maxWarnings,
+        );
       }
       continue;
     }
@@ -138,11 +154,15 @@ export function parseVtt(content: string, options: VttParseOptions = {}): Subtit
       const region = parseRegionBlock(block.lines.slice(1));
       if (region) regions.push(region);
       else {
-        warnings.push({
-          code: "malformed-block",
-          message: "Ignored a REGION block with no id",
-          line: lineNumber,
-        });
+        pushBoundedWarning(
+          warnings,
+          {
+            code: "malformed-block",
+            message: "Ignored a REGION block with no id",
+            line: lineNumber,
+          },
+          maxWarnings,
+        );
       }
       continue;
     }
@@ -152,22 +172,22 @@ export function parseVtt(content: string, options: VttParseOptions = {}): Subtit
       break;
     }
 
-    const cue = parseCueBlock(block, cues.length, options, warnings, regionReferences);
+    const cue = parseCueBlock(block, cues.length, options, warnings, regionReferences, maxWarnings);
     if (cue) cues.push(cue);
   }
 
-  // A cue pointing at a region the file never declared is an authoring mistake
-  // worth reporting. A cue pointing at a declared region is silent: Luma records
-  // regions but lays them out with its own alignment model (see the module
-  // comment), so there is nothing for the user to fix.
   const declaredRegions = new Set(regions.map((region) => region.id));
   for (const reference of regionReferences) {
     if (declaredRegions.has(reference.id)) continue;
-    warnings.push({
-      code: "unsupported-feature",
-      message: `Cue references the undeclared region "${reference.id}"`,
-      line: reference.line,
-    });
+    pushBoundedWarning(
+      warnings,
+      {
+        code: "unsupported-feature",
+        message: `Cue references the undeclared region "${reference.id}"`,
+        line: reference.line,
+      },
+      maxWarnings,
+    );
   }
 
   if (!sawHeader) {
@@ -259,6 +279,7 @@ function parseCueBlock(
   options: VttParseOptions,
   warnings: SubtitleParseWarning[],
   regionReferences: Array<{ readonly id: string; readonly line: number }>,
+  maxWarnings: number,
 ): Cue | undefined {
   const lineNumber = block.startLine + 1;
   const first = block.lines[0] ?? "";
@@ -272,12 +293,16 @@ function parseCueBlock(
     // only other possibility for a cue block.
     const second = block.lines[1];
     if (second === undefined || !second.includes("-->")) {
-      warnings.push({
-        code: "malformed-cue",
-        message: "Skipped a block that is not a cue",
-        line: lineNumber,
-        detail: first.slice(0, 80),
-      });
+      pushBoundedWarning(
+        warnings,
+        {
+          code: "malformed-cue",
+          message: "Skipped a block that is not a cue",
+          line: lineNumber,
+          detail: first.slice(0, 80),
+        },
+        maxWarnings,
+      );
       return undefined;
     }
     identifier = first;
@@ -287,21 +312,29 @@ function parseCueBlock(
 
   const timing = parseTimingLine(timingLine);
   if (!timing) {
-    warnings.push({
-      code: "invalid-timestamp",
-      message: "Skipped a cue whose timing line could not be parsed",
-      line: lineNumber,
-      detail: timingLine.slice(0, 80),
-    });
+    pushBoundedWarning(
+      warnings,
+      {
+        code: "invalid-timestamp",
+        message: "Skipped a cue whose timing line could not be parsed",
+        line: lineNumber,
+        detail: timingLine.slice(0, 80),
+      },
+      maxWarnings,
+    );
     return undefined;
   }
 
   if (timing.reversed) {
-    warnings.push({
-      code: "reversed-timestamps",
-      message: "Cue ends before it starts; the timestamps were swapped",
-      line: lineNumber + (payloadFrom === 2 ? 1 : 0),
-    });
+    pushBoundedWarning(
+      warnings,
+      {
+        code: "reversed-timestamps",
+        message: "Cue ends before it starts; the timestamps were swapped",
+        line: lineNumber + (payloadFrom === 2 ? 1 : 0),
+      },
+      maxWarnings,
+    );
   }
 
   const rawText = block.lines
@@ -335,20 +368,32 @@ interface VttTiming {
 }
 
 function parseTimingLine(line: string): VttTiming | undefined {
-  const match = TIMING_LINE.exec(line.trim());
-  if (!match) return undefined;
+  const trimmed = line.trim();
+  let arrowIndex = trimmed.indexOf("--->");
+  let arrowLength = 4;
+  if (arrowIndex === -1) {
+    arrowIndex = trimmed.indexOf("-->");
+    arrowLength = 3;
+  }
+  if (arrowIndex === -1) return undefined;
 
-  const start = parseVttTimestamp(match[1] ?? "");
-  const end = parseVttTimestamp(match[2] ?? "");
+  const left = trimmed.slice(0, arrowIndex).trim();
+  const right = trimmed.slice(arrowIndex + arrowLength).trim();
+  if (right === "") return undefined;
+
+  const firstSpace = right.search(/\s/);
+  const endToken = firstSpace === -1 ? right : right.slice(0, firstSpace);
+  const settingsRaw = firstSpace === -1 ? "" : right.slice(firstSpace + 1).trim();
+
+  const start = parseVttTimestamp(left);
+  const end = parseVttTimestamp(endToken);
   if (start === undefined || end === undefined) return undefined;
 
   return {
-    // Reversed times are swapped rather than clamped: a cue that ends before it
-    // starts is a typo, and clamping would leave it with no duration at all.
     start: Math.min(start, end),
     end: Math.max(start, end),
     reversed: end < start,
-    settings: parseCueSettings(match[3] ?? ""),
+    settings: parseCueSettings(settingsRaw),
   };
 }
 
@@ -495,7 +540,6 @@ function readAnchor(value: string): { x: number; y: number } | undefined {
 const ALLOWED_CUE_PROPERTIES: ReadonlySet<string> = new Set([
   "color",
   "background-color",
-  "background",
   "font-family",
   "font-size",
   "font-weight",
@@ -521,33 +565,41 @@ const ALLOWED_CUE_PROPERTIES: ReadonlySet<string> = new Set([
   "ruby-position",
 ]);
 
-const FORBIDDEN_VALUE = /url\s*\(|expression\s*\(|@import|javascript:|\/\*|<|>|\\/i;
+const FORBIDDEN_VALUE =
+  /url\s*\(|(?:-webkit-)?image-set\s*\(|image\s*\(|cross-fade\s*\(|src\s*\(|var\s*\(|attr\s*\(|expression\s*\(|@import|javascript:|\/\*|<|>|\\/i;
 
-function parseStyleBlock(css: string): SubtitleCueStyleSheet | undefined {
-  const selectorMatch = /::cue(?:\(\.([A-Za-z0-9_-]{1,64})\))?\s*\{([^}]*)\}/.exec(css);
-  if (!selectorMatch) return undefined;
+function parseStyleBlock(css: string): SubtitleCueStyleSheet[] {
+  const sheets: SubtitleCueStyleSheet[] = [];
+  const pattern = /::cue(?:\(\.([A-Za-z0-9_-]{1,64})\))?\s*\{([^}]*)\}/g;
+  let selectorMatch = pattern.exec(css);
 
-  const className = selectorMatch[1];
-  const body = selectorMatch[2] ?? "";
-  const declarations: Record<string, string> = {};
+  while (selectorMatch !== null) {
+    const className = selectorMatch[1];
+    const body = selectorMatch[2] ?? "";
+    const declarations: Record<string, string> = {};
 
-  for (const declaration of body.split(";")) {
-    const separator = declaration.indexOf(":");
-    if (separator <= 0) continue;
-    const property = declaration.slice(0, separator).trim().toLowerCase();
-    const value = declaration
-      .slice(separator + 1)
-      .replace(/!important\s*$/i, "")
-      .trim();
-    if (!ALLOWED_CUE_PROPERTIES.has(property)) continue;
-    if (value === "" || value.length > 128) continue;
-    if (FORBIDDEN_VALUE.test(value)) continue;
-    declarations[property] = value;
+    for (const declaration of body.split(";")) {
+      const separator = declaration.indexOf(":");
+      if (separator <= 0) continue;
+      const property = declaration.slice(0, separator).trim().toLowerCase();
+      const value = declaration
+        .slice(separator + 1)
+        .replace(/!important\s*$/i, "")
+        .trim();
+      if (!ALLOWED_CUE_PROPERTIES.has(property)) continue;
+      if (value === "" || value.length > 128) continue;
+      if (FORBIDDEN_VALUE.test(value)) continue;
+      declarations[property] = value;
+    }
+
+    if (Object.keys(declarations).length > 0) {
+      sheets.push({
+        ...(className === undefined ? {} : { className }),
+        declarations,
+      });
+    }
+    selectorMatch = pattern.exec(css);
   }
 
-  if (Object.keys(declarations).length === 0) return undefined;
-  return {
-    ...(className === undefined ? {} : { className }),
-    declarations,
-  };
+  return sheets;
 }

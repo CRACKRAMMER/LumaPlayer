@@ -25,23 +25,60 @@
 //! when processing input" is the sentence that matters and it contains no path.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use luma_media::argv::MediaTool;
 use luma_media::error::{MediaError, RefusalKind};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use luma_media::limits::MAX_PROBE_BYTES;
+use tokio::io::{AsyncReadExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch, Semaphore};
 
 /// The most stderr Luma will keep from one run.
-///
-/// `-loglevel error` normally produces a few hundred bytes. A tool that ignores
-/// its own log level, or a file that produces one error per frame, would
-/// otherwise fill memory with text nobody will read — and the useful part of a
-/// failure is at the start anyway.
 const MAX_STDERR_BYTES: usize = 64 * 1024;
+
+/// Maximum length of a single stdout progress line buffered when streaming
+/// (`capture_stdout == false`). Overlong lines are drained and discarded without
+/// blocking the child process.
+const MAX_PROGRESS_LINE_BYTES: usize = 16 * 1024;
+
+/// Concurrency pools separated by workload class so long transcodes never
+/// starve interactive media probes or thumbnail/waveform extraction.
+const MAX_CONCURRENT_PROBES: usize = 4;
+const MAX_CONCURRENT_ARTEFACTS: usize = 3;
+const MAX_CONCURRENT_CONVERSIONS: usize = 2;
+
+/// Post-exit grace window for draining stderr before aborting the reader task.
+const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Workload pool for scheduling a media tool subprocess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolClass {
+    /// Interactive metadata probes and version checks.
+    Probe,
+    /// Single-frame thumbnails and audio waveform renders.
+    Artefact,
+    /// Long-running remux and transcode jobs.
+    Conversion,
+}
+
+fn tool_semaphore(class: ToolClass) -> &'static Semaphore {
+    static PROBE_SEM: OnceLock<Semaphore> = OnceLock::new();
+    static ARTEFACT_SEM: OnceLock<Semaphore> = OnceLock::new();
+    static CONVERSION_SEM: OnceLock<Semaphore> = OnceLock::new();
+    match class {
+        ToolClass::Probe => PROBE_SEM.get_or_init(|| Semaphore::new(MAX_CONCURRENT_PROBES)),
+        ToolClass::Artefact => {
+            ARTEFACT_SEM.get_or_init(|| Semaphore::new(MAX_CONCURRENT_ARTEFACTS))
+        }
+        ToolClass::Conversion => {
+            CONVERSION_SEM.get_or_init(|| Semaphore::new(MAX_CONCURRENT_CONVERSIONS))
+        }
+    }
+}
 
 /// Where the media tools were found, resolved once at startup.
 ///
@@ -59,8 +96,14 @@ pub struct ToolPaths {
 
 impl ToolPaths {
     /// Look both tools up in the fixed search path (see [`luma_media::tool`]).
-    pub fn locate(executable_dir: &std::path::Path) -> Self {
-        let search = luma_media::tool::system_search_paths(executable_dir);
+    pub fn locate(executable_dir: &Path) -> Self {
+        Self::locate_opt(Some(executable_dir))
+    }
+
+    /// Look both tools up without ever falling back to `.` when `current_exe`
+    /// fails.
+    pub fn locate_opt(executable_dir: Option<&Path>) -> Self {
+        let search = luma_media::tool::system_search_paths_opt(executable_dir);
         Self {
             ffprobe: luma_media::tool::locate(MediaTool::Ffprobe, &search),
             ffmpeg: luma_media::tool::locate(MediaTool::Ffmpeg, &search),
@@ -68,10 +111,6 @@ impl ToolPaths {
     }
 
     /// The path for a tool, or a refusal naming what is missing.
-    ///
-    /// `Unsupported` rather than `Tool`: § 12's fallback ladder should treat a
-    /// missing tool as "this platform cannot do that" and hide the control,
-    /// which is a different answer from "the tool ran and failed".
     pub fn path_for(&self, tool: MediaTool) -> Result<&PathBuf, MediaError> {
         let found = match tool {
             MediaTool::Ffprobe => self.ffprobe.as_ref(),
@@ -83,7 +122,7 @@ impl ToolPaths {
                 format!(
                     "{} was not found. Luma looks for it in the system's own program \
                      directories and does not search PATH.",
-                    tool.binary()
+                    tool.name()
                 ),
             )
         })
@@ -94,6 +133,8 @@ impl ToolPaths {
 pub struct ToolRun {
     /// Which program to run.
     pub tool: MediaTool,
+    /// Scheduling pool so heavy conversions do not starve probes or thumbnails.
+    pub class: ToolClass,
     /// The argument list, from [`luma_media::argv`]. Never a shell.
     pub argv: Vec<OsString>,
     /// How long the run may take before it is killed.
@@ -135,20 +176,44 @@ pub async fn run(
     on_line: &mut (dyn FnMut(&str) + Send),
 ) -> Result<Vec<u8>, MediaError> {
     let program = paths.path_for(run.tool)?;
+    let deadline = tokio::time::sleep(run.budget);
+    tokio::pin!(deadline);
+
+    // Bound concurrent tool executions so a burst of requests cannot exhaust
+    // CPU, file descriptors, or memory. Still honours cancellation & budget.
+    let _permit = tokio::select! {
+        _ = cancelled(&mut cancel) => {
+            return Err(tool_error(
+                RefusalKind::Cancelled,
+                "That job was stopped.",
+                run.subject.as_deref(),
+            ));
+        }
+        _ = &mut deadline => {
+            return Err(tool_error(
+                RefusalKind::Timeout,
+                "That job took longer than it was allowed and was stopped.",
+                run.subject.as_deref(),
+            ));
+        }
+        permit = tool_semaphore(run.class).acquire() => {
+            permit.map_err(|_| tool_error(RefusalKind::Tool, "The media runner is closed.", run.subject.as_deref()))?
+        }
+    };
 
     let mut command = Command::new(program);
     command
         .args(&run.argv)
-        // The tools already carry `-nostdin`, which stops them *reading* it.
-        // This stops there being one to read: an inherited stdin in a desktop
-        // application launched from a terminal is a terminal the user is typing
-        // into, and a tool that decides to prompt would consume their keystrokes.
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        // The belt to `select!`'s braces: if this future is dropped — the app is
-        // shutting down, the task is aborted — the child dies with it.
         .kill_on_drop(true);
+    #[cfg(target_os = "windows")]
+    {
+        // CREATE_NO_WINDOW prevents flashing a console window on Windows GUI builds.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
 
     let mut child = command.spawn().map_err(|error| {
         tool_error(
@@ -165,10 +230,6 @@ pub async fn run(
     let stdout = child.stdout.take().expect("stdout was piped above");
     let stderr = child.stderr.take().expect("stderr was piped above");
 
-    // The reads are separate tasks so that neither pipe can fill and block the
-    // child. This is not theoretical: ffprobe on a file with many streams writes
-    // far more than a pipe buffer, and a child blocked writing to a full stderr
-    // pipe is indistinguishable from a hung tool.
     let stderr_task = tokio::spawn(async move {
         let mut buffer = Vec::new();
         let mut reader = BufReader::new(stderr);
@@ -188,18 +249,77 @@ pub async fn run(
         buffer
     });
 
-    let mut reader = BufReader::new(stdout).lines();
-    let mut stdout_done = false;
-    let mut captured: Vec<u8> = Vec::new();
-    let deadline = tokio::time::sleep(run.budget);
-    tokio::pin!(deadline);
+    // Dedicated raw-byte stdout reader:
+    // - Never stops draining on non-UTF-8 bytes (preventing pipe-full deadlock).
+    // - Strictly caps captured bytes at `MAX_PROBE_BYTES` to prevent OOM.
+    // - Always drains stdout to EOF even if the child exits quickly, preventing
+    //   the `child.wait()` vs `next_line()` truncation race.
+    let capture_stdout = run.capture_stdout;
+    let max_stdout = MAX_PROBE_BYTES;
+    let (line_tx, mut line_rx) = mpsc::channel::<String>(64);
 
-    let status = loop {
+    let mut stdout_task = tokio::spawn(async move {
+        let mut reader = BufReader::new(stdout);
+        let mut chunk = [0u8; 8192];
+        let mut captured = Vec::new();
+        let mut line_buf = Vec::new();
+        let mut line_overflow = false;
+        let mut oversized = false;
+
+        loop {
+            match reader.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    let slice = &chunk[..read];
+                    if capture_stdout {
+                        if captured.len().saturating_add(slice.len()) > max_stdout {
+                            oversized = true;
+                            break;
+                        }
+                        captured.extend_from_slice(slice);
+                    } else {
+                        for &byte in slice {
+                            if byte == b'\n' {
+                                if !line_overflow {
+                                    if line_buf.last() == Some(&b'\r') {
+                                        line_buf.pop();
+                                    }
+                                    let text = String::from_utf8_lossy(&line_buf).into_owned();
+                                    let _ = line_tx.try_send(text);
+                                }
+                                line_buf.clear();
+                                line_overflow = false;
+                            } else if !line_overflow {
+                                if line_buf.len() < MAX_PROGRESS_LINE_BYTES {
+                                    line_buf.push(byte);
+                                } else {
+                                    line_overflow = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !capture_stdout && !line_buf.is_empty() && !line_overflow {
+            if line_buf.last() == Some(&b'\r') {
+                line_buf.pop();
+            }
+            let text = String::from_utf8_lossy(&line_buf).into_owned();
+            let _ = line_tx.try_send(text);
+        }
+        (captured, oversized)
+    });
+
+    let mut exit_status: Option<std::io::Result<std::process::ExitStatus>> = None;
+    let mut stdout_result: Option<(Vec<u8>, bool)> = None;
+    let mut lines_closed = false;
+
+    while exit_status.is_none() || stdout_result.is_none() || !lines_closed {
         tokio::select! {
-            // Level-triggered — see [`cancelled`] — so a cancellation that
-            // arrives between two iterations cannot be missed the way a one-shot
-            // notification can.
             _ = cancelled(&mut cancel) => {
+                stdout_task.abort();
+                stderr_task.abort();
                 let _ = child.kill().await;
                 let _ = child.wait().await;
                 return Err(tool_error(
@@ -210,6 +330,8 @@ pub async fn run(
             }
 
             _ = &mut deadline => {
+                stdout_task.abort();
+                stderr_task.abort();
                 let _ = child.kill().await;
                 let _ = child.wait().await;
                 return Err(tool_error(
@@ -219,29 +341,45 @@ pub async fn run(
                 ));
             }
 
-            line = reader.next_line(), if !stdout_done => {
-                match line {
-                    Ok(Some(text)) => {
-                        if run.capture_stdout {
-                            captured.extend_from_slice(text.as_bytes());
-                            captured.push(b'\n');
-                        }
-                        on_line(&text);
-                    }
-                    // End of stdout. The flag stops the branch being selected
-                    // again: a reader at EOF returns `Ok(None)` immediately, and
-                    // selecting on it in a loop would spin a core until the
-                    // child exited.
-                    Ok(None) => stdout_done = true,
-                    Err(_) => stdout_done = true,
+            maybe_line = line_rx.recv(), if !lines_closed => {
+                match maybe_line {
+                    Some(text) => on_line(&text),
+                    None => lines_closed = true,
                 }
             }
 
-            waited = child.wait() => break waited,
+            joined = &mut stdout_task, if stdout_result.is_none() => {
+                let (captured, oversized) = joined.unwrap_or_default();
+                if oversized {
+                    stderr_task.abort();
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(tool_error(
+                        RefusalKind::Oversize,
+                        "The media tool output exceeded Luma's size limit.",
+                        run.subject.as_deref(),
+                    ));
+                }
+                stdout_result = Some((captured, false));
+            }
+
+            waited = child.wait(), if exit_status.is_none() => {
+                exit_status = Some(waited);
+            }
+        }
+    }
+
+    let status = exit_status.expect("loop exits only once child has exited");
+    let (captured, _) = stdout_result.expect("loop exits only once stdout is drained");
+    let abort_stderr = stderr_task.abort_handle();
+    let stderr = match tokio::time::timeout(STDERR_DRAIN_TIMEOUT, stderr_task).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => Vec::new(),
+        Err(_) => {
+            abort_stderr.abort();
+            Vec::new()
         }
     };
-
-    let stderr = stderr_task.await.unwrap_or_default();
     let stderr = String::from_utf8_lossy(&stderr);
     let stderr = redact_all(&stderr, &run.replacements);
 

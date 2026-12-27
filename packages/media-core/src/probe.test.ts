@@ -151,7 +151,8 @@ describe("probeFromFfprobe", () => {
   it("reads the streams, format and tags", () => {
     const result = probeFromFfprobe(ffprobeOutput(), "film.mkv");
 
-    expect(result.info.file.container).toBe("webm");
+    expect(result.info.file.container).toBe("matroska");
+    expect(probeFromFfprobe(ffprobeOutput(), "clip.webm").info.file.container).toBe("webm");
     expect(result.info.file.duration).toBe(3600);
     expect(result.info.file.size).toBe(4_000_000_000);
     expect(result.info.metadata.title).toBe("A Film");
@@ -554,11 +555,11 @@ describe("mergeProbeResults", () => {
     expect(merged.tracks.video[0]?.width).toBe(640);
   });
 
-  it("is only complete when neither input was partial", () => {
+  it("upgrades a partial preliminary probe to complete when the detailed probe is complete", () => {
     const browser = probeFromBrowser({ duration: 100 }, "clip.mp4");
     const detailed = probeFromFfprobe(ffprobeOutput(), "clip.mp4");
 
-    expect(mergeProbeResults(browser, detailed).info.partial).toBe(true);
+    expect(mergeProbeResults(browser, detailed).info.partial).toBe(false);
     expect(mergeProbeResults(detailed, partialResult("x")).info.partial).toBe(true);
   });
 

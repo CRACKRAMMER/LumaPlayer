@@ -9,3 +9,4 @@ license.workspace = true
 [dependencies]
 luma-media = { path = "../luma-media" }
 serde = { workspace = true }
+getrandom = { workspace = true }

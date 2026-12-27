@@ -22,7 +22,12 @@
 
 import { filePathSource, fileHandleSource } from "@luma/media-core";
 import { describe, expect, it, vi } from "vitest";
-import { MEDIA_SCHEME, createLocalSourceResolver, mediaUrl } from "./media-url";
+import {
+  MEDIA_SCHEME,
+  createLocalSourceResolver,
+  mediaUrl,
+  resolveMediaStreamUrl,
+} from "./media-url";
 import { FakeShell, refuse } from "./testing/bridge";
 
 /** An id as `MediaRegistry::mint` produces one. */
@@ -136,6 +141,30 @@ describe("createLocalSourceResolver", () => {
       kind: "permission",
       message: /outside the folders/,
     });
+  });
+
+  it("prefers a validated loopback streamUrl from register_media and rejects invalid ones", async () => {
+    const token = "a".repeat(64);
+    const validStream = `http://127.0.0.1:43210/media/${REAL_ID}?t=${token}`;
+    const shell = new FakeShell().answersWith("register_media", {
+      id: REAL_ID,
+      path: PATH.path,
+      streamUrl: validStream,
+    });
+    const resolve = createLocalSourceResolver(shell.transport());
+
+    expect(await resolve(PATH)).toBe(validStream);
+    expect(resolveMediaStreamUrl(REAL_ID, validStream)).toBe(validStream);
+    // Reject non-loopback hosts, mismatched ids, or missing tokens and fall back to luma://.
+    expect(resolveMediaStreamUrl(REAL_ID, `http://192.168.1.2:43210/media/${REAL_ID}?t=${token}`)).toBe(
+      `luma://media/${REAL_ID}`,
+    );
+    expect(resolveMediaStreamUrl(REAL_ID, `http://127.0.0.1:43210/media/mdeadbeef?t=${token}`)).toBe(
+      `luma://media/${REAL_ID}`,
+    );
+    expect(resolveMediaStreamUrl(REAL_ID, `http://127.0.0.1:43210/media/${REAL_ID}`)).toBe(
+      `luma://media/${REAL_ID}`,
+    );
   });
 
   it("turns a malformed id from the shell into a rejection, not a URL", async () => {

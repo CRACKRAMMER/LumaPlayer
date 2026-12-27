@@ -62,10 +62,15 @@ describe("the fixture covers the machine", () => {
 
 describe("isPlayIntent", () => {
   it("means 'the player is or is about to be playing'", () => {
-    // The states where the play button has become a pause button. `buffering`
-    // is one of them: a stall during playback is not a pause, and flipping the
-    // icon there would make the control look like it had stopped.
-    expect(truthyFor(isPlayIntent)).toEqual(["playing", "buffering"]);
+    // The states where the play button has become a pause button: playing, and
+    // transient states (`buffering`, `seeking`) whose `resumeTo` is `playing`.
+    expect(truthyFor(isPlayIntent)).toEqual(["playing", "buffering", "seeking"]);
+    expect(
+      isPlayIntent({ status: "seeking", duration: 300, position: 42, target: 120, resumeTo: "paused" }),
+    ).toBe(false);
+    expect(
+      isPlayIntent({ status: "buffering", duration: 300, position: 42, resumeTo: "paused" }),
+    ).toBe(false);
   });
 });
 
