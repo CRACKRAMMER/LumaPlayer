@@ -28,6 +28,7 @@ import {
 } from "./playback-preferences";
 import { createPlayerFrame, type PlayerFrame } from "./player-frame";
 import { createLibraryProgressStore } from "./progress-store";
+import { replayableFileHandles } from "./web-local-source";
 
 export type ConversionMode = "mp4" | TranscodePreset;
 
@@ -848,30 +849,36 @@ export function createSession(options: SessionOptions): LumaSession {
       if (platform.localFolders !== undefined) {
         await platform.localFolders.ready().catch(() => {});
       }
+      const handles = await replayableFileHandles(
+        platform,
+        saved.entries.flatMap(({ ref }) => (ref.kind === "handle" ? [ref.location] : [])),
+      );
       if (disposed || revision !== queueRevision || player.controller.getQueue().entries.length > 0) return false;
 
       const entries: QueueEntry[] = [];
-      for (const item of saved.entries) {
+      let startAtId: string | undefined;
+      for (const [index, item] of saved.entries.entries()) {
+        if (item.ref.kind === "handle" && !handles.has(item.ref.location)) continue;
         const source = mediaSourceFromRef(item.ref, { title: item.title });
         if (source === undefined) continue;
+        const id = player.nextEntryId(source.id);
+        if (index === saved.currentIndex) startAtId = id;
         entries.push({
-          id: player.nextEntryId(source.id),
+          id,
           source,
           ...(item.title ? { title: item.title } : {}),
         });
       }
 
-      if (entries.length === 0) return false;
-
-      const startEntry = entries[Math.min(saved.currentIndex, entries.length - 1)] ?? entries[0];
-      if (startEntry === undefined) return false;
+      // Never silently switch to a different track when the active file expired.
+      if (startAtId === undefined) return false;
 
       // For web FSA handles that need a user gesture after reload, still park the
       // queue so MiniPlayerBar appears; opening it will prompt for one-click grant.
       restoringSession = true;
       try {
         await player.controller.loadQueue(entries, {
-          startAtId: startEntry.id,
+          startAtId,
           autoplay: false,
         });
         return true;

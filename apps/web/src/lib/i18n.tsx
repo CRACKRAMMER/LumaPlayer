@@ -640,7 +640,7 @@ const EN_MESSAGES: Messages = {
     clearEntry: "Remove entry",
     recordingEnabled: "Record playback history",
     recordingDisabledHint: "History recording is paused in privacy settings.",
-    sessionUnavailableHint: "Temporary browser files cannot be reopened after reloading.",
+    sessionUnavailableHint: "File access expired. Select the file again to play it.",
     desktopUnavailableHint:
       "This older record did not store a file path. Reopen the file once to remember it.",
     emptyTitle: "No playback history yet",
@@ -1128,7 +1128,7 @@ const ZH_MESSAGES: Messages = {
     clearEntry: "删除此条记录",
     recordingEnabled: "记录播放历史",
     recordingDisabledHint: "隐私设置中已暂停记录播放历史。",
-    sessionUnavailableHint: "浏览器临时文件刷新后无法直接重播，请重新打开。",
+    sessionUnavailableHint: "文件访问已失效，请重新选择文件。",
     desktopUnavailableHint: "早期记录未保存文件路径，重新打开一次即可记住。",
     emptyTitle: "暂无播放历史",
     emptyBody: "您播放过的视频与音频会按时间记录在这里。",

@@ -2,7 +2,11 @@ import { urlSource } from "@luma/media-core";
 import type { MediaControlCommand } from "@luma/platform";
 import { createMemoryPlatformAdapter } from "@luma/platform/memory";
 import { afterEach, expect, it, vi } from "vitest";
-import { loadPersistedPlaybackSession, PLAYBACK_SESSION_KEY } from "./playback-preferences";
+import {
+  loadPersistedPlaybackSession,
+  PLAYBACK_SESSION_KEY,
+  savePersistedPlaybackSession,
+} from "./playback-preferences";
 import { createSession } from "./session";
 
 afterEach(() => {
@@ -82,6 +86,45 @@ it("does not save a last-played address while history is off or after clearing",
     await session.clearAllData();
     expect(loadPersistedPlaybackSession()).toBeUndefined();
     expect(session.player.controller.getQueue().entries).toHaveLength(0);
+  } finally {
+    await session.dispose();
+    localStorage.removeItem(PLAYBACK_SESSION_KEY);
+  }
+});
+
+it("skips an expired WebView file without replacing it with the next queued track", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const session = createSession({
+    platform: {
+      ...createMemoryPlatformAdapter(),
+      kind: "web",
+      localFolders: {
+        persistsHandles: true,
+        ready: async () => {},
+        accessState: async () => "missing",
+        requestAccess: async () => false,
+        resolveFile: async () => undefined,
+        forget: async () => {},
+        fileHandleAccessState: async () => "granted",
+        resolveFileHandle: async () => undefined,
+      },
+    },
+  });
+  const entries = [
+    { title: "expired", kind: "video", ref: { kind: "handle", location: "handle:expired" } },
+    { title: "chosen", kind: "video", ref: { kind: "url", location: "https://example.test/a.mp4" } },
+    { title: "next", kind: "video", ref: { kind: "url", location: "https://example.test/b.mp4" } },
+  ] as const;
+  try {
+    savePersistedPlaybackSession({ entries, currentIndex: 0, updatedAt: 1 });
+    expect(await session.restoreLastSession()).toBe(false);
+    expect(session.player.controller.getQueue().entries).toHaveLength(0);
+    savePersistedPlaybackSession({ entries, currentIndex: 1, updatedAt: 2 });
+    expect(await session.restoreLastSession()).toBe(true);
+    const queue = session.player.controller.getQueue();
+    expect(queue.entries.map((entry) => entry.title)).toEqual(["chosen", "next"]);
+    expect(queue.currentId).toBe(queue.entries[0]?.id);
   } finally {
     await session.dispose();
     localStorage.removeItem(PLAYBACK_SESSION_KEY);

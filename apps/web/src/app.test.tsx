@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMemoryPlatformAdapter } from "@luma/platform/memory";
 
@@ -21,6 +21,23 @@ describe("App shell", { timeout: 15_000 }, () => {
   afterEach(async () => {
     window.location.hash = "";
     await session.dispose();
+  });
+
+  it("offers the picker for an expired history file instead of attempting a broken replay", async () => {
+    const picker = vi.spyOn(session.platform.dialogs, "openFiles").mockResolvedValue([]);
+    await session.library.recordPlay({
+      mediaId: "handle:expired",
+      title: "Moved.mp4",
+      sourceRef: { kind: "handle", location: "handle:expired" },
+    });
+    render(<App session={session} />);
+    const sidebar = screen.getByRole("navigation", { name: "Toggle navigation" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "History" }));
+    const row = (await screen.findByText("Moved.mp4")).closest("li")!;
+    expect(within(row).queryByRole("button", { name: "Play" })).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Open file" }));
+    expect(picker).toHaveBeenCalledOnce();
+    expect(session.player.controller.getQueue().entries).toHaveLength(0);
   });
 
   it("navigates across sidebar screens and switches EN <-> zh-CN at runtime", async () => {

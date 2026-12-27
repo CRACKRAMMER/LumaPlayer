@@ -17,11 +17,12 @@ import {
 } from "@luma/ui";
 
 import { ConfirmDialog } from "../components/confirm-dialog";
-import { FilmIcon, ImageIcon, MusicIcon, PlayCircleIcon, TrashIcon } from "../components/icons";
+import { FilmIcon, FolderIcon, ImageIcon, MusicIcon, PlayCircleIcon, TrashIcon } from "../components/icons";
 import { LibraryPagination, LIBRARY_PAGE_SIZE } from "../components/library-pagination";
 import { useI18n } from "../lib/i18n";
 import { mediaSourceFromRef } from "../lib/playback-preferences";
 import type { LumaSession } from "../lib/session";
+import { replayableFileHandles } from "../lib/web-local-source";
 
 export interface HistoryScreenProps {
   readonly session: LumaSession;
@@ -82,17 +83,29 @@ export function HistoryScreen({
         session.library.historyPage({ text: search, page: { limit: LIBRARY_PAGE_SIZE, offset } }),
         session.library.historySettings(),
       ]);
-      const items = await session.library.itemsById([
-        ...new Set(list.items.map((entry) => entry.mediaId)),
+      const [items, handles] = await Promise.all([
+        session.library.itemsById([...new Set(list.items.map((entry) => entry.mediaId))]),
+        replayableFileHandles(
+          session.platform,
+          list.items.flatMap(({ sourceRef }) =>
+            sourceRef?.kind === "handle" ? [sourceRef.location] : [],
+          ),
+        ),
       ]);
       if (current !== token.current) return;
       if (list.items.length === 0 && offset > 0) {
         setOffset(Math.max(0, offset - LIBRARY_PAGE_SIZE));
         return;
       }
-      setReplayable(
-        new Set(items.filter((item) => item.missingAt === undefined).map((item) => item.id)),
+      const available = new Set(
+        items.filter((item) => item.missingAt === undefined).map((item) => item.id),
       );
+      for (const entry of list.items) {
+        if (entry.sourceRef?.kind === "handle" && handles.has(entry.sourceRef.location)) {
+          available.add(entry.mediaId);
+        }
+      }
+      setReplayable(available);
       setTotal(list.total);
       setEntries(list.items);
       setRecordingEnabled(privacy.recordNewPlays);
@@ -106,7 +119,7 @@ export function HistoryScreen({
         });
       }
     }
-  }, [session.library, search, offset, locale, toast]);
+  }, [session.library, session.platform, search, offset, locale, toast]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- awaits repository read
@@ -138,12 +151,6 @@ export function HistoryScreen({
         if (
           entry.sourceRef.kind === "file" &&
           entry.sourceRef.location.startsWith("/@luma-fsa/")
-        ) {
-          return true;
-        }
-        if (
-          entry.sourceRef.kind === "handle" &&
-          session.platform.localFolders?.resolveFileHandle !== undefined
         ) {
           return true;
         }
@@ -366,12 +373,12 @@ export function HistoryScreen({
                           size="sm"
                           variant="secondary"
                           title={canReplay ? t.library.play : unavailableHint}
-                          onClick={() => void handleReplay(entry)}
-                          disabled={!canReplay}
+                          onClick={canReplay ? () => void handleReplay(entry) : onOpenFile}
+                          disabled={!canReplay && !onOpenFile}
                           className="gap-1.5"
                         >
-                          <PlayCircleIcon className="size-4" />
-                          <span>{t.library.play}</span>
+                          {canReplay ? <PlayCircleIcon className="size-4" /> : <FolderIcon className="size-4" />}
+                          <span>{canReplay ? t.library.play : t.actions.openFile}</span>
                         </Button>
                         <Button
                           type="button"

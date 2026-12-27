@@ -9,6 +9,7 @@ import {
   loadPlaybackPreferences,
   loadSubtitleVisualPreferences,
   mediaSourceFromRef,
+  PLAYBACK_SESSION_KEY,
   savePersistedPlaybackSession,
   savePlaybackPreferences,
   saveSubtitleVisualPreferences,
@@ -84,6 +85,17 @@ describe("playback-preferences", () => {
     expect(loaded?.entries[49]?.title).toBe("Episode 64");
 
     clearPersistedClientState();
+    expect(loadPersistedPlaybackSession()).toBeUndefined();
+  });
+
+  it("never shifts playback to a different episode when filtering a legacy queue", () => {
+    const entries = [null, "chosen", "next"].map((title) =>
+      title ? { title, ref: { kind: "url", location: `https://example.test/${title}.mp4` } } : null,
+    );
+    localStorage.setItem(PLAYBACK_SESSION_KEY, JSON.stringify({ entries, currentIndex: 1 }));
+    const restored = loadPersistedPlaybackSession()!;
+    expect(restored.entries[restored.currentIndex]?.title).toBe("chosen");
+    localStorage.setItem(PLAYBACK_SESSION_KEY, JSON.stringify({ entries, currentIndex: 0 }));
     expect(loadPersistedPlaybackSession()).toBeUndefined();
   });
 

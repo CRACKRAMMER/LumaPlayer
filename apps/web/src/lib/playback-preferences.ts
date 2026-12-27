@@ -218,24 +218,26 @@ export function loadPersistedPlaybackSession(): PersistedPlaybackSession | undef
   const raw = readJson(PLAYBACK_SESSION_KEY);
   if (!isRecord(raw) || !Array.isArray(raw["entries"])) return undefined;
 
+  const rawIndex =
+    typeof raw["currentIndex"] === "number" && Number.isInteger(raw["currentIndex"])
+      ? raw["currentIndex"]
+      : 0;
+  const active = Math.max(0, Math.min(raw["entries"].length - 1, rawIndex));
+  let currentIndex: number | undefined;
   const entries: PersistedSessionEntry[] = [];
-  for (const item of raw["entries"]) {
+  for (const [index, item] of raw["entries"].entries()) {
     if (!isRecord(item)) continue;
     const ref = parseSourceRef(item["ref"]);
     if (ref === undefined) continue;
     const title = typeof item["title"] === "string" ? item["title"] : "";
     const kind =
       item["kind"] === "audio" ? "audio" : item["kind"] === "image" ? "image" : "video";
+    if (index === active) currentIndex = entries.length;
     entries.push({ ref, title, kind });
     if (entries.length >= MAX_PERSISTED_QUEUE_ENTRIES) break;
   }
 
-  if (entries.length === 0) return undefined;
-  const rawIndex =
-    typeof raw["currentIndex"] === "number" && Number.isInteger(raw["currentIndex"])
-      ? raw["currentIndex"]
-      : 0;
-  const currentIndex = Math.max(0, Math.min(entries.length - 1, rawIndex));
+  if (currentIndex === undefined) return undefined;
   const updatedAt = typeof raw["updatedAt"] === "number" ? raw["updatedAt"] : 0;
 
   return { entries, currentIndex, updatedAt };

@@ -4,6 +4,32 @@ import type { LocalSourceResolver } from "@luma/player-core";
 
 export const FOLDER_PERMISSION_PROMPT_REASON = "folder-permission-prompt";
 
+/** Check saved handles without prompting or reading the media contents. */
+export async function replayableFileHandles(
+  platform: PlatformAdapter,
+  ids: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const folders = platform.localFolders;
+  const available = new Set<string>();
+  if (folders?.resolveFileHandle === undefined) return available;
+  await Promise.all(
+    [...new Set(ids)].map(async (id) => {
+      try {
+        const state = await folders.fileHandleAccessState?.(id);
+        // A prompt can be recovered by the user's next click. WebView may
+        // still report "granted" for a picker URI that expired on restart.
+        if (state === "denied" || state === "missing") return;
+        if (state === "prompt" || (await folders.resolveFileHandle?.(id))) {
+          available.add(id);
+        }
+      } catch {
+        // One inaccessible file must not hide the rest of the queue or history.
+      }
+    }),
+  );
+  return available;
+}
+
 export function isFolderPermissionPromptError(error: unknown): error is MediaError {
   return (
     isMediaError(error) &&

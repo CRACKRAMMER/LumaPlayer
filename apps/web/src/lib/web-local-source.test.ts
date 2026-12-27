@@ -7,6 +7,7 @@ import { createMemoryPlatformAdapter } from "@luma/platform/memory";
 import {
   createWebLocalSourceResolver,
   isFolderPermissionPromptError,
+  replayableFileHandles,
 } from "./web-local-source";
 
 function buildPlatformWithFolders(
@@ -29,6 +30,24 @@ function buildPlatformWithFolders(
 }
 
 describe("createWebLocalSourceResolver", () => {
+  it("checks granted handles once and preserves prompts without requesting permission", async () => {
+    const requestFileHandleAccess = vi.fn(async () => false);
+    const resolveFileHandle = vi.fn(async (id: string) => {
+      if (id === "expired") throw new DOMException("Picker URI expired", "NotFoundError");
+      return id === "readable" ? new File(["sample"], "clip.mp4") : undefined;
+    });
+    const platform = buildPlatformWithFolders({
+      fileHandleAccessState: async (id) =>
+        id === "prompt" || id === "denied" || id === "missing" ? id : "granted",
+      requestFileHandleAccess,
+      resolveFileHandle,
+    });
+    const ids = ["readable", "expired", "prompt", "denied", "missing", "moved", "readable"];
+    expect(await replayableFileHandles(platform, ids)).toEqual(new Set(["readable", "prompt"]));
+    expect(resolveFileHandle).toHaveBeenCalledTimes(3);
+    expect(requestFileHandleAccess).not.toHaveBeenCalled();
+  });
+
   it("returns undefined for non-FSA local file paths when no handle matches", async () => {
     const resolver = createWebLocalSourceResolver(buildPlatformWithFolders());
     expect(await resolver(filePathSource("/movies/a.mp4", { origin: "library" }))).toBeUndefined();
