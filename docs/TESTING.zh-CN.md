@@ -166,7 +166,7 @@ Playwright 在 4173 和 4174 端口运行生产构建的预览。Chromium 执行
 
 ## 6. Rust 与原生验收
 
-工作区包括 `luma-media`、`luma-stream`、`luma-mpv` 和 `luma-desktop`。Linux 本地测试缺少 libmpv 或直接播放样本时可跳过原生解码。Linux CI 会生成样本，并将 `LUMA_TEST_APPDIR` 指向解包后的 AppImage 再测一次。这一步会检查运行时依赖，缺少随包的库或回退到系统 libmpv 都会失败。CI 在 Linux 同时运行格式检查和 Clippy。
+工作区包括 `luma-media`、`luma-stream`、`luma-mpv` 和 `luma-desktop`。Linux 本地测试缺少 libmpv 或直接播放样本时可跳过原生解码。Linux CI 会生成样本，并将 `LUMA_TEST_APPDIR` 指向解包后的 AppImage 再测一次。这一步会检查运行时依赖和系统 PipeWire 客户端的优先级，缺少随包的库或回退到系统 libmpv 都会失败。CI 在 Linux 同时运行格式检查和 Clippy。
 
 发行前还要用实际安装包检查 KDE 文件选择、窗口和任务栏图标，验证 Android 升级安装、本地视频、旋转、全屏、返回和原签名。各平台实测范围见[已知限制](KNOWN_LIMITATIONS.zh-CN.md)。
 

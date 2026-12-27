@@ -158,6 +158,9 @@ impl MpvApi {
         let candidates = library_candidates(executable_dir);
         let mut errors = Vec::new();
         for candidate in candidates {
+            // Keep the host clients loaded until libmpv retains its own references.
+            #[cfg(target_os = "linux")]
+            let _audio = candidate.is_absolute().then(host_audio_clients);
             // SAFETY: We only load explicitly enumerated bundled or system libmpv names.
             match unsafe { Library::new(&candidate) } {
                 Ok(lib) => match Self::from_library(lib) {
@@ -289,6 +292,35 @@ pub fn ensure_c_numeric_locale() {
             libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
         }
     }
+}
+
+// Audio clients discover modules and configuration at distribution-specific
+// paths. Ubuntu's PipeWire client cannot find Arch's SPA plugins. Prefer the
+// host ABI from fixed system directories, retaining the bundle as a fallback.
+// Keep the environment and the loader path of child processes unchanged.
+#[cfg(target_os = "linux")]
+pub(super) const AUDIO_DIRS: &[&str] = &[
+    #[cfg(target_arch = "x86_64")]
+    "/usr/lib/x86_64-linux-gnu",
+    #[cfg(target_arch = "aarch64")]
+    "/usr/lib/aarch64-linux-gnu",
+    "/usr/lib64",
+    "/usr/lib",
+];
+
+#[cfg(target_os = "linux")]
+fn host_audio_clients() -> Vec<Library> {
+    ["libpipewire-0.3.so.0", "libasound.so.2", "libjack.so.0"]
+        .iter()
+        .filter_map(|name| {
+            AUDIO_DIRS.iter().find_map(|dir| {
+                let path = Path::new(dir).join(name);
+                // SAFETY: only absolute system paths and fixed ABI names are
+                // used here, independent of the media and working directory.
+                unsafe { Library::new(path) }.ok()
+            })
+        })
+        .collect()
 }
 
 // Only Linux has a native rendering host. Do not search the application or

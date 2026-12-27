@@ -1581,6 +1581,26 @@ mod tests {
         )
         .expect("libmpv initializes in headless null mode");
 
+        // ldd checks that the fallback clients are present. The running core
+        // must still prefer the host's PipeWire for its matching SPA plugins.
+        #[cfg(target_os = "linux")]
+        if bin.is_some() {
+            let maps = std::fs::read_to_string("/proc/self/maps").expect("loaded libraries");
+            let pipewire = ffi::AUDIO_DIRS
+                .iter()
+                .map(|dir| Path::new(dir).join("libpipewire-0.3.so.0"))
+                .filter_map(|path| path.canonicalize().ok())
+                .find(|path| path.is_file());
+            if let Some(path) = pipewire {
+                assert!(
+                    maps.lines()
+                        .any(|line| line.ends_with(path.to_string_lossy().as_ref())),
+                    "expected host PipeWire client at {}",
+                    path.display()
+                );
+            }
+        }
+
         let old_id = core
             .load_target(&fixture.to_string_lossy(), false)
             .expect("initial load");

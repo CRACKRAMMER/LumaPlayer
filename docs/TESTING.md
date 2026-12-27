@@ -173,7 +173,7 @@ favicon was caught — the boot spec asserts zero console errors, and a 404 for 
 
 ## 6. Rust and device checks
 
-The workspace contains `luma-media`, `luma-stream`, `luma-mpv` and `luma-desktop`. Local Linux tests can skip native decoding when libmpv or the direct-play fixture is missing. Linux CI generates the fixture and reruns the test with `LUMA_TEST_APPDIR` pointing at the extracted AppImage. That run requires the bundled library, checks its runtime dependencies and fails on fallback to a system copy. CI also runs rustfmt and Clippy on Linux.
+The workspace contains `luma-media`, `luma-stream`, `luma-mpv` and `luma-desktop`. Local Linux tests can skip native decoding when libmpv or the direct-play fixture is missing. Linux CI generates the fixture and reruns the test with `LUMA_TEST_APPDIR` pointing at the extracted AppImage. That run requires the bundled library, checks its runtime dependencies, verifies host PipeWire selection and fails on fallback to a system copy. CI also runs rustfmt and Clippy on Linux.
 
 Before release, check the actual packages for the KDE file dialog, window state and task manager icon. Test the Android upgrade, local playback, rotation, fullscreen, Back and certificate continuity. See [known limitations](KNOWN_LIMITATIONS.md) for platform coverage.
 
