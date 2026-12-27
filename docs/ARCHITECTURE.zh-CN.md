@@ -93,9 +93,9 @@
 
 一个接口，三套实现。所有带平台色彩的东西 —— 存储、对话框、拖放、媒体工具、窗口装饰、启动参数 —— 都经由它抵达，由应用把它注入。某个核心 package 如果直接伸手去拿 `@luma/platform`，适配器就失去了意义；正因如此，`@luma/platform` 同样列在无头 package 的禁止清单上。
 
-### `src-tauri` 处在不透明 id 边界的另一侧
+### 桌面文件授权
 
-渲染层从不持有本地路径。Rust 侧维护一个注册表，把用户授权根目录内的规范路径映射成随机的不透明 id，再通过自定义的 `luma://` scheme 提供字节流。渲染层要的是一个**媒体 id**；它无法表达「旁边那个文件」，因为请求里根本没有路径可供修改。参见 [安全](SECURITY.zh-CN.md) 与 [媒体管线 § 9](MEDIA_PIPELINE.zh-CN.md#9-ffmpeg--仅桌面端)。
+界面可显示媒体库路径。Rust 注册表通过规范化路径检查文件或目录授权，并提供不透明 ID。桌面 WebView 读取文件时使用签名回环地址或 `luma:` 协议。Linux 原生播放器使用 Rust 校验后的媒体来源。更多内容见[安全说明](SECURITY.zh-CN.md)和[媒体管线](MEDIA_PIPELINE.zh-CN.md)。
 
 ---
 
@@ -174,32 +174,22 @@ mount(createSession({ platform, resolveLocalSource: createLocalSourceResolver() 
 
 ---
 
-## 7. Rust 一侧
+## 7. 原生代码
 
 ```
 src-tauri/
-  Cargo.toml                  workspace root + the `luma-desktop` app package
-  crates/luma-media/          argv · tool · limits · path · url · redact · error
-  crates/luma-stream/         registry · range
-  src/main.rs                 two lines
-  src/lib.rs                  wiring: plugins, scheme, setup, invoke_handler (195 lines)
-  src/protocol.rs             the `luma://` handler (518 lines)
-  src/commands/               mod · library · media · documents · system — 23 commands
-  src/state.rs                the media registry, the job table, the session directory
-  src/tool_run.rs             process execution, cancellation, deadlines
+  Cargo.toml                  luma-desktop
+  crates/luma-media/          tool arguments, limits, paths, URLs, redaction
+  crates/luma-stream/         registry, ranges
+  crates/luma-mpv/            libmpv bindings, playback events and rendering
+  src/lib.rs                  app setup, plugins and IPC
+  src/protocol.rs             luma: handler
+  src/media_server.rs         authenticated loopback streaming
+  src/grants.rs               user-authorized files and folders
+  src/linux_mpv.rs            GTK / OpenGL video surface
+  src/commands/               library, media, documents, mpv and system commands
+  src/tool_run.rs             subprocess execution, cancellation and deadlines
 ```
-
-**与安全相关的关键逻辑，都放在不依赖 Tauri 的 crate 里。** `cargo test -p luma-media` 不需要任何系统库。若把这些守卫藏在一个 `tauri` 依赖后面，就只能在一台能链接 GUI 的机器上测试它们 —— 也就是说，实际上永远进不了 CI。正因如此，`argv.rs`（1 131 行参数构造与输入守卫）才会待在一个库 crate 里，而不是待在 shell 里。
-
-`lib.rs` 里设置了 `#![forbid(unsafe_code)]` 和 `#![warn(missing_docs)]`。
-
-### 命令边界
-
-每个命令都接收一个带类型的请求结构体。**只有位于用户在原生对话框中选中的目录之内，路径才会被真正操作** —— 根目录只能由 `library::pick_and_grant_folder` 授予，它的选择器跑在 Rust 侧；而 `is_within_granted_root` 会做路径规范化，所以用符号链接跳出目录树同样过不了检查，而不只是 `..` 过不了。
-
-TypeScript 侧刻意**没有通用的 `run(command, args)`**。`MediaToolsContract` 暴露的是带结构化参数的具名操作，argv 由 Rust 侧根据带类型的字段构造。整个边界上没有任何一个函数接受以文本形式给出的命令。
-
----
 
 ## 8. 接下来读什么
 

@@ -138,14 +138,21 @@ export function PlayerRoot({
     onHudControlsReady?.({ reveal, conceal, toggle });
   }, [onHudControlsReady, reveal, conceal, toggle]);
 
-  // Briefly show controls whenever play/pause flips, then let the idle timer fade them out.
-  const prevPlaying = useRef(playing);
+  // A portrait toolbar lives outside the stage. Entering fullscreen from it
+  // can replace the only visible controls with an already-idle overlay.
+  // Restart the ordinary idle timer on each playback or fullscreen transition.
+  const previous = useRef({ playing, isFullscreen, pageFullscreen });
   useEffect(() => {
-    if (prevPlaying.current !== playing) {
-      prevPlaying.current = playing;
+    const prev = previous.current;
+    previous.current = { playing, isFullscreen, pageFullscreen };
+    if (
+      prev.playing !== playing ||
+      prev.isFullscreen !== isFullscreen ||
+      prev.pageFullscreen !== pageFullscreen
+    ) {
       reveal();
     }
-  }, [playing, reveal]);
+  }, [playing, isFullscreen, pageFullscreen, reveal]);
 
   // Global `H` shortcut manually toggles floating HUD visibility (show/hide anytime).
   useEffect(() => {
@@ -199,10 +206,7 @@ export function PlayerRoot({
 
   // Press Escape to exit native fullscreen or Page Fullscreen when no modal dialog is active.
   useEffect(() => {
-    if (
-      (!pageFullscreen && !fullscreenActive) ||
-      typeof document === "undefined"
-    ) {
+    if ((!pageFullscreen && !fullscreenActive) || typeof document === "undefined") {
       return;
     }
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -260,7 +264,7 @@ export function PlayerRoot({
   const renderedControls =
     typeof controls === "function"
       ? controls(renderContext)
-      : controls ?? (
+      : (controls ?? (
           <PlayerControls
             visible={visible}
             overlay={overlayControls || isFullscreen || pageFullscreen}
@@ -274,7 +278,7 @@ export function PlayerRoot({
             fullscreenTarget={fullscreenTarget}
             labels={controlLabels}
           />
-        );
+        ));
 
   return (
     <PlayerControllerProvider controller={controller}>
@@ -286,10 +290,7 @@ export function PlayerRoot({
         data-idle={!visible && !pinned ? "true" : "false"}
         role="region"
         aria-label={label}
-        className={cn(
-          "relative isolate flex min-h-0 flex-col overflow-hidden bg-black",
-          className,
-        )}
+        className={cn("relative isolate flex min-h-0 flex-col overflow-hidden bg-black", className)}
       >
         {renderedTopOverlay}
 
@@ -304,7 +305,9 @@ export function PlayerRoot({
           {...(formatVolumeOsd === undefined ? {} : { formatVolumeOsd })}
           onToggleControls={toggle}
           onToggleFullscreen={handleToggleFullscreen}
-          {...(onSurfaceClick === undefined ? {} : { onSurfaceClick: () => onSurfaceClick(renderContext) })}
+          {...(onSurfaceClick === undefined
+            ? {}
+            : { onSurfaceClick: () => onSurfaceClick(renderContext) })}
           {...(onSurfaceDoubleClick === undefined
             ? {}
             : { onSurfaceDoubleClick: () => onSurfaceDoubleClick(renderContext) })}

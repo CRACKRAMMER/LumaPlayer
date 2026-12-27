@@ -68,7 +68,9 @@ describe("the Tauri configuration", () => {
   });
 
   it("serves the desktop WebView on a different port from the showcase", () => {
-    expect(vitePort("apps/desktop/vite.config.ts")).not.toBe(vitePort("apps/showcase/vite.config.ts"));
+    expect(vitePort("apps/desktop/vite.config.ts")).not.toBe(
+      vitePort("apps/showcase/vite.config.ts"),
+    );
   });
 
   it("ships the same ICO in the Windows app, installer and uninstaller", () => {

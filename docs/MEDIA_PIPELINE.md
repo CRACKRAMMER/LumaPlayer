@@ -481,19 +481,6 @@ reaped.
 
 ### How a local file reaches the engine
 
-There is deliberately **no loopback HTTP server**. `luma-stream`'s `MediaRegistry` maps a canonical
-path inside a granted root to an opaque id, and `luma://media/<id>` is served in-process with
-`Range` support. The renderer never holds a path, so there is no traversal to guard against, and
-nothing binds a port, so there is nothing for a hostile page on `127.0.0.1` to reach.
+A desktop picker, launch argument or OS drop authorizes a file or folder. `MediaRegistry` checks its canonical path and issues an opaque ID. The WebView uses a session-signed loopback URL with HTTP range support or the `luma:` protocol. Restore a source by registering it again. A signed playback URL belongs to its current process.
 
-`packages/platform/src/desktop/media-url.ts` mints the URL through `register_media` per call and
-deliberately does **not** cache it: `MediaRegistry::clear` runs when playback ends, so a remembered
-id would resolve to nothing on the next queue entry. A `FileHandleSource` is **declined** rather
-than converted — there is no path to register — and declining is a supported answer in the
-`LocalSourceResolver` contract.
-
-The same input rules are written twice, in `@luma/platform` and in `luma-media`, and that is not
-duplication to tidy away. The TypeScript copy runs in the same context as the code it protects and
-is removed by anything that can execute there; the Rust copy **is** the boundary. Where they differ,
-the Rust one is stricter, and a Rust test pins the shared constants against the TypeScript
-declarations so they cannot drift.
+On Linux, a ready native engine and render surface can take authorized media through libmpv. Matching playback requests to playlist entry IDs keeps late end events from skipping the current item. Browsers and Android use files, blobs or available handles with the web engines. See [platform support](PLATFORM.md) and [security](SECURITY.md).

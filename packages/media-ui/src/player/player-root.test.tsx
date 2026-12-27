@@ -33,7 +33,8 @@ const permanent = new MediaError("decode", "This file's video codec is not suppo
 
 const statusOf = (player: TestPlayer): string => player.controller.getState().status;
 
-const bar = (): HTMLElement => document.querySelector<HTMLElement>('[data-slot="player-controls"]')!;
+const bar = (): HTMLElement =>
+  document.querySelector<HTMLElement>('[data-slot="player-controls"]')!;
 
 const key = (
   target: Document | Element | Window,
@@ -86,9 +87,9 @@ describe("the region and its slots", () => {
     expect(within(overlay as HTMLElement).getByText("Subtitle")).toBeInTheDocument();
     // Inside the viewport rather than beside it: an overlay for the video has to
     // move with the video.
-    expect(
-      document.querySelector('[data-slot="player-viewport"]')?.contains(overlay as Node),
-    ).toBe(true);
+    expect(document.querySelector('[data-slot="player-viewport"]')?.contains(overlay as Node)).toBe(
+      true,
+    );
   });
 
   it("lets the caller replace the control bar entirely", () => {
@@ -171,7 +172,9 @@ describe("the picture", () => {
       player.engine.failWith(permanent);
     });
 
-    expect(screen.getByRole("alert")).toHaveTextContent("This file's video codec is not supported.");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This file's video codec is not supported.",
+    );
     // A retry button here would be a control that cannot work: the engine has
     // already said the codec will be missing next time too.
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
@@ -438,10 +441,7 @@ describe("the keyboard", () => {
 describe("the keyboard's guards", () => {
   it("leaves a key typed into a text field alone", async () => {
     const player = createTestPlayer();
-    renderPlayer(
-      player,
-      { controls: <input type="text" aria-label="Title" /> },
-    );
+    renderPlayer(player, { controls: <input type="text" aria-label="Title" /> });
     await act(async () => {
       await openMedia(player);
     });
@@ -649,6 +649,26 @@ describe("auto-hiding", () => {
     expect(bar()).toHaveAttribute("data-visible", "true");
   });
 
+  it("reveals the exit control on fullscreen transitions after the stage goes idle", async () => {
+    vi.useFakeTimers();
+    const player = createTestPlayer();
+    const view = renderPlayer(player, { overlayControls: true });
+    await act(async () => {
+      await openMedia(player, { autoplay: false });
+    });
+    for (const mode of [{ pageFullscreen: true }, {}, { fullscreenActive: true }, {}]) {
+      advance(IDLE_HIDE_DELAY_MS);
+      expect(bar()).toHaveAttribute("inert");
+      view.rerender(
+        <PlayerControllerProvider controller={player.controller}>
+          <PlayerRoot controller={player.controller} overlayControls {...mode} />
+        </PlayerControllerProvider>,
+      );
+      expect(bar()).toHaveAttribute("data-visible", "true");
+      expect(bar()).not.toHaveAttribute("inert");
+    }
+  });
+
   it("hides overlay controls after idle delay even while paused, and toggles manually with H", async () => {
     vi.useFakeTimers();
     const player = createTestPlayer();
@@ -695,15 +715,33 @@ describe("auto-hiding", () => {
 
       const viewport = document.querySelector<HTMLElement>('[data-slot="player-viewport"]')!;
       // Releasing a drag started on the timeline over the viewport must NOT pause.
-      fireEvent.pointerUp(viewport, { pointerId: 1, button: 0, pointerType: "mouse", clientX: 100, clientY: 100 });
+      fireEvent.pointerUp(viewport, {
+        pointerId: 1,
+        button: 0,
+        pointerType: "mouse",
+        clientX: 100,
+        clientY: 100,
+      });
       act(() => {
         vi.advanceTimersByTime(500);
       });
       expect(player.engine.calls.pause).toBe(0);
 
       // A genuine click starting and ending on the viewport DOES toggle pause.
-      fireEvent.pointerDown(viewport, { pointerId: 2, button: 0, pointerType: "mouse", clientX: 100, clientY: 100 });
-      fireEvent.pointerUp(viewport, { pointerId: 2, button: 0, pointerType: "mouse", clientX: 102, clientY: 101 });
+      fireEvent.pointerDown(viewport, {
+        pointerId: 2,
+        button: 0,
+        pointerType: "mouse",
+        clientX: 100,
+        clientY: 100,
+      });
+      fireEvent.pointerUp(viewport, {
+        pointerId: 2,
+        button: 0,
+        pointerType: "mouse",
+        clientX: 102,
+        clientY: 101,
+      });
       act(() => {
         vi.advanceTimersByTime(250);
       });

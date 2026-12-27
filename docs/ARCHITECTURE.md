@@ -120,12 +120,9 @@ media tools, window chrome, launch arguments — arrives through it, and an appl
 A core package that reached for `@luma/platform` directly would make the adapter pointless, which is
 why `@luma/platform` is on the headless packages' forbidden list too.
 
-### `src-tauri` is behind an opaque-id boundary
+### Desktop file access
 
-The renderer never holds a local path. Rust holds a registry that maps a canonical path inside a
-user-granted root to a random opaque id, and serves the bytes over a custom `luma://` scheme. The
-renderer asks for a *media id*; it cannot express "the file next to that one" because there is no
-path in the request to modify. See [SECURITY.md](SECURITY.md) and [MEDIA_PIPELINE.md § 9](MEDIA_PIPELINE.md#9-ffmpeg--desktop-only).
+The UI can display library paths. Rust canonicalizes paths, checks file or folder authorization and issues opaque IDs. Desktop WebView playback reads registered data through a signed loopback URL or the `luma:` protocol. Native Linux playback uses sources checked by Rust. See [security](SECURITY.md) and [the media pipeline](MEDIA_PIPELINE.md).
 
 ---
 
@@ -213,40 +210,22 @@ would need two shells, and the second one is where they start to disagree.
 
 ---
 
-## 7. The Rust side
+## 7. Native code
 
 ```
 src-tauri/
-  Cargo.toml                  workspace root + the `luma-desktop` app package
-  crates/luma-media/          argv · tool · limits · path · url · redact · error
-  crates/luma-stream/         registry · range
-  src/main.rs                 two lines
-  src/lib.rs                  wiring: plugins, scheme, setup, invoke_handler (195 lines)
-  src/protocol.rs             the `luma://` handler (518 lines)
-  src/commands/               mod · library · media · documents · system — 23 commands
-  src/state.rs                the media registry, the job table, the session directory
-  src/tool_run.rs             process execution, cancellation, deadlines
+  Cargo.toml                  luma-desktop
+  crates/luma-media/          tool arguments, limits, paths, URLs, redaction
+  crates/luma-stream/         registry, ranges
+  crates/luma-mpv/            libmpv bindings, playback events and rendering
+  src/lib.rs                  app setup, plugins and IPC
+  src/protocol.rs             luma: handler
+  src/media_server.rs         authenticated loopback streaming
+  src/grants.rs               user-authorized files and folders
+  src/linux_mpv.rs            GTK / OpenGL video surface
+  src/commands/               library, media, documents, mpv and system commands
+  src/tool_run.rs             subprocess execution, cancellation and deadlines
 ```
-
-**The security-critical logic lives in crates that do not depend on Tauri.** `cargo test -p
-luma-media` needs no system libraries. Behind a `tauri` dependency these guards could only be tested
-on a machine that can link a GUI — so, in practice, never in CI. That is why `argv.rs` (1 131 lines
-of argument construction and input guards) is in a library crate rather than in the shell.
-
-`#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` are set in `lib.rs`.
-
-### The command boundary
-
-Every command takes a typed request struct. **A path is only ever acted on if it is inside a
-directory the user selected in a native dialog** — roots are granted only by
-`library::pick_and_grant_folder`, whose picker runs in Rust, and `is_within_granted_root`
-canonicalises so a symlink out of the tree fails the check rather than only a `..`.
-
-There is deliberately **no generic `run(command, args)`** on the TypeScript side. `MediaToolsContract`
-exposes named operations with structured parameters, and the argv is built in Rust from typed fields.
-There is no function anywhere in the boundary that accepts a command as text.
-
----
 
 ## 8. Where to read next
 

@@ -2,50 +2,34 @@
 
 # Luma — 测试
 
-> 六个 Vitest 项目，一套跑真实 lint 配置的架构测试套件，跑在真实浏览器上的 Playwright 测试，
-> 以及 178 个不需要 GUI 的 Rust 测试。
+## 快速检查
 
----
+在仓库根目录执行以下命令。脚本会生成本地媒体样本。生成的媒体、截图、追踪文件和报告均被 Git 忽略。
 
-## 1. 六个层次
-
-```
-  unit            packages/*/src/**/*.test.ts              无 DOM、无浏览器，快
-  component       packages/*/src/**/*.test.tsx             jsdom、真实 React、无布局
-  architecture    tests/architecture/**                    真实的 ESLint 配置，跑在代码片段上
-  integration     tests/integration/**                     两个真实的部件，接在一起
-  e2e             e2e/**                                   Chromium、真实媒体、真实布局
-  rust            src-tauri/**                             安全边界，不需要 GUI
-```
-
-每一层都在回答下一层回答不了的问题。这也是判断一个测试该归属哪一层的规则：**jsdom 能回答的，
-就不该进 Playwright**；单元测试能回答的，就不该进 jsdom。
-
----
-
-## 2. Vitest 的六个项目
-
-`vitest.config.ts` 定义了六个项目。**145 个文件、3 209 个测试全部通过**，耗时约 13 秒。
-
-| 项目           | 环境    | 文件 | 测试  | 覆盖内容                                                                             |
-| -------------- | ------- | ---- | ----- | ------------------------------------------------------------------------------------ |
-| `core`         | `node`  | 55   | 1 897 | `shared`、`tokens`、`media-core`、`player-core`、`subtitles`、`library-core`           |
-| `architecture` | `node`  | 4    | 81    | 依赖边界、Tauri 配置、Web manifest、主题启动脚本                                       |
-| `platform`     | `jsdom` | 31   | 473   | `@luma/platform`——契约以及全部三个适配器                                               |
-| `ui`           | `jsdom` | 50   | 695   | `@luma/ui` 与 `@luma/media-ui`                                                         |
-| `apps`         | `jsdom` | 4    | 56    | `apps/*/src`——showcase 的各个 section 与 Web 应用背后的那些页面                        |
-| `integration`  | `jsdom` | 1    | 7     | 没有任何单个 package 拥有的跨 package 接线                                             |
-
-`core` 的规模遥遥领先，而这正是架构换来的回报：状态机、各个解析器、净化器、仓储层和 token
-schema，全都能在 Node 里测试、不需要 DOM——因为它们都不允许 import React。
-
-```bash
-pnpm test                       # 全部
-pnpm vitest run --project ui    # 只跑一个项目，四分之一秒
-pnpm test:coverage              # 同一次运行，附带 v8 覆盖率
+```sh
+pnpm install --frozen-lockfile
+pnpm fixtures
+pnpm verify
+pnpm build
+pnpm desktop:build
+pnpm verify:desktop
+pnpm exec playwright install chromium webkit
+pnpm exec playwright test --project=chromium --project=webkit
+cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
 ```
 
-**没有覆盖率阈值。** `--coverage` 是用来观察的工具，不是一个能被某个数字满足的验证关卡。
+## Vitest
+
+`vitest.config.ts` 定义六个项目。通过 `pnpm exec vitest run --project apps` 等命令选择其一。项目层次如下。
+
+| 项目 | 范围 |
+| --- | --- |
+| core | 媒体模型、队列、引擎、字幕、媒体库和共享工具 |
+| architecture | 实际 ESLint 配置、导入边界、Tauri 设置、图标和启动主题 |
+| platform | 适配器、文件授权、句柄存储和桌面桥接 |
+| ui | React 通用组件、媒体控件、键盘和浮层 |
+| apps | 应用外壳、导航、本地文件恢复、播放和全屏 |
+| integration | 跨模块行为和主题初始化 |
 
 ### Setup 文件
 
@@ -130,20 +114,9 @@ manifest 和 Apple touch icon 都从 `index.html` 里链了出来。**`public/` 
 
 ---
 
-## 5. 端到端
+## 5. 浏览器验收
 
-`pnpm test:e2e` 运行 Chromium 播放测试。CI 另用 `pnpm exec playwright test --project=webkit` 验证 WebKit 启动。
-
-```bash
-pnpm fixtures     # 先跑这个：媒体是生成出来的，不进仓库
-pnpm test:e2e
-```
-
-| 文件               | 测试 | 只有浏览器才能回答的问题                                                                                                                            |
-| ------------------ | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `web-app.spec.ts`  | 4    | 启动时控制台**干干净净**；主题扛得过一次刷新；manifest 及其中点名的每个图标都能被服务；没有 service worker。                                        |
-| `playback.spec.ts` | 7    | 真实的 H.264 播放；跳转；屏幕上出现带样式的 ASS 字幕、而它的标签不出现；一个解不开的编码格式**没有**重试按钮；多文件拖放会先播正确的那一个。            |
-| `showcase.spec.ts` | 6    | 网格就是网格；列表就是列表；字幕浮层对着播放器的盒子分两层定尺寸；token 真的落到了计算样式上。                                                      |
+Playwright 在 4173 和 4174 端口运行生产构建的预览。Chromium 执行 `e2e/01` 至 `09` 的完整用例，包括对话框、布局、全屏、迷你播放器、真实媒体、错误恢复、国际化、无障碍、组件展示、持久化和上下文菜单。WebKit 运行首组启动和布局检查。执行 `pnpm test:e2e` 仅运行 Chromium。
 
 ### 为什么这些不放在 jsdom 里
 
@@ -191,42 +164,11 @@ pnpm test:e2e
 
 ---
 
-## 6. Rust
+## 6. Rust 与原生验收
 
-```bash
-cd src-tauri && cargo test --workspace
-```
+工作区包括 `luma-media`、`luma-stream`、`luma-mpv` 和 `luma-desktop`。Linux 的原生解码测试需要 libmpv 和生成的直接播放样本，缺少任一依赖时可能跳过。CI 在 Linux 同时运行格式检查和 Clippy。
 
-`luma-desktop` 71 个，`luma-media` 71 个，`luma-stream` 36 个。
-
-拆开的意义在于**`cargo test -p luma-media` 不需要任何系统库**。如果挂在 `tauri` 依赖后面，这些守卫就
-只能在一台链接得起 GUI 的机器上测——也就是说，实际上永远进不了 CI。
-
-Rust 测试的**名字就是安全保证**，写成了完整的句子。来自 `protocol.rs`：
-
-```
-traversal_attempts_yield_nothing
-percent_encoding_is_not_decoded
-an_over_long_id_is_refused_without_being_hashed
-nothing_executable_is_ever_a_content_type
-a_range_past_the_end_is_refused_with_the_length
-a_large_file_is_cut_to_one_response
-```
-
-来自 `argv.rs`：
-
-```
-no_request_would_let_ffmpeg_read_a_concat_list
-a_shell_metacharacter_stays_inside_one_argument
-a_path_that_would_be_read_as_an_option_is_refused
-remote_access_widens_the_whitelist_without_adding_concat
-```
-
-读 `cargo test -- --list` 是看清这条边界究竟承诺了什么的最快办法。
-
-`cargo clippy --workspace --all-targets` 是干净的。
-
----
+发行前还要用实际安装包检查 KDE 文件选择、窗口和任务栏图标，验证 Android 升级安装、本地视频、旋转、全屏、返回和原签名。各平台实测范围见[已知限制](KNOWN_LIMITATIONS.zh-CN.md)。
 
 ## 7. 设计系统自己的检查
 

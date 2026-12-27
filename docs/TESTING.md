@@ -2,54 +2,34 @@
 
 # Luma — Testing
 
-> Six Vitest projects, an architecture suite that runs the real lint config, Playwright tests
-> against a real browser, and 178 Rust tests that need no GUI.
+## Running the checks
 
----
+Run the following commands at the repository root. The fixture script generates local media. Fixtures, screenshots, traces and reports are excluded from version control.
 
-## 1. The six layers
-
-```
-  unit            packages/*/src/**/*.test.ts              no DOM, no browser, fast
-  component       packages/*/src/**/*.test.tsx             jsdom, real React, no layout
-  architecture    tests/architecture/**                     the real ESLint config, over snippets
-  integration     tests/integration/**                     two real pieces, wired together
-  e2e             e2e/**                                   Chromium, real media, real layout
-  rust            src-tauri/**                             the security boundary, no GUI needed
-```
-
-Each layer answers a question the one below it cannot. That is the rule for whether a test belongs
-in a given layer: **if jsdom could answer it, it does not belong in Playwright**, and if a unit test
-could answer it, it does not belong in jsdom.
-
----
-
-## 2. The Vitest projects
-
-`vitest.config.ts` defines six projects. **145 files, 3 209 tests, all passing**, in about 13
-seconds.
-
-| Project        | Environment | Files | Tests | What it covers                                                                    |
-| -------------- | ----------- | ----- | ----- | ---------------------------------------------------------------------------------- |
-| `core`         | `node`      | 55    | 1 897 | `shared`, `tokens`, `media-core`, `player-core`, `subtitles`, `library-core`         |
-| `architecture` | `node`      | 4     | 81    | The dependency boundaries, the Tauri config, the web manifest, the theme boot script |
-| `platform`     | `jsdom`     | 31    | 473   | `@luma/platform` — the contracts and all three adapters                              |
-| `ui`           | `jsdom`     | 50    | 695   | `@luma/ui` and `@luma/media-ui`                                                      |
-| `apps`         | `jsdom`     | 4     | 56    | `apps/*/src` — the showcase sections and the pages behind the web app                |
-| `integration`  | `jsdom`     | 1     | 7     | Cross-package wiring that no single package owns                                     |
-
-`core` is the largest by a wide margin, and that is the architecture paying off: the state machine,
-the parsers, the sanitiser, the repository and the token schema are all testable in Node with no DOM,
-because none of them may import React.
-
-```bash
-pnpm test                       # everything
-pnpm vitest run --project ui    # one project, in a quarter of a second
-pnpm test:coverage              # the same run with v8 coverage
+```sh
+pnpm install --frozen-lockfile
+pnpm fixtures
+pnpm verify
+pnpm build
+pnpm desktop:build
+pnpm verify:desktop
+pnpm exec playwright install chromium webkit
+pnpm exec playwright test --project=chromium --project=webkit
+cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
 ```
 
-**There are no coverage thresholds.** `--coverage` is a tool for looking, not a gate that can be
-satisfied by a number.
+## Vitest
+
+`vitest.config.ts` defines six projects. Run one with a command such as `pnpm exec vitest run --project apps`.
+
+| Project | Coverage |
+| --- | --- |
+| core | Models, queues, engines, subtitles, library and shared utilities |
+| architecture | Real lint configuration, imports, Tauri settings, icons and theme boot |
+| platform | Adapters, grants, handle storage and desktop integration |
+| ui | React components, playback controls, keyboard behavior and overlays |
+| apps | Shell, navigation, local recovery, playback and fullscreen |
+| integration | Cross-package behavior and theme initialization |
 
 ### Setup files
 
@@ -138,20 +118,9 @@ Nothing in either package's own suite can check that they agree.
 
 ---
 
-## 5. End to end
+## 5. Browser checks
 
-`pnpm test:e2e` runs the Chromium playback suite. CI also runs `pnpm exec playwright test --project=webkit` for WebKit startup checks.
-
-```bash
-pnpm fixtures     # first: the media is generated, not committed
-pnpm test:e2e
-```
-
-| File                  | Tests | What only a browser can answer                                                        |
-| --------------------- | ----- | -------------------------------------------------------------------------------------- |
-| `web-app.spec.ts`     | 4     | Boots with **nothing** on the console; the theme survives a reload; the manifest and every icon it names are served; there is no service worker. |
-| `playback.spec.ts`    | 7     | Real H.264 playback; seeking; a styled ASS subtitle on screen with its tags absent; an undecodable codec with **no** retry button; a multi-file drop that plays the right one first. |
-| `showcase.spec.ts`    | 6     | The grid is a grid; the list is a list; the subtitle overlay sizes against the player's box in two layers; the tokens reach computed styles. |
+Playwright previews production bundles on ports 4173 and 4174. Chromium runs the nine numbered suites under `e2e/`, including dialogs, layout, fullscreen, mini player, real media decoding, recovery, localization, accessibility, showcase, persistence and context menus. WebKit runs the first suite covering startup and layout. `pnpm test:e2e` selects only Chromium.
 
 ### Why these are not jsdom tests
 
@@ -202,43 +171,11 @@ favicon was caught — the boot spec asserts zero console errors, and a 404 for 
 
 ---
 
-## 6. Rust
+## 6. Rust and device checks
 
-```bash
-cd src-tauri && cargo test --workspace
-```
+The workspace contains `luma-media`, `luma-stream`, `luma-mpv` and `luma-desktop`. The native decoding test on Linux can skip if libmpv or the direct-play fixture is missing. CI also runs rustfmt and Clippy on Linux.
 
-71 tests in `luma-desktop`, 71 in `luma-media`, 36 in `luma-stream`.
-
-The point of the split is that **`cargo test -p luma-media` needs no system libraries**. Behind a
-`tauri` dependency these guards could only be tested on a machine that can link a GUI — so, in
-practice, never in CI.
-
-The Rust test **names are the security guarantees**, written as full sentences. From `protocol.rs`:
-
-```
-traversal_attempts_yield_nothing
-percent_encoding_is_not_decoded
-an_over_long_id_is_refused_without_being_hashed
-nothing_executable_is_ever_a_content_type
-a_range_past_the_end_is_refused_with_the_length
-a_large_file_is_cut_to_one_response
-```
-
-From `argv.rs`:
-
-```
-no_request_would_let_ffmpeg_read_a_concat_list
-a_shell_metacharacter_stays_inside_one_argument
-a_path_that_would_be_read_as_an_option_is_refused
-remote_access_widens_the_whitelist_without_adding_concat
-```
-
-Reading `cargo test -- --list` is the fastest way to see what the boundary actually promises.
-
-`cargo clippy --workspace --all-targets` is clean.
-
----
+Before release, check the actual packages for the KDE file dialog, window state and task manager icon. Test the Android upgrade, local playback, rotation, fullscreen, Back and certificate continuity. See [known limitations](KNOWN_LIMITATIONS.md) for platform coverage.
 
 ## 7. The design system's own check
 

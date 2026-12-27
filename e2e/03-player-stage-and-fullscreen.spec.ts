@@ -277,6 +277,7 @@ test.describe("03 player stage, drag split, and dual fullscreen", () => {
     expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
     await fullscreen.click();
     const exit = controls.locator('[data-slot="fullscreen-button"]');
+    await expect(controls).toHaveAttribute("data-visible", "true");
     await expect(exit).toBeInViewport({ ratio: 0.99 });
     expect(await controls.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await exit.click();

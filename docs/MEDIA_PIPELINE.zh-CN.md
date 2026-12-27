@@ -360,9 +360,6 @@ bytes ──▶ 1. decode ──▶ 2. detect ──▶ 3. parse ──▶ 4. sa
 
 ### 本地文件如何抵达引擎
 
-这里有意**没有 loopback HTTP 服务器**。`luma-stream` 的 `MediaRegistry` 把授权根目录内的一条规范化路径映射成一个不透明 id，`luma://media/<id>` 在进程内提供服务，并支持 `Range`。渲染进程从不持有路径，所以没有路径穿越需要防；也没有任何东西去 bind 端口，因此 `127.0.0.1` 上一个恶意页面也无从触及任何东西。
+桌面选择器、启动参数或系统拖放先建立文件授权。`MediaRegistry` 检查规范化路径并为文件分配不透明 ID。WebView 读取带会话签名的回环地址，支持 HTTP Range，也可以走 `luma:` 协议。该地址只适合当前进程，恢复播放时须重新登记。
 
-`packages/platform/src/desktop/media-url.ts` 每次调用都通过 `register_media` 现造 URL，并且有意**不**缓存它：播放结束时 `MediaRegistry::clear` 会执行，所以记住的 id 到了下一条队列项时就什么也解析不出来。`FileHandleSource` 是被**拒绝**的，而不是被转换 —— 根本没有路径可注册 —— 而在 `LocalSourceResolver` 的约定里，拒绝是一个受支持的答案。
-
-同一套输入规则写了两遍，一遍在 `@luma/platform`，一遍在 `luma-media`，而这并不是可以顺手清理掉的重复。TypeScript 那一份跑在它所保护的代码所在的上下文里，任何能在那里面执行的东西都能把它抹掉；Rust 那一份**就是**边界本身。两者不一致时，Rust 的版本更严格；还有一个 Rust 测试把共享常量与 TypeScript 声明钉在一起，使它们无法漂移。
-
+Linux 在原生引擎和渲染表面就绪后可将已授权媒体交给 libmpv。引擎把播放请求和播放列表条目 ID 关联，避免上一条的结束事件跳过当前条目。浏览器和 Android 的 File、Blob 或文件句柄直接交给 Web 引擎。详见[平台说明](PLATFORM.zh-CN.md)和[安全说明](SECURITY.zh-CN.md)。
