@@ -109,7 +109,20 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
           case "$RUNNER_OS" in
             Windows) pnpm tauri build --ci --bundles nsis -- --locked ;;
-            macOS) pnpm tauri build --ci --bundles dmg -- --locked ;;
+            macOS)
+              # hdiutil occasionally reports a busy disk image on hosted runners.
+              set -o pipefail
+              for attempt in 1 2 3; do
+                if pnpm tauri build --ci --bundles dmg -- --locked 2>&1 | tee "$RUNNER_TEMP/dmg-build.log"; then
+                  break
+                fi
+                if [[ $attempt == 3 ]] || ! grep -Eq 'hdiutil: .*Resource busy' "$RUNNER_TEMP/dmg-build.log"; then
+                  exit 1
+                fi
+                echo "Retrying DMG creation after a temporary disk image lock"
+                sleep "$((attempt * 5))"
+              done
+              ;;
             Linux)
               export APPIMAGE_EXTRACT_AND_RUN=1
               pnpm desktop:package:linux --ci --bundles appimage -- --locked
