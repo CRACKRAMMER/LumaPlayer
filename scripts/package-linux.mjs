@@ -12,7 +12,7 @@ import {
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 function findHostLibmpv() {
   const candidates = [];
@@ -37,6 +37,38 @@ function findHostLibmpv() {
     }
   }
   return undefined;
+}
+
+// linuxdeploy normally leaves these libraries on the host. They can be hard
+// dependencies of libmpv or libavdevice even when using another audio output.
+// Only stage libraries the distribution's mpv actually uses.
+function stagePlaybackLibraries(mpv, stage, files) {
+  const dependencies = execFileSync("ldd", [mpv], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C" },
+  });
+  const needed = new Set(
+    dependencies
+      .trim()
+      .split(/\n/)
+      .map((line) => line.trim().split(/\s+/)[0]),
+  );
+  const libraries = [
+    ["libmpv.so.2", "libmpv2"],
+    ["libjack.so.0", "libjack-jackd2-0"],
+    ["libpipewire-0.3.so.0", "libpipewire-0.3-0t64"],
+    ["libasound.so.2", "libasound2t64"],
+    ["libusb-1.0.so.0", "libusb-1.0-0"],
+  ];
+  for (const [name, pkg] of libraries) {
+    if (name !== "libmpv.so.2" && !needed.has(name)) continue;
+    const source = name === "libmpv.so.2" ? mpv : join(dirname(mpv), name);
+    const target = join(stage, "lib", name);
+    copyFileSync(source, target);
+    files[`usr/lib/${name}`] = target;
+    const notice = `usr/share/doc/${pkg}/copyright`;
+    if (existsSync("/" + notice)) files[notice] = realpathSync("/" + notice);
+  }
 }
 
 const variable = (name) =>
@@ -144,18 +176,21 @@ try {
   const hostLibmpv = findHostLibmpv();
   if (hostLibmpv && process.argv[2] === "build") {
     mkdirSync(join(stage, "lib"), { recursive: true });
-    const stagedLibmpv = join(stage, "lib", "libmpv.so.2");
-    copyFileSync(hostLibmpv, stagedLibmpv);
     const files = {
-      "usr/lib/libmpv.so.2": stagedLibmpv,
       "usr/share/doc/luma/THIRD_PARTY.md": realpathSync("docs/THIRD_PARTY.md"),
       "usr/share/doc/luma/LICENSE": realpathSync("LICENSE"),
     };
+    stagePlaybackLibraries(hostLibmpv, stage, files);
     for (const [id, debian] of [
-      ["GPL-2.0-or-later", "GPL-2"], ["LGPL-2.1-or-later", "LGPL-2.1"],
-      ["GPL-3.0-or-later", "GPL-3"], ["LGPL-3.0-or-later", "LGPL-3"],
+      ["GPL-2.0-or-later", "GPL-2"],
+      ["LGPL-2.1-or-later", "LGPL-2.1"],
+      ["GPL-3.0-or-later", "GPL-3"],
+      ["LGPL-3.0-or-later", "LGPL-3"],
     ]) {
-      const license = [`/usr/share/licenses/spdx/${id}.txt`, `/usr/share/common-licenses/${debian}`].find(existsSync);
+      const license = [
+        `/usr/share/licenses/spdx/${id}.txt`,
+        `/usr/share/common-licenses/${debian}`,
+      ].find(existsSync);
       if (license) files[`usr/share/doc/luma/${id}.txt`] = license;
     }
     const extraConfig = JSON.stringify({
@@ -171,7 +206,9 @@ try {
     tauriArgs.splice(separator < 0 ? tauriArgs.length : separator, 0, "--config", extraConfig);
     console.log(`Bundling native libmpv -> usr/lib/libmpv.so.2 (from ${hostLibmpv})`);
   } else if (process.argv[2] === "build") {
-    console.warn("Warning: libmpv.so.2 not found on host; AppImage will fall back to WebView engine.");
+    console.warn(
+      "Warning: libmpv.so.2 not found on host; AppImage will fall back to WebView engine.",
+    );
   }
 
   const result = spawnSync("pnpm", tauriArgs, {

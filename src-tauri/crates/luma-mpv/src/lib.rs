@@ -1550,18 +1550,26 @@ mod tests {
 
     #[test]
     fn headless_core_loads_fixture_and_controls_playback() {
-        let probe = probe_availability(None);
-        if !probe.available {
-            // Environments without system libmpv must gracefully skip.
+        let bin =
+            std::env::var_os("LUMA_TEST_APPDIR").map(|root| PathBuf::from(root).join("usr/bin"));
+        let probe = probe_availability(bin.as_deref());
+        if let Some(dir) = &bin {
+            // Packaging checks must fail if loading silently falls back to
+            // system mpv or the generated playback sample is missing.
+            let expected = dir.join("../lib/libmpv.so.2");
+            assert_eq!(
+                probe.library_path.as_deref(),
+                expected.to_str(),
+                "expected bundled libmpv: {probe:?}"
+            );
+        } else if !probe.available || fixture_video().is_none() {
             return;
         }
-        let Some(fixture) = fixture_video() else {
-            return;
-        };
+        let fixture = fixture_video().expect("run pnpm fixtures before testing the AppImage");
 
         let (tx, rx) = mpsc::channel::<(i64, MpvEvent)>();
         let core = MpvCore::new(
-            None,
+            bin.as_deref(),
             MpvInitConfig {
                 vo: "null",
                 ao: Some("null"),
