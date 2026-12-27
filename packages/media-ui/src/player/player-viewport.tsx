@@ -4,6 +4,7 @@ import { Button, cn } from "@luma/ui";
 
 import { usePlayerController } from "../hooks/use-player-controller";
 import { usePlayerStatus, useTransportState } from "../hooks/use-player-values";
+import { PlayIcon } from "../lib/icons";
 import { invoke } from "../lib/invoke";
 import { Spinner } from "./buttons";
 
@@ -33,6 +34,7 @@ function attachSurface(host: HTMLElement, surface: HTMLElement): void {
 export interface PlayerViewportLabels {
   readonly loading?: string;
   readonly retry?: string;
+  readonly replay?: string;
 }
 
 export interface PlayerViewportProps {
@@ -47,6 +49,8 @@ export interface PlayerViewportProps {
   readonly errorAction?: ReactNode;
   /** Suppress the default bottom error banner when the host renders a richer in-stage recovery card. */
   readonly hideDefaultErrorBanner?: boolean;
+  /** Offer a restart action when an engine releases the frame at end of media. */
+  readonly showReplay?: boolean;
   /** Enable mis-tap-safe desktop click/dblclick and mobile tap/double-tap seek gestures. */
   readonly gestures?: boolean;
   /** Enable scroll-wheel volume adjustment on the video stage (5% per notch). */
@@ -99,6 +103,7 @@ export function PlayerViewport({
   onRetry,
   errorAction,
   hideDefaultErrorBanner = false,
+  showReplay = false,
   gestures = false,
   wheelVolume = false,
   formatVolumeOsd,
@@ -336,6 +341,23 @@ export function PlayerViewport({
           {children}
         </div>
       )}
+
+      {showReplay && status === "ended" && error === undefined ? (
+        <div
+          data-slot="player-replay"
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/35"
+        >
+          <Button
+            type="button"
+            variant="primary"
+            className="pointer-events-auto rounded-full px-5 shadow-lg"
+            onClick={() => invoke(() => controller.play(), "replay")}
+          >
+            <PlayIcon />
+            {labels?.replay ?? "Play again"}
+          </Button>
+        </div>
+      ) : null}
 
       {activeOsd !== null ? (
         <div

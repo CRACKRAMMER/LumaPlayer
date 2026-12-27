@@ -32,6 +32,8 @@ export interface PlayerRootProps {
   readonly errorAction?: ReactNode;
   /** Suppress the default bottom error banner when the host renders an in-stage recovery overlay. */
   readonly hideDefaultErrorBanner?: boolean;
+  /** Show a replay button at the end of a video whose final frame can be lost. */
+  readonly showReplay?: boolean;
   readonly showVolume?: boolean;
   readonly shortcuts?: boolean;
   /** Whether playback-specific shortcuts (Space/K/M/arrows) are enabled. Defaults to `shortcuts`. */
@@ -91,6 +93,7 @@ export function PlayerRoot({
   onRetry,
   errorAction,
   hideDefaultErrorBanner = false,
+  showReplay = false,
   showVolume = true,
   shortcuts = true,
   mediaShortcuts,
@@ -300,6 +303,7 @@ export function PlayerRoot({
           onRetry={onRetry}
           errorAction={errorAction}
           hideDefaultErrorBanner={hideDefaultErrorBanner}
+          showReplay={showReplay}
           gestures={gestures}
           wheelVolume={wheelVolume}
           {...(formatVolumeOsd === undefined ? {} : { formatVolumeOsd })}

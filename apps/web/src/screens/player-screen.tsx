@@ -1992,6 +1992,7 @@ export function PlayerScreen({
                     onTogglePageFullscreen={onTogglePageFullscreen}
                     overlayControls={true}
                     hideDefaultErrorBanner={showRecoveryCard}
+                    showReplay={showNativeVideoCutout && !showRecoveryCard}
                     gestures={true}
                     shortcuts={true}
                     mediaShortcuts={!isImage}

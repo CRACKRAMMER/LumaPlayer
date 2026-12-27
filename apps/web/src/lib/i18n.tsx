@@ -944,6 +944,7 @@ const EN_MESSAGES: Messages = {
     viewport: {
       loading: "Loading",
       retry: "Try again",
+      replay: "Play again",
     },
     subtitleLayer: {},
     rateMenu: {},
@@ -1422,6 +1423,7 @@ const ZH_MESSAGES: Messages = {
     viewport: {
       loading: "加载中",
       retry: "重试",
+      replay: "重新播放",
     },
     subtitleLayer: {
       layerName: (side) => (side === "primary" ? "主字幕" : "副字幕"),

@@ -58,6 +58,36 @@ function renderPlayer(
 }
 
 describe("the region and its slots", () => {
+  it("keeps a localized replay action available through a fullscreen change after EOF", async () => {
+    const player = createTestPlayer();
+    const subject = (fullscreen: boolean) => (
+      <PlayerRoot
+        controller={player.controller}
+        showReplay
+        fullscreenActive={fullscreen}
+        onToggleFullscreen={() => {}}
+        viewportLabels={{ replay: "重新播放" }}
+      />
+    );
+    const view = render(subject(false));
+    await act(async () => {
+      await openMedia(player, { autoplay: true });
+    });
+    expect(screen.queryByRole("button", { name: "重新播放" })).toBeNull();
+    await act(async () => {
+      player.engine.tick(300);
+      player.engine.endOfMedia();
+    });
+    expect(statusOf(player)).toBe("ended");
+    view.rerender(subject(true));
+    const replay = screen.getByRole("button", { name: "重新播放" });
+    await act(async () => {
+      fireEvent.click(replay);
+    });
+    expect(statusOf(player)).toBe("playing");
+    expect(screen.queryByRole("button", { name: "重新播放" })).toBeNull();
+  });
+
   it("is a named region, so a screen reader can say what it is", () => {
     const player = createTestPlayer();
     renderPlayer(player);
