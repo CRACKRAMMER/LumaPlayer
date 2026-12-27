@@ -39,9 +39,7 @@ export async function assertViewportFilled(page: Page): Promise<void> {
       clientHeight: html.clientHeight,
       scrollWidth: html.scrollWidth,
       scrollHeight: html.scrollHeight,
-      shell: rect
-        ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
-        : null,
+      shell: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
     };
   });
 
@@ -85,9 +83,7 @@ export async function assertDialogIntegrity(
     })
     .toBe(true);
 
-  const overflowX = await dialog.evaluate(
-    (node) => node.scrollWidth - node.clientWidth,
-  );
+  const overflowX = await dialog.evaluate((node) => node.scrollWidth - node.clientWidth);
   expect(overflowX).toBeLessThanOrEqual(2);
 
   const closeButtons = dialog.getByRole("button", { name: closeLabel, exact: true });
@@ -150,13 +146,20 @@ export async function assertAlignedWithMain(page: Page, element: Locator): Promi
   const viewport = page.viewportSize();
   expect(viewport).not.toBeNull();
 
-  const sidebar = page.locator('[data-slot="sidebar"]');
-  const main = page.locator("#luma-main");
-  const [sidebarBox, mainBox, elBox] = await Promise.all([
-    sidebar.boundingBox(),
-    main.boundingBox(),
-    element.boundingBox(),
-  ]);
+  // The sidebar animates its width when returning from the player. Separate
+  // Playwright calls can sample different frames even inside Promise.all.
+  const { sidebarBox, mainBox, elBox } = await element.evaluate((dock) => {
+    function box(node: Element | null) {
+      if (!node?.getClientRects().length) return null;
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height };
+    }
+    return {
+      sidebarBox: box(document.querySelector('[data-slot="sidebar"]')),
+      mainBox: box(document.getElementById("luma-main")),
+      elBox: box(dock),
+    };
+  });
 
   expect(sidebarBox, "desktop sidebar must be visible").not.toBeNull();
   expect(mainBox, "#luma-main must be visible").not.toBeNull();
@@ -176,10 +179,7 @@ export async function assertAlignedWithMain(page: Page, element: Locator): Promi
  * Verifies that a `<video>` element has decoded real video frames with non-zero
  * intrinsic dimensions.
  */
-export async function assertVideoHasDecodedFrame(
-  video: Locator,
-  timeout = 15_000,
-): Promise<void> {
+export async function assertVideoHasDecodedFrame(video: Locator, timeout = 15_000): Promise<void> {
   await expect
     .poll(
       () =>
@@ -202,8 +202,7 @@ export async function assertVideoHasDecodedFrame(
     .poll(
       () =>
         video.evaluate(
-          (el: HTMLVideoElement) =>
-            el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0,
+          (el: HTMLVideoElement) => el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0,
         ),
       { timeout, message: "videoWidth and videoHeight must be > 0" },
     )
